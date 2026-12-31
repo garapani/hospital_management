@@ -12,10 +12,18 @@ import { InvoiceExportService } from './invoice-export.service.js';
 import { CashierShiftService } from './cashier-shift.service.js';
 import { CashierShiftController } from './cashier-shift.controller.js';
 import { PaymentShiftTagSubscriber } from './payment-shift-tag.subscriber.js';
+import { HsnSacTaxRatesController } from './hsn-sac-tax-rates.controller.js';
+import { HsnSacTaxRatesService } from './hsn-sac-tax-rates.service.js';
 
 @Module({
   imports: [AccountingModule, PdfModule],
-  controllers: [BillingSettingsController, InvoicesController, DepositsController, CashierShiftController],
+  controllers: [
+    BillingSettingsController,
+    InvoicesController,
+    DepositsController,
+    CashierShiftController,
+    HsnSacTaxRatesController,
+  ],
   providers: [
     BillingSettingsService,
     InvoicesService,
@@ -24,7 +32,8 @@ import { PaymentShiftTagSubscriber } from './payment-shift-tag.subscriber.js';
     InvoiceExportService,
     CashierShiftService,
     PaymentShiftTagSubscriber,
+    HsnSacTaxRatesService,
   ],
-  exports: [BillingSettingsService, InvoicesService, DepositsService, CashierShiftService],
+  exports: [BillingSettingsService, InvoicesService, DepositsService, CashierShiftService, HsnSacTaxRatesService],
 })
 export class BillingModule {}

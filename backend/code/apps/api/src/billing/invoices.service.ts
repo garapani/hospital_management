@@ -154,39 +154,46 @@ export class InvoicesService {
       let taxAmount = 0;
       let totalAmount = 0;
 
-      const itemsToInsert = input.items.map((item) => {
-        const quantity = item.quantity ?? 1;
-        const lineSubtotal = roundMoney(item.unitPrice * quantity);
-        const manualDiscount = roundMoney(item.discountAmount ?? 0);
-        const netAfterManual = roundMoney(lineSubtotal - manualDiscount);
-        const ssuDiscount = subsidyPercent > 0 ? roundMoney(netAfterManual * (subsidyPercent / 100)) : 0;
-        const lineDiscount = roundMoney(manualDiscount + ssuDiscount);
-        const lineTaxable = roundMoney(lineSubtotal - lineDiscount);
-        const taxPercent = item.taxPercent ?? 0;
-        const lineTax = roundMoney(lineTaxable * (taxPercent / 100));
-        const { cgstAmount, sgstAmount, igstAmount } = splitGstTax(lineTax, isInterState);
-        const lineTotal = roundMoney(lineTaxable + lineTax);
+      const itemsToInsert = await Promise.all(
+        input.items.map(async (item) => {
+          const quantity = item.quantity ?? 1;
+          const lineSubtotal = roundMoney(item.unitPrice * quantity);
+          const manualDiscount = roundMoney(item.discountAmount ?? 0);
+          const netAfterManual = roundMoney(lineSubtotal - manualDiscount);
+          const ssuDiscount = subsidyPercent > 0 ? roundMoney(netAfterManual * (subsidyPercent / 100)) : 0;
+          const lineDiscount = roundMoney(manualDiscount + ssuDiscount);
+          const lineTaxable = roundMoney(lineSubtotal - lineDiscount);
+          const taxPercent =
+            item.taxPercent !== undefined && item.taxPercent !== null
+              ? item.taxPercent
+              : item.hsnSacCode
+                ? await this.resolveHsnSacTaxRatePercent(manager, item.hsnSacCode)
+                : 0;
+          const lineTax = roundMoney(lineTaxable * (taxPercent / 100));
+          const { cgstAmount, sgstAmount, igstAmount } = splitGstTax(lineTax, isInterState);
+          const lineTotal = roundMoney(lineTaxable + lineTax);
 
-        subtotal = roundMoney(subtotal + lineSubtotal);
-        discountAmount = roundMoney(discountAmount + lineDiscount);
-        taxableAmount = roundMoney(taxableAmount + lineTaxable);
-        taxAmount = roundMoney(taxAmount + lineTax);
-        totalAmount = roundMoney(totalAmount + lineTotal);
+          subtotal = roundMoney(subtotal + lineSubtotal);
+          discountAmount = roundMoney(discountAmount + lineDiscount);
+          taxableAmount = roundMoney(taxableAmount + lineTaxable);
+          taxAmount = roundMoney(taxAmount + lineTax);
+          totalAmount = roundMoney(totalAmount + lineTotal);
 
-        return {
-          sourceOrderItemId: item.sourceOrderItemId ?? null,
-          description: item.description,
-          hsnSacCode: item.hsnSacCode ?? null,
-          quantity,
-          unitPrice: item.unitPrice,
-          discountAmount: lineDiscount,
-          taxPercent,
-          cgstAmount,
-          sgstAmount,
-          igstAmount,
-          totalAmount: lineTotal,
-        };
-      });
+          return {
+            sourceOrderItemId: item.sourceOrderItemId ?? null,
+            description: item.description,
+            hsnSacCode: item.hsnSacCode ?? null,
+            quantity,
+            unitPrice: item.unitPrice,
+            discountAmount: lineDiscount,
+            taxPercent,
+            cgstAmount,
+            sgstAmount,
+            igstAmount,
+            totalAmount: lineTotal,
+          };
+        }),
+      );
 
       const invoiceRepository = manager.getRepository(Invoice);
       const invoice = await invoiceRepository.save(
@@ -459,15 +466,29 @@ export class InvoicesService {
     // Matches this file's existing precedent of a dedicated sourceType per reversal kind
     // ('InvoiceCancellation', 'Return'). Skip zero-amount lines (e.g. 100% SSU subsidy).
     if (invoiceItem.totalAmount > 0) {
+      const voidTax = roundMoney(
+        invoiceItem.cgstAmount + invoiceItem.sgstAmount + invoiceItem.igstAmount,
+      );
+      const voidRevenue = roundMoney(invoiceItem.totalAmount - voidTax);
+      const splitGst = voidTax > 0 && (await this.hasGstLiabilityAccount(manager));
+      const lines = splitGst
+        ? [
+            ...(voidRevenue > 0
+              ? [{ accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, debit: voidRevenue }]
+              : []),
+            { accountId: LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY, debit: voidTax },
+            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: invoiceItem.totalAmount },
+          ]
+        : [
+            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, debit: invoiceItem.totalAmount },
+            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: invoiceItem.totalAmount },
+          ];
       await this.accountingService.postAutoJournal(manager, {
         sourceType: 'WalkInSaleVoid',
         sourceId: dispensingId,
         entryDate: today(),
         narration: `Walk-in sale reversed: ${invoiceItem.description}`,
-        lines: [
-          { accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, debit: invoiceItem.totalAmount },
-          { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: invoiceItem.totalAmount },
-        ],
+        lines,
       });
     }
   }
@@ -593,16 +614,26 @@ export class InvoicesService {
     // GST-liability model is net-new accounting work, not this fix).
     if (lineTotal > 0) {
       try {
+        const splitGst = lineTax > 0 && (await this.hasGstLiabilityAccount(manager));
+        const lines = splitGst
+          ? [
+              { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, debit: lineTotal },
+              ...(lineTaxable > 0
+                ? [{ accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, credit: lineTaxable }]
+                : []),
+              { accountId: LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY, credit: lineTax },
+            ]
+          : [
+              { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, debit: lineTotal },
+              { accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, credit: lineTotal },
+            ];
         await this.accountingService.postAutoJournal(manager, {
           sourceType: 'InvoiceItem',
           sourceId: invoiceItem.id,
           entryDate: today(),
           narration: `Charge capture: ${input.description}`,
           actor: input.completedBy,
-          lines: [
-            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, debit: lineTotal },
-            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, credit: lineTotal },
-          ],
+          lines,
         });
       } catch (error) {
         if (input.failLoud) {
@@ -617,6 +648,43 @@ export class InvoicesService {
     }
 
     return { captured: true };
+  }
+
+  /**
+   * Resolves an active HSN/SAC GST rate by code via raw SQL against `hsn_sac_tax_rates`
+   * (returns 0 when no matching active rate exists).
+   */
+  private async resolveHsnSacTaxRatePercent(
+    manager: EntityManager,
+    code: string,
+  ): Promise<number> {
+    const normalized = code.trim().toUpperCase();
+    if (!normalized) {
+      return 0;
+    }
+    const rows: { ratePercent: string | number }[] = await manager.query(
+      `SELECT "ratePercent" FROM hsn_sac_tax_rates
+       WHERE UPPER(TRIM(code)) = $1 AND "isActive" = true AND "deletedAt" IS NULL
+       LIMIT 1`,
+      [normalized],
+    );
+    if (rows.length === 0) {
+      return 0;
+    }
+    const raw = Number(rows[0].ratePercent);
+    return Number.isFinite(raw) && raw >= 0 && raw <= 100 ? raw : 0;
+  }
+
+  /**
+   * Checks whether the GST Output Tax Liability system account is present in the current tenant
+   * schema so older un-reseeded test schemas fall back gracefully to rolling tax into revenue.
+   */
+  private async hasGstLiabilityAccount(manager: EntityManager): Promise<boolean> {
+    const rows: unknown[] = await manager.query(
+      `SELECT 1 FROM ledger_accounts WHERE id = $1 LIMIT 1`,
+      [LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY],
+    );
+    return rows.length > 0;
   }
 
   /**
@@ -778,21 +846,35 @@ export class InvoicesService {
       // Fails loud, like recordPayment/createReturn — a cancellation is an explicit user-initiated
       // financial action, not a best-effort clinical-completion side effect.
       const capturedRows = await manager.query(
-        `SELECT COALESCE(SUM("totalAmount"), 0) AS total FROM invoice_items
+        `SELECT COALESCE(SUM("totalAmount"), 0) AS total,
+                COALESCE(SUM("cgstAmount" + "sgstAmount" + "igstAmount"), 0) AS tax
+         FROM invoice_items
          WHERE "invoiceId" = $1 AND "sourceOrderItemId" IS NOT NULL`,
         [id],
       );
       const capturedAmount = roundMoney(Number(capturedRows[0].total));
+      const capturedTax = roundMoney(Number(capturedRows[0].tax));
       if (capturedAmount > 0) {
+        const capturedRevenue = roundMoney(capturedAmount - capturedTax);
+        const splitGst = capturedTax > 0 && (await this.hasGstLiabilityAccount(manager));
+        const lines = splitGst
+          ? [
+              ...(capturedRevenue > 0
+                ? [{ accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, debit: capturedRevenue }]
+                : []),
+              { accountId: LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY, debit: capturedTax },
+              { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: capturedAmount },
+            ]
+          : [
+              { accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, debit: capturedAmount },
+              { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: capturedAmount },
+            ];
         await this.accountingService.postAutoJournal(manager, {
           sourceType: 'InvoiceCancellation',
           sourceId: id,
           entryDate: today(),
           narration: `Reversal of charge-captured revenue for cancelled invoice ${id}`,
-          lines: [
-            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, debit: capturedAmount },
-            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: capturedAmount },
-          ],
+          lines,
         });
       }
 
@@ -937,17 +1019,28 @@ export class InvoicesService {
       await invoiceRepository.save(invoice);
 
       // Contra-revenue entry: reverses the amount originally recognized at charge-capture against
-      // Patient AR. Fails loud, same as recordPayment above.
+      // Patient AR (splitting GST Output Tax Liability out when present). Fails loud, same as
+      // recordPayment above.
+      const splitGst = taxShare > 0 && (await this.hasGstLiabilityAccount(manager));
+      const lines = splitGst
+        ? [
+            ...(taxableShare > 0
+              ? [{ accountId: LEDGER_ACCOUNT_IDS.SALES_RETURNS, debit: taxableShare }]
+              : []),
+            { accountId: LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY, debit: taxShare },
+            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: input.amount },
+          ]
+        : [
+            { accountId: LEDGER_ACCOUNT_IDS.SALES_RETURNS, debit: input.amount },
+            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: input.amount },
+          ];
       await this.accountingService.postAutoJournal(manager, {
         sourceType: 'Return',
         sourceId: returnRecord.id,
         entryDate: today(),
         narration: `Return/credit note for invoice ${invoiceId}: ${input.reason}`,
         actor: returnRecord.returnedBy,
-        lines: [
-          { accountId: LEDGER_ACCOUNT_IDS.SALES_RETURNS, debit: input.amount },
-          { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: input.amount },
-        ],
+        lines,
       });
 
       return returnRecord;

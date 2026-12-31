@@ -353,8 +353,8 @@ describe('Charge capture (integration) — order-item completion auto-charges th
     expect(items[0].sgstAmount).toBe(27);
     expect(items[0].totalAmount).toBe(354);
 
-    // The journal books the line's full total (tax rolled into revenue — this codebase has no
-    // GST-liability ledger account, matching manual-invoice payment treatment).
+    // The journal splits GST Output Tax Liability out of Patient Service Revenue when the
+    // liability system account is seeded (keeping sum(debits) === sum(credits) = 354).
     const journal = await journalForInvoiceItem(items[0].id);
     expect(journal).not.toBeNull();
     expect(
@@ -362,7 +362,10 @@ describe('Charge capture (integration) — order-item completion auto-charges th
     ).toBe(354);
     expect(
       journal!.lines.find((line) => line.accountId === LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE)?.credit,
-    ).toBe(354);
+    ).toBe(300);
+    expect(
+      journal!.lines.find((line) => line.accountId === LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY)?.credit,
+    ).toBe(54);
 
     // Restore the tax-free baseline so later tests in this shared tenant are unaffected.
     await inTenant(() =>
@@ -503,7 +506,10 @@ describe('Charge capture (integration) — order-item completion auto-charges th
     expect(reversalJournal).not.toBeNull();
     expect(
       reversalJournal!.lines.find((line) => line.accountId === LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE)?.debit,
-    ).toBe(236);
+    ).toBe(200);
+    expect(
+      reversalJournal!.lines.find((line) => line.accountId === LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY)?.debit,
+    ).toBe(36);
     expect(
       reversalJournal!.lines.find((line) => line.accountId === LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE)?.credit,
     ).toBe(236);

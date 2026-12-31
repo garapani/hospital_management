@@ -18,6 +18,8 @@
  * - DEPRECIATION_EXPENSE: Expense — debited when depreciation accrues (fixed-assets, migration 0086).
  * - ACCUMULATED_DEPRECIATION: Asset (contra — carries a credit-normal balance), credited when
  *   depreciation accrues (fixed-assets, migration 0086).
+ * - GST_OUTPUT_TAX_LIABILITY: Liability — credited when GST tax is charged on an invoice line
+ *   (splitting tax out of Patient Service Revenue), debited on return/void/cancellation.
  */
 export const LEDGER_ACCOUNT_IDS = {
   PATIENT_ACCOUNTS_RECEIVABLE: '00000000-1000-4000-8000-000000000001',
@@ -29,6 +31,7 @@ export const LEDGER_ACCOUNT_IDS = {
   SALARIES_PAYABLE: '00000000-1000-4000-8000-000000000007',
   DEPRECIATION_EXPENSE: '00000000-1000-4000-8000-000000000008',
   ACCUMULATED_DEPRECIATION: '00000000-1000-4000-8000-000000000009',
+  GST_OUTPUT_TAX_LIABILITY: '00000000-1000-4000-8000-000000000010',
 } as const;
 
 export interface SystemLedgerAccount {
@@ -55,4 +58,5 @@ export const LEDGER_ACCOUNTS: readonly SystemLedgerAccount[] = [
   { id: LEDGER_ACCOUNT_IDS.SALARIES_PAYABLE, accountCode: '2200', name: 'Salaries Payable', type: 'Liability' },
   { id: LEDGER_ACCOUNT_IDS.DEPRECIATION_EXPENSE, accountCode: '5200', name: 'Depreciation Expense', type: 'Expense' },
   { id: LEDGER_ACCOUNT_IDS.ACCUMULATED_DEPRECIATION, accountCode: '1500', name: 'Accumulated Depreciation', type: 'Asset' },
+  { id: LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY, accountCode: '2100', name: 'GST Output Tax Liability', type: 'Liability' },
 ];
