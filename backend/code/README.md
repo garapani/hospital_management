@@ -139,7 +139,8 @@ npx nx run api:openapi-contract
 The check compares operations and, for typed calls, frontend request/response fields against the
 live Swagger schemas; see `backend/docs/technical-design/Development-Standards.md` §145. Response
 field coverage is still partial — the command reports how many typed frontend responses have no
-Swagger response schema yet.
+Swagger response schema yet. The scanner currently recognizes `this.apiClient.*`; services using
+`this.api` are a tracked coverage gap (pending-tasks 7.10).
 
 ### Core workflow smoke gate (`api:smoke`)
 

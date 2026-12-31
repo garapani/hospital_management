@@ -989,7 +989,11 @@ inside the task.
   and rejects any empty component schema; 6 committed negative tests cover missing/renamed,
   required, nested/array, and empty-schema cases. Live check: 346 request fields across 72
   requests, 191 response fields across 8 responses (patients response-DTO slice), 171 typed
-  responses still without a Swagger response schema (tracked as 7.8). The contract integration
+  responses still without a Swagger response schema (tracked as 7.8). **Scanner coverage
+  caveat:** both scanners recognize only `this.apiClient.*`; 15 of 39 frontend API services
+  inject the same client as `this.api` (124 calls) and are not scanned — tracked as 7.10. The
+  200-call/39-service operation count and the 72-request/346-field numbers describe the 24
+  services the scanner actually recognizes. The contract integration
   spec now fails loudly without the sibling frontend, the root backend CI checks the public
   frontend repo out, and five real request-field mismatches were fixed on the frontend
   (`02c502b`: unsupported appointment `status`, patient `consents`, fraction `baseAmount`, and
@@ -1030,9 +1034,10 @@ inside the task.
   no boundary errors or hidden suppressions, and the standards table matches the config. This is
   a follow-up, not part of the 7.1 gate.
 - [ ] **7.8 Response DTO metadata coverage for the rest of the API.** Added 2026-12-31 from the
-  7.5 coverage report: request fields are enforced for all 72 typed request bodies, but 171 of the
-  179 typed frontend responses still have no Swagger response schema (only the patients slice —
-  8 responses — is checked). Add explicit response DTOs and
+  7.5 coverage report: request fields are enforced for 72 detected typed request bodies across
+  24 of the 39 frontend services; the other 15 services use `this.api` and are outside the
+  scanner (7.10). 171 of the 179 typed frontend responses still have no Swagger response schema
+  (only the patients slice — 8 responses — is checked). Add explicit response DTOs and
   `@ApiOkResponse`/`@ApiCreatedResponse` metadata domain by domain, re-running
   `api:openapi-contract` and tracking the checked/missing counts here. Acceptance: every typed
   frontend response either has a non-empty response schema checked by the field contract or is
@@ -1043,17 +1048,34 @@ inside the task.
   outbox pending/attempt backlog, failed backups) routed to an on-call channel, and record a
   firing/resolution drill. Acceptance: rules are provisioned, fire in a drill, and the route to
   the operator is documented in the Runbook.
+- [ ] **7.10 Contract scanner coverage for `this.api` services.** Added 2026-12-31 from the final
+  7.5 critic audit: both scanners only match `this.apiClient.*`, but 15 of the 39 frontend
+  `*-api.service.ts` files inject ApiClientService as `api` and call `this.api.*` (124 calls:
+  41 GET, 40 POST, 37 PATCH, 1 PUT, 5 DELETE; 78 with bodies). Those calls are outside the
+  operation and field checks. A temporary-copy probe that generalized the matcher added 124
+  calls / 47 requests / 212 request fields and surfaced **31 real request-field mismatches**:
+  master-data 22 (saving full Department/Ward/Bed/Role/PlatformDepartment entities through
+  Create/Update DTOs), users 8 (POST `/accounts` staff-account payload vs the CreateAccountDto
+  schema, which requires accountCode/name/type — a possible route/DTO conflict needing an
+  architect decision), and vitals 1 (PATCH `/vitals/:id` `appointmentId`). Extend both scanners
+  to recognize any property initialized from `inject(ApiClientService)` (at least `apiClient`
+  and `api`), triage/fix the 31 mismatches, and update the coverage counts and guards.
+  Acceptance: all 39 services (not 24) are scanned for operations and fields, every literal call
+  has a matched operation, every declared body is field-checked, mismatches are fixed or
+  documented with rationale, and the coverage guard pins the expanded counts. Until this lands,
+  do not read 7.5's coverage guarantee as covering the unscanned 15 services.
 
 **Final Phase 7 verification (2026-12-31):** backend `nx run-many -t test typecheck lint` =
 149 passed / 1 skipped suites, 1266 passed / 1 skipped tests across 9 projects;
 `nx format:check --base=remotes/origin/main` green; `api:smoke` 2/2;
-`api:openapi-contract` OK (200 frontend calls across 39 services, 398 Swagger operations, 346
-request fields across 72 requests, 191 response fields across 8 responses, 160 non-empty schemas;
-171 typed responses still lack response schemas → 7.8). Frontend: `nx sync --check`, format,
+`api:openapi-contract` OK (200 **detected** frontend calls across the 24 of 39 scanned services,
+398 Swagger operations, 346 request fields across 72 requests, 191 response fields across 8
+responses, 160 non-empty schemas; 171 typed responses still lack response schemas → 7.8; 15
+`this.api` services / 124 calls are outside the scanner → 7.10). Frontend: `nx sync --check`, format,
 lint/test/typecheck (121 suites / 1042 tests) and `staff-console:build` green. Two shared-DB/
 pagination test-robustness fixes landed during the final run (`0027481`, `72706d1`). Remote GitHub
-Actions runs remain unobserved until both repos are pushed; 7.6, 7.8, and 7.9 are the open
-follow-ups.
+Actions runs remain unobserved until both repos are pushed; 7.6, 7.7, 7.8, 7.9, and 7.10 are the
+open follow-ups.
 
 ## Dependencies worth calling out explicitly
 

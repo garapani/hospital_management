@@ -320,7 +320,9 @@ rehearsing this against a local dev stack instead.)
   correlation IDs. Served the built frontend with `python3 -m http.server` and fetched `/` → 200.
 - **Outbox worker:** ran the dispatcher entrypoint against scratch with a 60 s poll interval;
   it logged `processed 50 outbox row(s) across 96 tenant(s)`, pending `tenant_demo.outbox_events`
-  fell 556 → 506, then it handled SIGTERM gracefully. (This was a first batch, not a full drain.)
+  fell 556 → 506, then it handled SIGTERM gracefully. (This was a first batch, not a full drain.
+  The "96 tenant(s)" denominator is the registry row count — mostly purged tombstones; only the
+  live schemas are actually processed.)
 - **Health probes added:** `GET /api/health` (liveness, no dependencies) and
   `GET /api/health/ready` (public-DataSource `SELECT 1`), both public exact routes in
   `UNAUTHENTICATED_ROUTES` and `@SkipThrottle()`; pinned by `health.integration-spec.ts` and the

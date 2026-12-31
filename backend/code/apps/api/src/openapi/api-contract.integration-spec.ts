@@ -62,6 +62,7 @@ describe('OpenAPI contract (NestJS Swagger → frontend API services and TS mode
     const result = checkApiContract(sources, document, `/${API_GLOBAL_PREFIX}`);
     expect(result.violations).toEqual([]);
     expect(result.callsChecked).toBeGreaterThan(0);
+    expect(result.callsChecked).toBeGreaterThanOrEqual(179);
   });
 
   it('checks request/response field names against the live Swagger schemas and rejects empty schemas', () => {
@@ -75,5 +76,9 @@ describe('OpenAPI contract (NestJS Swagger → frontend API services and TS mode
     expect(result.violations).toEqual([]);
     expect(result.schemasChecked).toBeGreaterThan(0);
     expect(result.requestsChecked).toBeGreaterThan(0);
+    expect(result.requestsChecked).toBeGreaterThanOrEqual(72);
+    expect(result.responsesChecked).toBeGreaterThanOrEqual(8);
+    expect(result.schemasChecked).toBeGreaterThanOrEqual(160);
+    expect(result.skippedCalls).toBe(0);
   });
 });

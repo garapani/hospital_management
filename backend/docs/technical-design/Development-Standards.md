@@ -5504,7 +5504,12 @@ Swagger schema, when a required Swagger field is missing from the frontend type,
 component schema has empty `properties` (an explicit schema-coverage guard). Negative cases are
 pinned in `api-contract-fields.spec.ts` (missing/renamed fields in both directions, required
 fields, nested/array fields, empty schemas). At the recorded run the live check covered 346
-request fields across 72 requests and 191 response fields across 8 responses. Responses are only
+request fields across 72 requests and 191 response fields across 8 responses. **Coverage
+caveat:** the scanners only recognize `this.apiClient.*` today; 15 of the 39 frontend API
+services inject the same client as `this.api` (124 calls) and are outside both checks — a
+temporary generalized-matcher probe surfaced 31 request-field mismatches there. Tracked as
+pending-tasks 7.10; the 200-call/39-service, 72-request and 346-field numbers describe the 24
+services the scanner actually recognizes. Responses are only
 field-checked where Swagger has a response schema: all 179 typed frontend responses initially had
 none, so the patients slice (Patient, nested address/kin, paginated list, consents, portal-invite)
 now carries explicit response DTO metadata (`patients/dto/patient-response.dto.ts` plus
@@ -5655,3 +5660,6 @@ public list and still rejects suffix-collision lookalikes. Keep liveness depende
 Redis/outbox/object-storage readiness check as a separate explicit probe rather than putting it in
 liveness. The operational proof is booting the **built** artifact (`apps/api/dist/main.js`) against
 a restored scratch database and probing both endpoints; Runbook §5 records the 2026-12-31 drill.
+Both probes are public and `@SkipThrottle()`: keep liveness dependency-free and remember readiness
+runs one DB query per unauthenticated request — expose it only to the load balancer/probe network
+and apply ingress rate limiting if that network is not trusted.
