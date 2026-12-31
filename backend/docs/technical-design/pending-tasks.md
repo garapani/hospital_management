@@ -922,7 +922,7 @@ inside the task.
   covered by 4/4 seed tests. Full suite 147 passed/1 skipped suites (1257 passed/1 skipped tests).
   Commits `5be110c`, `6255647`, `2db3ab1`; critic-audited PASS, minor Runbook wording/compliance
   nits fixed afterwards.
-- [ ] **7.3 Core workflow regression pass.** Exercise the real product path end to end:
+- [x] **7.3 Core workflow regression pass.** **Resolved (2026-12-31):** Exercise the real product path end to end:
   registration → appointment → admission → billing → lab/radiology/pharmacy → reporting. Build
   the reusable smoke/E2E suite on `mvp-workflow.integration-spec.ts` (real AppModule, no
   `overrideProvider`/mocks, no `.skip`) and strengthen per-stage state assertions, not just
@@ -932,8 +932,15 @@ inside the task.
   rather than sleeping. Acceptance: one documented command boots the real AppModule and asserts
   each stage's state, failing loudly on regressions; the exact command and when it runs (CI via
   the test suite and/or the named pre-release smoke gate) are recorded in the docs; run it and
-  record results.
-- [ ] **7.4 Operational confidence.** Run a backup/restore and migration-recovery drill and record
+  record results. **Done:** `mvp-workflow.integration-spec.ts` strengthened with per-stage state
+  assertions (appointment Scheduled→CheckedIn→Completed, bed Available→Occupied, stock 100→90 for
+  the dispensed quantity, invoice line/total assertions, payment/Paid + paidAmount, ledger
+  journals, notifications, and deterministic outbox flush for exact reporting-event counts); no
+  mocks/overrideProvider/skip. A non-cached `api:smoke` target was added
+  (`apps/api/package.json`) and passes 2/2 tests in ~6s. Documented in README, Runbook §9, and
+  Development-Standards §147; the spec runs in CI via `api:test` and is the named pre-release
+  smoke gate. Commit `ff1f7c8`.
+- [x] **7.4 Operational confidence.** **Resolved (2026-12-31):** Run a backup/restore and migration-recovery drill and record
   the result in the Runbook; check health endpoints, worker/outbox processing, logging, and
   alerts; produce production builds for both apps (`api:build`, `staff-console:build`).
   Acceptance: drill results, health/worker/logging/alert checks, and both build results recorded
@@ -950,7 +957,20 @@ inside the task.
   `docker-compose.dev.yml`'s MinIO image at the digest-pinned `dappros` mirror used by CI so
   fresh dev onboarding works; do not touch `docker-compose.prod.yml` (production image
   replacement is 7.6, Tech Lead decision).
-- [ ] **7.5 Contract hardening.** The current `swagger.json` has 145 schemas, all with empty
+  **Done:** backup `hospital_db_20261231_153932.dump.gz` (sha256 `2a20e461…d30422`) restored
+  into scratch `restore_drill_20261231_2109` with matching counts (96 tenants; demo 26/6/2/4/9;
+  13 migration rows each) and dropped again; 0107 was removed and re-applied in scratch via
+  `api:migrate-tenants` (table + migration row recreated). `api:build` and
+  `staff-console:build` pass; the built API was booted against the scratch DB and returned 200
+  on `/api/health`, `/api/health/ready`, and a tenant query, and the built frontend served 200.
+  The outbox dispatcher processed a first batch of 50 pending rows across 96 tenants and shut
+  down gracefully; structured Pino JSON logs were observed. New public health probes are covered
+  by `health.integration-spec.ts` and the public-route spec (Development-Standards §148).
+  Dev compose MinIO repointed; prod compose unchanged. **No alert rules exist** in
+  `deploy/` (only scrape config + dashboards) — filed as 7.9. Evidence recorded in Runbook §5.
+  Commits `ee11dc3`, `0979593` plus the Runbook/drill commit. **Caveat:** drills ran on the local
+  dev stack, not production Postgres; the monthly production restore drill remains due.
+- [x] **7.5 Contract hardening.** **Resolved (2026-12-31):** The current `swagger.json` has 145 schemas, all with empty
   `properties`, and `api:openapi`/`api:openapi-contract` run via swc-node without the Nest
   Swagger CLI plugin (the webpack build does apply it) — a field-level check over that artifact
   would pass vacuously. First make the exported document authoritative: align the export path
@@ -963,7 +983,20 @@ inside the task.
   and it currently skips when the frontend directory is absent — make it fail loudly instead of
   skipping and name it accurately. Acceptance: checker fails on a missing/renamed frontend field
   and on empty schemas; negative tests committed; DTO metadata coverage reported; backend tests,
-  typecheck, and lint green.
+  typecheck, and lint green. **Done:** explicit `@ApiProperty` metadata added across the request
+  DTOs, so the swc-node export emits 160 non-empty component schemas; the field checker
+  (`api-contract-fields.ts`) compares request/response fields recursively against live schemas
+  and rejects any empty component schema; 6 committed negative tests cover missing/renamed,
+  required, nested/array, and empty-schema cases. Live check: 346 request fields across 72
+  requests, 191 response fields across 8 responses (patients response-DTO slice), 171 typed
+  responses still without a Swagger response schema (tracked as 7.8). The contract integration
+  spec now fails loudly without the sibling frontend, the root backend CI checks the public
+  frontend repo out, and five real request-field mismatches were fixed on the frontend
+  (`02c502b`: unsupported appointment `status`, patient `consents`, fraction `baseAmount`, and
+  ward receive/consume type split). Docs in Development-Standards §145 and README. Commits
+  `6eaccc6`, `996dcef`, `cc1bfc8`, `b2f7c4e`; backend typecheck/lint and 10 contract/patients
+  suites (59 tests) green. **Coverage caveat:** response-field checking is real but only covers
+  endpoints that have response schemas; 7.8 completes the remaining response metadata.
 - [ ] **7.6 Object-storage image replacement and upgrade drill (Tech Lead decision).** Added
   2026-12-31 after 7.1 found the pinned `minio/minio:RELEASE.2025-09-07T16-13-09Z` image is no
   longer publicly pullable (Docker Hub/Quay/GHCR deny it), while `docker-compose.dev.yml:33` and
@@ -1004,6 +1037,12 @@ inside the task.
   `api:openapi-contract` and tracking the checked/missing counts here. Acceptance: every typed
   frontend response either has a non-empty response schema checked by the field contract or is
   documented as an exception, and the checker stays field-level and green.
+- [ ] **7.9 Alerting rules for API health, database, outbox, and backups.** Added 2026-12-31 from
+  7.4: `deploy/` has Prometheus scrape configuration plus Grafana dashboards/provisioning but no
+  alert rules. Add and verify alert rules (API liveness/readiness failure, database unavailable,
+  outbox pending/attempt backlog, failed backups) routed to an on-call channel, and record a
+  firing/resolution drill. Acceptance: rules are provisioned, fire in a drill, and the route to
+  the operator is documented in the Runbook.
 
 ## Dependencies worth calling out explicitly
 

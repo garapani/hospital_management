@@ -292,7 +292,46 @@ rehearsing this against a local dev stack instead.)
 
 | Date | Dump used (filename/date) | Result | Notes |
 |---|---|---|---|
-| _(fill in after first drill)_ | | | |
+| 2026-12-31 | `hospital_db_20261231_153932.dump.gz` (181 KB, sha256 `2a20e461…d30422`) | **PASS (local dev stack)** | Backup → scratch restore matched source: 96 tenants; demo 26 patients / 6 schedules / 2 leaves / 4 rates / 9 consents / 13 migration rows; 0107 migration-recovery re-apply also verified; scratch DB dropped afterwards. A production-Postgres drill is still due per the monthly procedure. |
+
+#### Phase 7.4 operational-confidence evidence (2026-12-31, local dev stack)
+
+- **Backup:** ran `scripts/backup-db.sh` with the dev-compose overrides
+  (`COMPOSE_FILE=docker-compose.dev.yml POSTGRES_SERVICE=api-postgres BACKUP_DIR=/tmp/hospital-drills/backup`);
+  it dumped, validated (`pg_restore --list`), compressed, and pruned successfully. The dump is
+  `hospital_db_20261231_153932.dump.gz`, 181 KB, sha256
+  `2a20e461fd747866986163538270e606dc6e0338b85f09453dd4117b28d30422`.
+- **Restore:** created scratch database `restore_drill_20261231_2109` on the same Postgres, ran
+  `pg_restore --no-owner --no-privileges` from the dump, and compared row counts with the source
+  (`hospital_db`): both had 96 tenants, demo 26 patients, 6 doctor schedules, 2 doctor leaves,
+  4 HSN/SAC rates, 9 patient consents, and 13 migration rows in each of `tenant_demo` and
+  `tenant___platform`. Scratch database dropped after the drill.
+- **Migration recovery:** in the restored scratch database dropped
+  `tenant_demo.patient_consents` and deleted its `0107` migration row, then ran
+  `api:migrate-tenants` against the scratch DB: it processed the 2 live schemas and recreated the
+  table + migration row (table empty, as expected for a create-table-only migration). This proves
+  the recovery path; the `0107` row count went 0→1 and `to_regclass` resolved again.
+- **Production builds:** `api:build` exit 0 (`apps/api/dist/main.js`),
+  `staff-console:build` exit 0 (`dist/apps/staff-console/browser/index.html`).
+- **Built-artifact smoke:** started `apps/api/dist/main.js` with `NODE_ENV=production`, `PORT=3100`
+  and the restored scratch DB; `GET /api/health/ready` → 200
+  `{"status":"ok","database":"up"}`, `GET /api/health` → 200, and a tenant query
+  (`GET /api/branding` with `x-tenant-id: demo`) → 200. Logs were structured Pino JSON with
+  correlation IDs. Served the built frontend with `python3 -m http.server` and fetched `/` → 200.
+- **Outbox worker:** ran the dispatcher entrypoint against scratch with a 60 s poll interval;
+  it logged `processed 50 outbox row(s) across 96 tenant(s)`, pending `tenant_demo.outbox_events`
+  fell 556 → 506, then it handled SIGTERM gracefully. (This was a first batch, not a full drain.)
+- **Health probes added:** `GET /api/health` (liveness, no dependencies) and
+  `GET /api/health/ready` (public-DataSource `SELECT 1`), both public exact routes in
+  `UNAUTHENTICATED_ROUTES` and `@SkipThrottle()`; pinned by `health.integration-spec.ts` and the
+  unauthenticated-routes spec. See Development-Standards §148.
+- **Alerts:** `deploy/` has Prometheus scrape config + Grafana dashboards/provisioning but **no
+  alert rules or alerting provisioning**. Recorded as pending-tasks 7.9, not invented here.
+- **Dev-only MinIO interim:** `docker-compose.dev.yml` now points at the digest-pinned
+  `dappros/minio` mirror used by CI (the upstream image is unpullable); `docker-compose.prod.yml`
+  is deliberately unchanged pending the Tech Lead's 7.6 decision.
+- **Caveat:** these drills ran against the local dev Postgres/compose, not production Postgres;
+  the monthly production restore drill in this Runbook is still the required production check.
 
 ### Continuous WAL Archiving / Point-in-Time Recovery (PITR)
 

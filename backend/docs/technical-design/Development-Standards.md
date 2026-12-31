@@ -5640,3 +5640,18 @@ uses the fixed tenant prefix `mvp_workflow` (same convention as every other inte
 two simultaneous runs would drop/recreate the same `tenant_mvp_workflow_1` schema. Runbook §9
 documents the command, expected output, when to run it (CI via `api:test`, pre-release, post-restore),
 and how to interpret failures.
+
+## 148. Public health probes are exact unauthenticated routes; liveness has no dependencies and readiness only checks the public DataSource (Phase 7.4)
+
+`GET /api/health` (liveness) returns `{ status: 'ok', uptimeSeconds, timestamp }` without touching
+any dependency; `GET /api/health/ready` runs `SELECT 1` on the global/public-schema `DataSource`
+and returns 503 with `{ status: 'error', database: 'down' }` when that fails. Both are listed as
+exact paths/methods in `UNAUTHENTICATED_ROUTES` (`libs/tenant-context`) so `AuthContextMiddleware`
+excludes them, and both are `@SkipThrottle()` so monitoring probes are not rate-limited. The
+public-route list is the single source of truth: a new probe path that is not added there requires
+auth and is not a usable health check. `health.integration-spec.ts` boots the real AppModule and
+calls both without authentication or a tenant header; `unauthenticated-routes.spec.ts` pins the
+public list and still rejects suffix-collision lookalikes. Keep liveness dependency-free; add any
+Redis/outbox/object-storage readiness check as a separate explicit probe rather than putting it in
+liveness. The operational proof is booting the **built** artifact (`apps/api/dist/main.js`) against
+a restored scratch database and probing both endpoints; Runbook §5 records the 2026-12-31 drill.
