@@ -27,9 +27,13 @@ describe('TenantsController (integration)', () => {
 
   /** Fully-provisioned tenants (schema + role + registry row) — drop all three. */
   async function dropProvisionedTenant(hospitalId: string): Promise<void> {
-    await ctx.dataSource.query(`DROP SCHEMA IF EXISTS "tenant_${hospitalId}" CASCADE`);
+    await ctx.dataSource.query(
+      `DROP SCHEMA IF EXISTS "tenant_${hospitalId}" CASCADE`,
+    );
     await ctx.dataSource.query(`DROP ROLE IF EXISTS "tenant_${hospitalId}"`);
-    await ctx.dataSource.query(`DELETE FROM tenants WHERE "hospitalId" = $1`, [hospitalId]);
+    await ctx.dataSource.query(`DELETE FROM tenants WHERE "hospitalId" = $1`, [
+      hospitalId,
+    ]);
   }
 
   async function cleanMatchingTenants(): Promise<void> {
@@ -53,11 +57,16 @@ describe('TenantsController (integration)', () => {
     for (const { rolname } of roles) {
       await ctx.dataSource.query(`DROP ROLE IF EXISTS "${rolname}"`);
     }
-    await ctx.dataSource.query(`DELETE FROM tenants WHERE "hospitalId" LIKE 'test_tenant_ctrl_%'`);
+    await ctx.dataSource.query(
+      `DELETE FROM tenants WHERE "hospitalId" LIKE 'test_tenant_ctrl_%'`,
+    );
   }
 
   beforeAll(async () => {
-    ctx = await setupTenantTestContext({ namePrefix: 'tenant_ctrl', seedRbac: true });
+    ctx = await setupTenantTestContext({
+      namePrefix: 'tenant_ctrl',
+      seedRbac: true,
+    });
     await cleanMatchingTenants();
     adminToken = await signTestToken({
       sub: 'tenants-controller-admin',
@@ -65,7 +74,9 @@ describe('TenantsController (integration)', () => {
       permissions: ['system-admin.tenants.manage'],
     });
 
-    const moduleRef = await Test.createTestingModule({ imports: [TenantsModule] })
+    const moduleRef = await Test.createTestingModule({
+      imports: [TenantsModule],
+    })
       .overrideProvider(DataSource)
       .useValue(ctx.dataSource)
       .compile();
@@ -88,7 +99,10 @@ describe('TenantsController (integration)', () => {
     // break their platform-admin login until they re-seed. Only remove it if this suite is the one
     // that inserted it.
     if (platformTenantInsertedByThisSuite) {
-      await ctx.dataSource.query(`DELETE FROM tenants WHERE "hospitalId" = $1`, [PLATFORM_TENANT_ID]);
+      await ctx.dataSource.query(
+        `DELETE FROM tenants WHERE "hospitalId" = $1`,
+        [PLATFORM_TENANT_ID],
+      );
     }
     await teardownTenantTestContext(ctx);
     await app?.close();
@@ -98,7 +112,10 @@ describe('TenantsController (integration)', () => {
     const response = await request(app.getHttpServer())
       .post('/tenants')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ hospitalId: 'test_tenant_ctrl_create', hospitalName: 'Ctrl Create Hospital' });
+      .send({
+        hospitalId: 'test_tenant_ctrl_create',
+        hospitalName: 'Ctrl Create Hospital',
+      });
 
     expect(response.status).toBe(201);
     expect(response.body.hospitalId).toBe('test_tenant_ctrl_create');
@@ -119,19 +136,25 @@ describe('TenantsController (integration)', () => {
         password: expect.any(String),
       }),
     );
-    expect(response.body.adminCredentials.password.length).toBeGreaterThanOrEqual(8);
+    expect(
+      response.body.adminCredentials.password.length,
+    ).toBeGreaterThanOrEqual(8);
 
     // The account actually exists in the tenant schema with the Hospital Admin role.
-    const accountRows: { username: string; roleName: string }[] = await ctx.dataSource.query(
-      `SELECT a.username, r.name AS "roleName"
+    const accountRows: { username: string; roleName: string }[] =
+      await ctx.dataSource.query(
+        `SELECT a.username, r.name AS "roleName"
        FROM "${`tenant_${hospitalId}`}".accounts a
        JOIN "${`tenant_${hospitalId}`}".account_roles ar ON ar."accountId" = a.id
        JOIN roles r ON r.id = ar."roleId"
        WHERE a.username = $1`,
-      [`admin.${hospitalId}`],
-    );
+        [`admin.${hospitalId}`],
+      );
     expect(accountRows).toEqual([
-      expect.objectContaining({ username: `admin.${hospitalId}`, roleName: 'Hospital Admin' }),
+      expect.objectContaining({
+        username: `admin.${hospitalId}`,
+        roleName: 'Hospital Admin',
+      }),
     ]);
   });
 
@@ -158,13 +181,19 @@ describe('TenantsController (integration)', () => {
     const first = await request(app.getHttpServer())
       .post('/tenants')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ hospitalId: 'test_tenant_ctrl_dup', hospitalName: 'Dup Hospital' });
+      .send({
+        hospitalId: 'test_tenant_ctrl_dup',
+        hospitalName: 'Dup Hospital',
+      });
     expect(first.status).toBe(201);
 
     const response = await request(app.getHttpServer())
       .post('/tenants')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ hospitalId: 'test_tenant_ctrl_dup', hospitalName: 'Dup Hospital Again' });
+      .send({
+        hospitalId: 'test_tenant_ctrl_dup',
+        hospitalName: 'Dup Hospital Again',
+      });
 
     expect(response.status).toBe(409);
   });
@@ -173,27 +202,47 @@ describe('TenantsController (integration)', () => {
     const createRes = await request(app.getHttpServer())
       .post('/tenants')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ hospitalId: 'test_tenant_ctrl_list', hospitalName: 'List Hospital' });
+      .send({
+        hospitalId: 'test_tenant_ctrl_list',
+        hospitalName: 'List Hospital',
+      });
     expect(createRes.status).toBe(201);
 
-    // limit=100, not the default 20 — the full suite runs many spec files against this same
-    // shared platform DB in parallel, so page 1 at the default size can miss a just-created row.
-    const response = await request(app.getHttpServer())
+    // The full suite runs many spec files against this same shared platform DB in parallel, and
+    // listTenants orders by createdAt ASC with the page size capped at 100 — so the just-created
+    // row is near the end of the list and can sit beyond page 1 when concurrent specs push the
+    // total past 100. Walk from the last page backwards: new test tenants append at the end, so
+    // this finds the row regardless of how many exist, without assuming a single page fits.
+    const firstPage = await request(app.getHttpServer())
       .get('/tenants?limit=100')
       .set('Authorization', `Bearer ${adminToken}`);
-    expect(response.status).toBe(200);
-    expect(
-      response.body.data.some(
+    expect(firstPage.status).toBe(200);
+
+    let found = false;
+    for (
+      let page = firstPage.body.meta.totalPages;
+      page >= 1 && !found;
+      page -= 1
+    ) {
+      const response = await request(app.getHttpServer())
+        .get(`/tenants?limit=100&page=${page}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(response.status).toBe(200);
+      found = response.body.data.some(
         (t: { hospitalId: string }) => t.hospitalId === 'test_tenant_ctrl_list',
-      ),
-    ).toBe(true);
+      );
+    }
+    expect(found).toBe(true);
   });
 
   it('gets a single tenant, 404 for an unknown one', async () => {
     const createRes = await request(app.getHttpServer())
       .post('/tenants')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ hospitalId: 'test_tenant_ctrl_get', hospitalName: 'Get Hospital' });
+      .send({
+        hospitalId: 'test_tenant_ctrl_get',
+        hospitalName: 'Get Hospital',
+      });
     expect(createRes.status).toBe(201);
 
     const found = await request(app.getHttpServer())
@@ -212,7 +261,10 @@ describe('TenantsController (integration)', () => {
     const createRes = await request(app.getHttpServer())
       .post('/tenants')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ hospitalId: 'test_tenant_ctrl_lifecycle', hospitalName: 'Lifecycle Hospital' });
+      .send({
+        hospitalId: 'test_tenant_ctrl_lifecycle',
+        hospitalName: 'Lifecycle Hospital',
+      });
     expect(createRes.status).toBe(201);
 
     const suspended = await request(app.getHttpServer())
@@ -232,7 +284,10 @@ describe('TenantsController (integration)', () => {
     const response = await request(app.getHttpServer())
       .post('/tenants')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ hospitalId: PLATFORM_TENANT_ID, hospitalName: 'Should Not Exist' });
+      .send({
+        hospitalId: PLATFORM_TENANT_ID,
+        hospitalName: 'Should Not Exist',
+      });
 
     expect(response.status).toBe(400);
   });
@@ -257,7 +312,9 @@ describe('TenantsController (integration)', () => {
       .set('Authorization', `Bearer ${adminToken}`);
 
     expect(response.status).toBe(200);
-    const ids = response.body.data.map((t: { hospitalId: string }) => t.hospitalId);
+    const ids = response.body.data.map(
+      (t: { hospitalId: string }) => t.hospitalId,
+    );
     expect(ids).not.toContain(PLATFORM_TENANT_ID);
   });
 
@@ -320,8 +377,15 @@ describe('TenantsController (integration)', () => {
     });
 
     it('enables exactly the requested roles and disables the rest', async () => {
-      const all = (await getRoles()).body as { id: string; name: string; isCrossTenant: boolean }[];
-      const keep = all.filter((role) => !role.isCrossTenant).slice(0, 2).map((role) => role.id);
+      const all = (await getRoles()).body as {
+        id: string;
+        name: string;
+        isCrossTenant: boolean;
+      }[];
+      const keep = all
+        .filter((role) => !role.isCrossTenant)
+        .slice(0, 2)
+        .map((role) => role.id);
 
       const response = await request(app.getHttpServer())
         .patch(`/tenants/${hospitalId}/roles`)
@@ -336,7 +400,11 @@ describe('TenantsController (integration)', () => {
     });
 
     it('rejects enabling a cross-tenant role (Super Admin) with 400', async () => {
-      const all = (await getRoles()).body as { id: string; name: string; isCrossTenant: boolean }[];
+      const all = (await getRoles()).body as {
+        id: string;
+        name: string;
+        isCrossTenant: boolean;
+      }[];
       const superAdmin = all.find((role) => role.name === 'Super Admin');
       expect(superAdmin).toBeDefined();
       expect(superAdmin!.isCrossTenant).toBe(true);
@@ -360,9 +428,14 @@ describe('TenantsController (integration)', () => {
     });
 
     it('refuses to disable a role that an account still holds, naming the holder', async () => {
-      const all = (await getRoles()).body as { id: string; name: string; isCrossTenant: boolean }[];
+      const all = (await getRoles()).body as {
+        id: string;
+        name: string;
+        isCrossTenant: boolean;
+      }[];
       const assignable = all.filter((role) => !role.isCrossTenant);
-      const doctor = assignable.find((role) => role.name === 'Doctor') ?? assignable[0];
+      const doctor =
+        assignable.find((role) => role.name === 'Doctor') ?? assignable[0];
 
       // Enable everything, then give an account the role we are about to try to remove.
       await request(app.getHttpServer())
@@ -386,7 +459,11 @@ describe('TenantsController (integration)', () => {
       const response = await request(app.getHttpServer())
         .patch(`/tenants/${hospitalId}/roles`)
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ roleIds: assignable.filter((role) => role.id !== doctor.id).map((role) => role.id) });
+        .send({
+          roleIds: assignable
+            .filter((role) => role.id !== doctor.id)
+            .map((role) => role.id),
+        });
 
       expect(response.status).toBe(409);
       expect(response.body.blocked).toEqual([
@@ -398,7 +475,10 @@ describe('TenantsController (integration)', () => {
       ]);
 
       // And the role really is still enabled — the refusal must not partially apply.
-      const after = (await getRoles()).body as { id: string; enabled: boolean }[];
+      const after = (await getRoles()).body as {
+        id: string;
+        enabled: boolean;
+      }[];
       expect(after.find((role) => role.id === doctor.id)?.enabled).toBe(true);
     });
   });
@@ -509,10 +589,11 @@ describe('TenantsController (integration)', () => {
       expect(purged.status).toBe(200);
       expect(purged.body).toEqual({ purged: purgeId });
 
-      const rows: { hospitalId: string; status: string }[] = await ctx.dataSource.query(
-        `SELECT "hospitalId", status FROM tenants WHERE "hospitalId" = $1`,
-        [purgeId],
-      );
+      const rows: { hospitalId: string; status: string }[] =
+        await ctx.dataSource.query(
+          `SELECT "hospitalId", status FROM tenants WHERE "hospitalId" = $1`,
+          [purgeId],
+        );
       expect(rows).toHaveLength(1);
       expect(rows[0].status).toBe('purged');
       const schemas: { nspname: string }[] = await ctx.dataSource.query(
