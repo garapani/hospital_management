@@ -75,10 +75,11 @@ jobs:
           done
 
       # MinIO is started as a plain `docker run` step rather than a job `services:` entry:
-      # GitHub's `services.*.command` handling overrides the image entrypoint on some runners and
-      # would break `server /data`. The dappros image is the same release as dev/prod (official
-      # minio/minio is unpullable), pinned by digest; it includes curl for the health check, unlike
-      # the Chainguard variant.
+      # GitHub's services `command`/`entrypoint` support is flag-gated/preview
+      # (`AllowServiceContainerCommand` may be off), so relying on it would not run `server /data`
+      # on runners where it is disabled. The dappros image is the same release as dev/prod
+      # (official minio/minio is unpullable), pinned by digest; it includes curl for the health
+      # check, unlike the Chainguard variant.
       - name: Start MinIO
         run: |
           docker run -d --name minio \
