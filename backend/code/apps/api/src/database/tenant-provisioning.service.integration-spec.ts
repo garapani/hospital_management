@@ -31,7 +31,10 @@ describe('TenantProvisioningService (integration)', () => {
     );
     expect(schemaRows).toHaveLength(1);
 
-    const roleRows = await dataSource.query(`SELECT 1 FROM pg_roles WHERE rolname = $1`, [schemaName]);
+    const roleRows = await dataSource.query(
+      `SELECT 1 FROM pg_roles WHERE rolname = $1`,
+      [schemaName],
+    );
     expect(roleRows).toHaveLength(1);
 
     // accounts table (from the first tenant migration) exists in the new schema
@@ -49,8 +52,12 @@ describe('TenantProvisioningService (integration)', () => {
        ORDER BY privilege_type`,
       [schemaName, schemaName],
     );
-    const privileges = grantRows.map((r: { privilege_type: string }) => r.privilege_type);
-    expect(privileges).toEqual(expect.arrayContaining(['DELETE', 'INSERT', 'SELECT', 'UPDATE']));
+    const privileges = grantRows.map(
+      (r: { privilege_type: string }) => r.privilege_type,
+    );
+    expect(privileges).toEqual(
+      expect.arrayContaining(['DELETE', 'INSERT', 'SELECT', 'UPDATE']),
+    );
   });
 
   it('grants hospital_db_user membership in the tenant role, so SET ROLE succeeds', async () => {
@@ -58,7 +65,163 @@ describe('TenantProvisioningService (integration)', () => {
     await queryRunner.connect();
     try {
       await queryRunner.startTransaction();
-      await expect(queryRunner.query(`SET LOCAL ROLE "${schemaName}"`)).resolves.not.toThrow();
+      await expect(
+        queryRunner.query(`SET LOCAL ROLE "${schemaName}"`),
+      ).resolves.not.toThrow();
+      await queryRunner.rollbackTransaction();
+    } finally {
+      await queryRunner.release();
+    }
+  });
+
+  it('provisions the doctor availability, HSN/SAC tax-rate, and patient-consent tables with their key constraints', async () => {
+    await service.provisionTenantSchema(tenantId);
+
+    const tables: { table_name: string }[] = await dataSource.query(
+      `SELECT table_name FROM information_schema.tables
+       WHERE table_schema = $1
+         AND table_name IN ('doctor_schedules', 'doctor_leaves', 'hsn_sac_tax_rates', 'patient_consents')
+       ORDER BY table_name`,
+      [schemaName],
+    );
+    expect(tables.map((row) => row.table_name)).toEqual([
+      'doctor_leaves',
+      'doctor_schedules',
+      'hsn_sac_tax_rates',
+      'patient_consents',
+    ]);
+
+    const migrationRows: { name: string }[] = await dataSource.query(
+      `SELECT name FROM "${schemaName}".migrations
+       WHERE name IN (
+         'CreateDoctorSchedulesAndLeaves3000000000010',
+         'CreateHsnSacTaxRates3000000000011',
+         'CreatePatientConsents3000000000012'
+       )
+       ORDER BY id`,
+    );
+    expect(migrationRows.map((row) => row.name)).toEqual([
+      'CreateDoctorSchedulesAndLeaves3000000000010',
+      'CreateHsnSacTaxRates3000000000011',
+      'CreatePatientConsents3000000000012',
+    ]);
+
+    const constraints: { conname: string; contype: string }[] =
+      await dataSource.query(
+        `SELECT c.conname, c.contype::text AS contype
+       FROM pg_constraint c
+       JOIN pg_class r ON r.oid = c.conrelid
+       JOIN pg_namespace n ON n.oid = r.relnamespace
+       WHERE n.nspname = $1
+         AND r.relname IN ('doctor_schedules', 'doctor_leaves', 'hsn_sac_tax_rates', 'patient_consents')
+       ORDER BY c.conname`,
+        [schemaName],
+      );
+    const constraintNames = constraints.map((row) => row.conname);
+    expect(constraintNames).toEqual(
+      expect.arrayContaining([
+        'doctor_schedules_pkey',
+        'chk_doctor_schedules_day_of_week',
+        'chk_doctor_schedules_slot_duration',
+        'doctor_leaves_pkey',
+        'PK_hsn_sac_tax_rates_id',
+        'UQ_hsn_sac_tax_rates_code',
+        'CHK_hsn_sac_tax_rates_category',
+        'CHK_hsn_sac_tax_rates_rate_percent',
+        'patient_consents_pkey',
+        'CHK_patient_consents_type',
+        'CHK_patient_consents_granted_state',
+      ]),
+    );
+
+    // The patient-consents foreign key must still point at this schema's patients table.
+    const foreignKeys: { conname: string; referenced_table: string }[] =
+      await dataSource.query(
+        `SELECT c.conname, ref.relname AS referenced_table
+       FROM pg_constraint c
+       JOIN pg_class r ON r.oid = c.conrelid
+       JOIN pg_namespace n ON n.oid = r.relnamespace
+       JOIN pg_class ref ON ref.oid = c.confrelid
+       WHERE n.nspname = $1 AND r.relname = 'patient_consents' AND c.contype = 'f'`,
+        [schemaName],
+      );
+    expect(foreignKeys).toEqual([
+      { conname: 'FK_patient_consents_patient', referenced_table: 'patients' },
+    ]);
+
+    const indexNames: string[] = (
+      await dataSource.query(
+        `SELECT indexname FROM pg_indexes
+         WHERE schemaname = $1
+           AND tablename IN ('doctor_schedules', 'doctor_leaves', 'hsn_sac_tax_rates', 'patient_consents')
+         ORDER BY indexname`,
+        [schemaName],
+      )
+    ).map((row: { indexname: string }) => row.indexname);
+    expect(indexNames).toEqual(
+      expect.arrayContaining([
+        'UQ_doctor_schedules_doctor_day_start',
+        'IDX_doctor_schedules_doctor_id',
+        'IDX_doctor_leaves_doctor_id',
+        'IDX_doctor_leaves_doctor_date',
+        'UQ_patient_consents_patient_type',
+      ]),
+    );
+  });
+
+  it('lets the tenant role read and write every new table after fresh provisioning', async () => {
+    await service.provisionTenantSchema(tenantId);
+
+    const queryRunner = dataSource.createQueryRunner();
+    await queryRunner.connect();
+    try {
+      await queryRunner.startTransaction();
+      // Everything below runs as the tenant's own NOLOGIN role — the same role production
+      // requests SET LOCAL ROLE into — not as the privileged migration user.
+      await queryRunner.query(`SET LOCAL ROLE "${schemaName}"`);
+
+      const [{ id: patientId }]: { id: string }[] = await queryRunner.query(
+        `INSERT INTO patients ("patientNo", "firstName", "lastName", gender, "phoneNumber")
+         VALUES ('PROV-0001', 'Provision', 'Role', 'Female', '9000000901')
+         RETURNING id`,
+      );
+      await queryRunner.query(
+        `INSERT INTO doctor_schedules ("doctorId", "dayOfWeek", "startTime", "endTime")
+         VALUES ('00000000-0000-4000-8000-0000000000e1', 1, '09:00', '17:00')`,
+      );
+      await queryRunner.query(
+        `INSERT INTO doctor_leaves ("doctorId", "leaveDate", reason)
+         VALUES ('00000000-0000-4000-8000-0000000000e1', '2027-01-15', 'Provisioning test')`,
+      );
+      await queryRunner.query(
+        `INSERT INTO hsn_sac_tax_rates (code, description, "ratePercent", category, "createdBy")
+         VALUES ('PROV-3004', 'Provisioning test', 12, 'HSN', 'provisioning-test')`,
+      );
+      await queryRunner.query(
+        `INSERT INTO patient_consents ("patientId", "consentType", granted, "grantedAt")
+         VALUES ($1, 'Registration', true, now())`,
+        [patientId],
+      );
+
+      const [{ schedules, leaves, rates, consents }]: {
+        schedules: string;
+        leaves: string;
+        rates: string;
+        consents: string;
+      }[] = await queryRunner.query(
+        `SELECT
+           (SELECT count(*) FROM doctor_schedules)::text AS schedules,
+           (SELECT count(*) FROM doctor_leaves)::text AS leaves,
+           (SELECT count(*) FROM hsn_sac_tax_rates)::text AS rates,
+           (SELECT count(*) FROM patient_consents)::text AS consents`,
+      );
+      expect({ schedules, leaves, rates, consents }).toEqual({
+        schedules: '1',
+        leaves: '1',
+        rates: '1',
+        consents: '1',
+      });
+
       await queryRunner.rollbackTransaction();
     } finally {
       await queryRunner.release();
@@ -66,8 +229,8 @@ describe('TenantProvisioningService (integration)', () => {
   });
 
   it('rejects an unsafe tenant id', async () => {
-    await expect(service.provisionTenantSchema('bad; DROP TABLE tenants;')).rejects.toThrow(
-      'Refusing to provision unsafe tenant id',
-    );
+    await expect(
+      service.provisionTenantSchema('bad; DROP TABLE tenants;'),
+    ).rejects.toThrow('Refusing to provision unsafe tenant id');
   });
 });
