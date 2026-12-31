@@ -12,7 +12,9 @@ function escapeRegExp(value: string): string {
  *  not a plain suffix match, which is what let PlatformBrandingController's nested admin route
  *  (`platform/tenants/:hospitalId/branding`) collide with the public `branding` route below. */
 function buildPrefixAwareMatcher(path: string): (url: string) => boolean {
-  const pattern = new RegExp(`^(/${escapeRegExp(API_GLOBAL_PREFIX)})?/${escapeRegExp(path)}$`);
+  const pattern = new RegExp(
+    `^(/${escapeRegExp(API_GLOBAL_PREFIX)})?/${escapeRegExp(path)}$`,
+  );
   return (url) => pattern.test(url);
 }
 
@@ -22,12 +24,17 @@ export interface UnauthenticatedRoute {
   matchFallback: (originalUrl: string) => boolean;
 }
 
-const ROUTE_PATHS: ReadonlyArray<{ path: string; method: UnauthenticatedRoute['method'] }> = [
+const ROUTE_PATHS: ReadonlyArray<{
+  path: string;
+  method: UnauthenticatedRoute['method'];
+}> = [
   { path: 'auth/login', method: 'POST' },
   { path: 'auth/refresh', method: 'POST' },
   { path: 'auth/logout', method: 'POST' },
   { path: 'auth/change-password', method: 'POST' },
   { path: 'metrics', method: 'GET' },
+  { path: 'health', method: 'GET' },
+  { path: 'health/ready', method: 'GET' },
   // '/branding' can't be a plain suffix match: PlatformBrandingController's JWT-protected admin
   // routes (@Controller('platform/tenants/:hospitalId/branding')) also end in '/branding'.
   // TenantBrandingController's public route is a single top-level segment
@@ -42,12 +49,17 @@ const ROUTE_PATHS: ReadonlyArray<{ path: string; method: UnauthenticatedRoute['m
 // .endsWith('/branding') on one entry, correct for every OTHER entry at the time it was written,
 // wrong the moment a differently-shaped route happened to share a suffix). Adding a new
 // unauthenticated route now only ever requires one line here.
-export const UNAUTHENTICATED_ROUTES: readonly UnauthenticatedRoute[] = ROUTE_PATHS.map((route) => ({
-  ...route,
-  matchFallback: buildPrefixAwareMatcher(route.path),
-}));
+export const UNAUTHENTICATED_ROUTES: readonly UnauthenticatedRoute[] =
+  ROUTE_PATHS.map((route) => ({
+    ...route,
+    matchFallback: buildPrefixAwareMatcher(route.path),
+  }));
 
-export function isExpectedUnauthenticatedFallback(originalUrl: string): boolean {
+export function isExpectedUnauthenticatedFallback(
+  originalUrl: string,
+): boolean {
   const urlWithoutQuery = originalUrl.split('?')[0];
-  return UNAUTHENTICATED_ROUTES.some((route) => route.matchFallback(urlWithoutQuery));
+  return UNAUTHENTICATED_ROUTES.some((route) =>
+    route.matchFallback(urlWithoutQuery),
+  );
 }

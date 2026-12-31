@@ -1,9 +1,23 @@
-import { MiddlewareConsumer, Module, NestModule, RequestMethod } from '@nestjs/common';
+import {
+  MiddlewareConsumer,
+  Module,
+  NestModule,
+  RequestMethod,
+} from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
-import { ObservabilityLoggerModule, ObservabilityMetricsModule, MetricsService, metricsMiddleware } from '@hospital/observability';
-import { TenantContextModule, TenantContextMiddleware, UNAUTHENTICATED_ROUTES } from '@hospital/tenant-context';
+import {
+  ObservabilityLoggerModule,
+  ObservabilityMetricsModule,
+  MetricsService,
+  metricsMiddleware,
+} from '@hospital/observability';
+import {
+  TenantContextModule,
+  TenantContextMiddleware,
+  UNAUTHENTICATED_ROUTES,
+} from '@hospital/tenant-context';
 import { AuthContextMiddleware } from '@hospital/auth-guards';
 import { AuthModule } from '../auth/auth.module.js';
 import { TenantsModule } from '../tenants/tenants.module.js';
@@ -17,6 +31,7 @@ import { DirectoryModule } from '../directory/directory.module.js';
 import { PatientsModule } from '../patients/patients.module.js';
 import { PatientPortalModule } from '../patient-portal/patient-portal.module.js';
 import { AppointmentsModule } from '../appointments/appointments.module.js';
+import { HealthController } from './health.controller.js';
 import { VitalsModule } from '../clinical/vitals/vitals.module.js';
 import { EncountersModule } from '../clinical/encounters/encounters.module.js';
 import { TriageModule } from '../clinical/triage/triage.module.js';
@@ -61,7 +76,13 @@ import { VaccinationModule } from '../vaccination/vaccination.module.js';
         // three configured names, so `reflector.getAllAndOverride` never found it and the route
         // fell back to the (stacked) module defaults instead of the intended tighter limit —
         // making the auth-specific throttle a complete no-op on top of the global overcap.
-        throttlers: [{ name: 'default', ttl: 60000, limit: Number(process.env['RATE_LIMIT_DEFAULT'] ?? 100) }],
+        throttlers: [
+          {
+            name: 'default',
+            ttl: 60000,
+            limit: Number(process.env['RATE_LIMIT_DEFAULT'] ?? 100),
+          },
+        ],
         // Passing connection options (not a pre-built ioredis instance) so
         // ThrottlerStorageRedisService creates and owns the client itself — only then does its
         // onModuleDestroy() actually disconnect it (disconnectRequired is only set on the
@@ -141,6 +162,7 @@ import { VaccinationModule } from '../vaccination/vaccination.module.js';
     SsuModule,
     VaccinationModule,
   ],
+  controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule implements NestModule {
