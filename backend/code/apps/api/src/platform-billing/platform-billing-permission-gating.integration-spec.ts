@@ -2,7 +2,10 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AuthContextMiddleware } from '@hospital/auth-guards';
-import { TenantContextMiddleware, TenantContextService } from '@hospital/tenant-context';
+import {
+  TenantContextMiddleware,
+  TenantContextService,
+} from '@hospital/tenant-context';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { PlatformBillingModule } from './platform-billing.module.js';
@@ -23,7 +26,10 @@ describe('PlatformBillingController permission gating (integration)', () => {
   let platformToken: string;
 
   beforeAll(async () => {
-    ctx = await setupTenantTestContext({ namePrefix: 'billing_http', seedRbac: true });
+    ctx = await setupTenantTestContext({
+      namePrefix: 'billing_http',
+      seedRbac: true,
+    });
     noPermissionToken = await signTestToken({
       sub: 'billing-http-user',
       hospitalId: ctx.tenantId,
@@ -40,7 +46,9 @@ describe('PlatformBillingController permission gating (integration)', () => {
       [`${PREFIX}hospital`],
     );
 
-    const moduleRef = await Test.createTestingModule({ imports: [PlatformBillingModule] })
+    const moduleRef = await Test.createTestingModule({
+      imports: [PlatformBillingModule],
+    })
       .overrideProvider(DataSource)
       .useValue(ctx.dataSource)
       .compile();
@@ -52,15 +60,23 @@ describe('PlatformBillingController permission gating (integration)', () => {
     const authContextMiddleware = new AuthContextMiddleware(jwtService);
     app.use(authContextMiddleware.use.bind(authContextMiddleware));
     app.use(
-      new TenantContextMiddleware(tenantContext).use.bind(new TenantContextMiddleware(tenantContext)),
+      new TenantContextMiddleware(tenantContext).use.bind(
+        new TenantContextMiddleware(tenantContext),
+      ),
     );
     await app.init();
   });
 
   afterAll(async () => {
-    await ctx.dataSource.query(`DELETE FROM subscription_invoices WHERE "tenantId" LIKE '${PREFIX}%'`);
-    await ctx.dataSource.query(`DELETE FROM subscriptions WHERE "tenantId" LIKE '${PREFIX}%'`);
-    await ctx.dataSource.query(`DELETE FROM tenants WHERE "hospitalId" LIKE '${PREFIX}%'`);
+    await ctx.dataSource.query(
+      `DELETE FROM subscription_invoices WHERE "tenantId" LIKE '${PREFIX}%'`,
+    );
+    await ctx.dataSource.query(
+      `DELETE FROM subscriptions WHERE "tenantId" LIKE '${PREFIX}%'`,
+    );
+    await ctx.dataSource.query(
+      `DELETE FROM tenants WHERE "hospitalId" LIKE '${PREFIX}%'`,
+    );
     await teardownTenantTestContext(ctx);
     await app.close();
   });
@@ -76,8 +92,8 @@ describe('PlatformBillingController permission gating (integration)', () => {
       ['post', `/platform/billing/invoices/fake-id/paid`],
     ] as const;
     for (const [method, path] of routes) {
-      const response = await request(app.getHttpServer())
-        [method](path)
+      const baseReq = request(app.getHttpServer())[method](path);
+      const response = await baseReq
         .set('Authorization', `Bearer ${noPermissionToken}`)
         .send(method === 'post' ? { billingCycle: 'monthly' } : undefined);
       expect(response.status).toBe(403);

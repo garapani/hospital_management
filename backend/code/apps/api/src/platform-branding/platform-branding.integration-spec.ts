@@ -4,9 +4,15 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { AuthContextMiddleware } from '@hospital/auth-guards';
-import { TenantContextMiddleware, TenantContextService } from '@hospital/tenant-context';
+import {
+  TenantContextMiddleware,
+  TenantContextService,
+} from '@hospital/tenant-context';
 import { PlatformBrandingModule } from './platform-branding.module.js';
-import { MAX_LOGO_BYTES, PlatformBrandingService } from './platform-branding.service.js';
+import {
+  MAX_LOGO_BYTES,
+  PlatformBrandingService,
+} from './platform-branding.service.js';
 import { PLATFORM_TENANT_ID } from '../tenants/platform-tenant.js';
 import {
   setupTenantTestContext,
@@ -22,7 +28,12 @@ const PREFIX = 'test_branding_';
 
 // The four login-page-copy fields default to null alongside displayName/primaryColor/logoUrl —
 // spread into an all-null expectation instead of repeating all seven keys everywhere.
-const NULL_TEXT_FIELDS = { tagline: null, description: null, footerText: null, supportText: null };
+const NULL_TEXT_FIELDS = {
+  tagline: null,
+  description: null,
+  footerText: null,
+  supportText: null,
+};
 
 describe('PlatformBranding (integration)', () => {
   let ctx: TenantTestContext;
@@ -32,8 +43,12 @@ describe('PlatformBranding (integration)', () => {
   let platformToken: string;
 
   const cleanup = async () => {
-    await ctx.dataSource.query(`DELETE FROM tenant_branding WHERE "tenantId" LIKE '${PREFIX}%'`);
-    await ctx.dataSource.query(`DELETE FROM tenants WHERE "hospitalId" LIKE '${PREFIX}%'`);
+    await ctx.dataSource.query(
+      `DELETE FROM tenant_branding WHERE "tenantId" LIKE '${PREFIX}%'`,
+    );
+    await ctx.dataSource.query(
+      `DELETE FROM tenants WHERE "hospitalId" LIKE '${PREFIX}%'`,
+    );
   };
 
   const provision = (hospitalId: string) =>
@@ -44,17 +59,25 @@ describe('PlatformBranding (integration)', () => {
     );
 
   beforeAll(async () => {
-    ctx = await setupTenantTestContext({ namePrefix: 'branding_svc', seedRbac: true });
+    ctx = await setupTenantTestContext({
+      namePrefix: 'branding_svc',
+      seedRbac: true,
+    });
     await cleanup();
 
-    noPermissionToken = await signTestToken({ sub: 'branding-http-user', hospitalId: ctx.tenantId });
+    noPermissionToken = await signTestToken({
+      sub: 'branding-http-user',
+      hospitalId: ctx.tenantId,
+    });
     platformToken = await signTestToken({
       sub: 'branding-http-platform',
       hospitalId: ctx.tenantId,
       permissions: ['system-admin.tenants.manage'],
     });
 
-    const moduleRef = await Test.createTestingModule({ imports: [PlatformBrandingModule] })
+    const moduleRef = await Test.createTestingModule({
+      imports: [PlatformBrandingModule],
+    })
       .overrideProvider(DataSource)
       .useValue(ctx.dataSource)
       .compile();
@@ -72,7 +95,9 @@ describe('PlatformBranding (integration)', () => {
       return authContextMiddleware.use(req, res, next);
     });
     app.use(
-      new TenantContextMiddleware(tenantContext).use.bind(new TenantContextMiddleware(tenantContext)),
+      new TenantContextMiddleware(tenantContext).use.bind(
+        new TenantContextMiddleware(tenantContext),
+      ),
     );
     await app.init();
   });
@@ -88,12 +113,22 @@ describe('PlatformBranding (integration)', () => {
       const hospitalId = `${PREFIX}unconfigured`;
       await provision(hospitalId);
       const result = await service.getBrandingForAdmin(hospitalId);
-      expect(result).toEqual({ displayName: null, primaryColor: null, logoUrl: null, ...NULL_TEXT_FIELDS });
+      expect(result).toEqual({
+        displayName: null,
+        primaryColor: null,
+        logoUrl: null,
+        ...NULL_TEXT_FIELDS,
+      });
     });
 
     it('the platform tenant always resolves to all-null, never a row lookup', async () => {
       const result = await service.getPublicBranding(PLATFORM_TENANT_ID);
-      expect(result).toEqual({ displayName: null, primaryColor: null, logoUrl: null, ...NULL_TEXT_FIELDS });
+      expect(result).toEqual({
+        displayName: null,
+        primaryColor: null,
+        logoUrl: null,
+        ...NULL_TEXT_FIELDS,
+      });
     });
 
     it('an unknown/undefined tenant header resolves to all-null instead of throwing', async () => {
@@ -103,7 +138,9 @@ describe('PlatformBranding (integration)', () => {
         logoUrl: null,
         ...NULL_TEXT_FIELDS,
       });
-      await expect(service.getPublicBranding('no_such_tenant')).resolves.toEqual({
+      await expect(
+        service.getPublicBranding('no_such_tenant'),
+      ).resolves.toEqual({
         displayName: null,
         primaryColor: null,
         logoUrl: null,
@@ -142,8 +179,12 @@ describe('PlatformBranding (integration)', () => {
         supportText: 'Call the help desk at extension 100.',
       });
       expect(saved.tagline).toBe('Care, coordinated.');
-      expect(saved.description).toBe('Everything the front desk and wards need, in one place.');
-      expect(saved.footerText).toBe('City Hospital Pvt Ltd. All rights reserved.');
+      expect(saved.description).toBe(
+        'Everything the front desk and wards need, in one place.',
+      );
+      expect(saved.footerText).toBe(
+        'City Hospital Pvt Ltd. All rights reserved.',
+      );
       expect(saved.supportText).toBe('Call the help desk at extension 100.');
 
       const publicView = await service.getPublicBranding(hospitalId);
@@ -157,26 +198,43 @@ describe('PlatformBranding (integration)', () => {
         supportText: 'Call the help desk at extension 100.',
       });
 
-      const cleared = await service.upsertBranding(hospitalId, { tagline: null });
+      const cleared = await service.upsertBranding(hospitalId, {
+        tagline: null,
+      });
       expect(cleared.tagline).toBeNull();
-      expect(cleared.description).toBe('Everything the front desk and wards need, in one place.'); // untouched (omitted)
+      expect(cleared.description).toBe(
+        'Everything the front desk and wards need, in one place.',
+      ); // untouched (omitted)
     });
 
     it('rejects a blank tagline/description/footerText/supportText the same as displayName', async () => {
       const hospitalId = `${PREFIX}text_validate`;
       await provision(hospitalId);
-      await expect(service.upsertBranding(hospitalId, { tagline: '   ' })).rejects.toThrow('cannot be blank');
-      await expect(service.upsertBranding(hospitalId, { description: '' })).rejects.toThrow('cannot be blank');
-      await expect(service.upsertBranding(hospitalId, { footerText: '  ' })).rejects.toThrow('cannot be blank');
-      await expect(service.upsertBranding(hospitalId, { supportText: '  ' })).rejects.toThrow('cannot be blank');
+      await expect(
+        service.upsertBranding(hospitalId, { tagline: '   ' }),
+      ).rejects.toThrow('cannot be blank');
+      await expect(
+        service.upsertBranding(hospitalId, { description: '' }),
+      ).rejects.toThrow('cannot be blank');
+      await expect(
+        service.upsertBranding(hospitalId, { footerText: '  ' }),
+      ).rejects.toThrow('cannot be blank');
+      await expect(
+        service.upsertBranding(hospitalId, { supportText: '  ' }),
+      ).rejects.toThrow('cannot be blank');
     });
 
     it('null explicitly clears a field back to default; omitted leaves it unchanged', async () => {
       const hospitalId = `${PREFIX}clear`;
       await provision(hospitalId);
-      await service.upsertBranding(hospitalId, { displayName: 'Temp Name', primaryColor: '#006D77' });
+      await service.upsertBranding(hospitalId, {
+        displayName: 'Temp Name',
+        primaryColor: '#006D77',
+      });
 
-      const afterClearName = await service.upsertBranding(hospitalId, { displayName: null });
+      const afterClearName = await service.upsertBranding(hospitalId, {
+        displayName: null,
+      });
       expect(afterClearName.displayName).toBeNull();
       expect(afterClearName.primaryColor).toBe('#006D77'); // untouched (omitted)
     });
@@ -187,9 +245,9 @@ describe('PlatformBranding (integration)', () => {
       await expect(
         service.upsertBranding(hospitalId, { primaryColor: 'teal' }),
       ).rejects.toThrow('hex color');
-      await expect(service.upsertBranding(hospitalId, { displayName: '   ' })).rejects.toThrow(
-        'cannot be blank',
-      );
+      await expect(
+        service.upsertBranding(hospitalId, { displayName: '   ' }),
+      ).rejects.toThrow('cannot be blank');
     });
 
     it('rejects branding for the platform tenant and an unknown tenant', async () => {
@@ -207,25 +265,41 @@ describe('PlatformBranding (integration)', () => {
       await provision(suspendedId);
       await provision(archivedId);
 
-      await ctx.dataSource.query(`UPDATE tenants SET status = 'suspended' WHERE "hospitalId" = $1`, [suspendedId]);
-      await ctx.dataSource.query(`UPDATE tenants SET status = 'archived' WHERE "hospitalId" = $1`, [archivedId]);
+      await ctx.dataSource.query(
+        `UPDATE tenants SET status = 'suspended' WHERE "hospitalId" = $1`,
+        [suspendedId],
+      );
+      await ctx.dataSource.query(
+        `UPDATE tenants SET status = 'archived' WHERE "hospitalId" = $1`,
+        [archivedId],
+      );
 
       // Suspended should succeed
-      const saved = await service.upsertBranding(suspendedId, { displayName: 'Suspended Hospital' });
+      const saved = await service.upsertBranding(suspendedId, {
+        displayName: 'Suspended Hospital',
+      });
       expect(saved.displayName).toBe('Suspended Hospital');
-      
-      const uploaded = await service.uploadLogo(suspendedId, { buffer: Buffer.from('fake'), mimetype: 'image/png', size: 4 });
+
+      const uploaded = await service.uploadLogo(suspendedId, {
+        buffer: Buffer.from('fake'),
+        mimetype: 'image/png',
+        size: 4,
+      });
       expect(uploaded.logoObjectKey).not.toBeNull();
-      
+
       await service.removeLogo(suspendedId);
 
       // Archived should fail
       await expect(
-        service.upsertBranding(archivedId, { displayName: 'x' })
+        service.upsertBranding(archivedId, { displayName: 'x' }),
       ).rejects.toThrow(/must have status active, suspended/);
 
       await expect(
-        service.uploadLogo(archivedId, { buffer: Buffer.from('fake'), mimetype: 'image/png', size: 4 })
+        service.uploadLogo(archivedId, {
+          buffer: Buffer.from('fake'),
+          mimetype: 'image/png',
+          size: 4,
+        }),
       ).rejects.toThrow(/must have status active, suspended/);
 
       // Need to configure a logo for the archived tenant to test removeLogo correctly
@@ -233,7 +307,9 @@ describe('PlatformBranding (integration)', () => {
         `INSERT INTO tenant_branding ("tenantId", "logoObjectKey") VALUES ($1, 'branding/logo.png')`,
         [archivedId],
       );
-      await expect(service.removeLogo(archivedId)).rejects.toThrow(/must have status active, suspended/);
+      await expect(service.removeLogo(archivedId)).rejects.toThrow(
+        /must have status active, suspended/,
+      );
     });
 
     it('uploads a logo, resolves a URL for it, then removes it', async () => {
@@ -259,7 +335,11 @@ describe('PlatformBranding (integration)', () => {
       const hospitalId = `${PREFIX}logo_reject`;
       await provision(hospitalId);
       await expect(
-        service.uploadLogo(hospitalId, { buffer: Buffer.from('x'), mimetype: 'application/pdf', size: 1 }),
+        service.uploadLogo(hospitalId, {
+          buffer: Buffer.from('x'),
+          mimetype: 'application/pdf',
+          size: 1,
+        }),
       ).rejects.toThrow('Unsupported logo type');
       await expect(
         service.uploadLogo(hospitalId, {
@@ -298,16 +378,18 @@ describe('PlatformBranding (integration)', () => {
         ['delete', `/platform/tenants/${hospitalId}/branding/logo`],
       ] as const;
       for (const [method, path] of routes) {
-        let req = request(app.getHttpServer())
-          [method](path)
-          .set('Authorization', `Bearer ${noPermissionToken}`);
-        
+        const baseReq = request(app.getHttpServer())[method](path);
+        let req = baseReq.set('Authorization', `Bearer ${noPermissionToken}`);
+
         if (method === 'put') {
           req = req.send({ displayName: 'x' });
         } else if (method === 'post') {
-          req = req.attach('file', Buffer.from('fake'), { filename: 'logo.png', contentType: 'image/png' });
+          req = req.attach('file', Buffer.from('fake'), {
+            filename: 'logo.png',
+            contentType: 'image/png',
+          });
         }
-        
+
         const response = await req;
         expect(response.status).toBe(403);
       }
@@ -316,12 +398,17 @@ describe('PlatformBranding (integration)', () => {
     it('returns 200 on public unauthenticated GET /branding', async () => {
       const hospitalId = `${PREFIX}public_get`;
       await provision(hospitalId);
-      
+
       const response = await request(app.getHttpServer())
         .get(`/branding`)
         .set('x-tenant-id', hospitalId);
       expect(response.status).toBe(200);
-      expect(response.body).toEqual({ displayName: null, primaryColor: null, logoUrl: null, ...NULL_TEXT_FIELDS });
+      expect(response.body).toEqual({
+        displayName: null,
+        primaryColor: null,
+        logoUrl: null,
+        ...NULL_TEXT_FIELDS,
+      });
     });
 
     it('reads and updates branding end to end with the platform permission', async () => {
@@ -332,7 +419,12 @@ describe('PlatformBranding (integration)', () => {
         .get(`/platform/tenants/${hospitalId}/branding`)
         .set('Authorization', `Bearer ${platformToken}`);
       expect(empty.status).toBe(200);
-      expect(empty.body).toEqual({ displayName: null, primaryColor: null, logoUrl: null, ...NULL_TEXT_FIELDS });
+      expect(empty.body).toEqual({
+        displayName: null,
+        primaryColor: null,
+        logoUrl: null,
+        ...NULL_TEXT_FIELDS,
+      });
 
       const updated = await request(app.getHttpServer())
         .put(`/platform/tenants/${hospitalId}/branding`)
@@ -349,7 +441,10 @@ describe('PlatformBranding (integration)', () => {
       const response = await request(app.getHttpServer())
         .post(`/platform/tenants/${hospitalId}/branding/logo`)
         .set('Authorization', `Bearer ${platformToken}`)
-        .attach('file', Buffer.alloc(MAX_LOGO_BYTES + 1024), { filename: 'logo.png', contentType: 'image/png' });
+        .attach('file', Buffer.alloc(MAX_LOGO_BYTES + 1024), {
+          filename: 'logo.png',
+          contentType: 'image/png',
+        });
 
       // Multer's own limits.fileSize rejects this before the request body is ever fully
       // buffered — a 500 here would mean the interceptor-level cap regressed to relying solely
