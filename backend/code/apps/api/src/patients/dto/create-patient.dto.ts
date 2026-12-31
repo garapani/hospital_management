@@ -11,6 +11,7 @@ import {
   Matches,
   ValidateNested,
 } from 'class-validator';
+import { PatientConsentDecisionDto } from './patient-consent.dto.js';
 
 export class CreatePatientAddressDto {
   @IsOptional()
@@ -136,4 +137,12 @@ export class CreatePatientDto {
   @IsOptional()
   @IsBoolean()
   allowDuplicate?: boolean;
+
+  /** Optional at the DTO level so existing API consumers keep working; the registration UI sends
+   *  all three purposes, including explicit false decisions for anything the patient declined. */
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => PatientConsentDecisionDto)
+  consents?: PatientConsentDecisionDto[];
 }

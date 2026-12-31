@@ -1,4 +1,11 @@
-import { ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import { TenantContextService } from '@hospital/tenant-context';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
@@ -9,8 +16,14 @@ import { PatientNumberGeneratorService } from './patient-number-generator.servic
 import { Patient } from './entities/patient.entity.js';
 import { PatientAddress } from './entities/patient-address.entity.js';
 import { PatientKin } from './entities/patient-kin.entity.js';
+import { PATIENT_CONSENT_TYPES, PatientConsent } from './entities/patient-consent.entity.js';
+import type { PatientConsentType } from './entities/patient-consent.entity.js';
 import { CreatePatientDto } from './dto/create-patient.dto.js';
 import { UpdatePatientDto } from './dto/update-patient.dto.js';
+import {
+  PatientConsentDecisionDto,
+  UpdatePatientConsentsDto,
+} from './dto/patient-consent.dto.js';
 import { SearchPatientsDto } from './dto/search-patients.dto.js';
 import { CreatePortalInviteDto } from './dto/create-portal-invite.dto.js';
 import { CheckDuplicatesDto } from './dto/check-duplicates.dto.js';
@@ -82,6 +95,78 @@ export class PatientsService {
     return qb.getMany();
   }
 
+  private async requireActivePatient(manager: EntityManager, id: string): Promise<Patient> {
+    const patient = await manager.findOne(Patient, { where: { id, isActive: true } });
+    if (!patient) {
+      throw new NotFoundException(`Patient with ID "${id}" not found`);
+    }
+    return patient;
+  }
+
+  private async readConsents(manager: EntityManager, patientId: string): Promise<PatientConsent[]> {
+    const rows = await manager.getRepository(PatientConsent).find({ where: { patientId } });
+    return rows.sort(
+      (a, b) =>
+        PATIENT_CONSENT_TYPES.indexOf(a.consentType) - PATIENT_CONSENT_TYPES.indexOf(b.consentType),
+    );
+  }
+
+  /**
+   * Upserts the current state for each supplied purpose in the caller's transaction. A patient
+   * registration can carry all three decisions atomically; later edits go through
+   * updateConsents(). Re-granting creates a new grantedAt timestamp, while withdrawing keeps the
+   * prior grantedAt and adds withdrawnAt. The audit subscriber records each actual state change.
+   */
+  private async saveConsentDecisions(
+    manager: EntityManager,
+    patientId: string,
+    decisions: PatientConsentDecisionDto[],
+  ): Promise<void> {
+    if (decisions.length === 0) return;
+
+    const seen = new Set<PatientConsentType>();
+    for (const decision of decisions) {
+      if (seen.has(decision.consentType)) {
+        throw new BadRequestException(
+          `Duplicate consent decision for "${decision.consentType}"`,
+        );
+      }
+      seen.add(decision.consentType);
+    }
+
+    const repo = manager.getRepository(PatientConsent);
+    const existing = await repo.find({ where: { patientId } });
+    const byType = new Map(existing.map((row) => [row.consentType, row]));
+    const now = new Date();
+
+    for (const decision of decisions) {
+      const current = byType.get(decision.consentType);
+      if (!current) {
+        await repo.save(
+          repo.create({
+            patientId,
+            consentType: decision.consentType,
+            granted: decision.granted,
+            grantedAt: decision.granted ? now : null,
+            withdrawnAt: null,
+          }),
+        );
+        continue;
+      }
+
+      if (decision.granted && !current.granted) {
+        current.granted = true;
+        current.grantedAt = now;
+        current.withdrawnAt = null;
+        await repo.save(current);
+      } else if (!decision.granted && current.granted) {
+        current.granted = false;
+        current.withdrawnAt = now;
+        await repo.save(current);
+      }
+    }
+  }
+
   /** Same identity signature findDuplicates() branches on — used to key the advisory lock below. */
   private duplicateLockKey(dto: CheckDuplicatesDto): string | null {
     if (dto.phoneNumber) {
@@ -147,7 +232,9 @@ export class PatientsService {
         kins: (dto.kins ?? []).map((kin) => manager.create(PatientKin, kin)),
       });
 
-      return manager.save(patient);
+      const saved = await manager.save(patient);
+      await this.saveConsentDecisions(manager, saved.id, dto.consents ?? []);
+      return saved;
     });
   }
 
@@ -195,6 +282,24 @@ export class PatientsService {
     }
 
     return patient;
+  }
+
+  async getConsents(patientId: string): Promise<PatientConsent[]> {
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      await this.requireActivePatient(manager, patientId);
+      return this.readConsents(manager, patientId);
+    });
+  }
+
+  async updateConsents(
+    patientId: string,
+    dto: UpdatePatientConsentsDto,
+  ): Promise<PatientConsent[]> {
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      await this.requireActivePatient(manager, patientId);
+      await this.saveConsentDecisions(manager, patientId, dto.consents);
+      return this.readConsents(manager, patientId);
+    });
   }
 
   /**

@@ -351,4 +351,72 @@ describe('PatientsController (integration)', () => {
       expect(deleteRes.status).toBe(403);
     });
   });
+
+  describe('Patient consent endpoints', () => {
+    async function registerPatientWithConsents(phoneNumber: string) {
+      return request(app.getHttpServer())
+        .post('/api/patients')
+        .set('Authorization', `Bearer ${fullPermToken}`)
+        .send({
+          firstName: 'Consent',
+          lastName: 'Endpoint',
+          gender: 'Female',
+          phoneNumber,
+          consents: [
+            { consentType: 'Registration', granted: true },
+            { consentType: 'Treatment', granted: true },
+            { consentType: 'Marketing', granted: false },
+          ],
+        });
+    }
+
+    it('captures consent decisions at registration and returns them from GET /:id/consents', async () => {
+      const createRes = await registerPatientWithConsents('9000000201');
+      expect(createRes.status).toBe(201);
+
+      const consentsRes = await request(app.getHttpServer())
+        .get(`/api/patients/${createRes.body.id}/consents`)
+        .set('Authorization', `Bearer ${readOnlyToken}`);
+
+      expect(consentsRes.status).toBe(200);
+      expect(consentsRes.body.map((row: { consentType: string; granted: boolean }) => [row.consentType, row.granted])).toEqual([
+        ['Registration', true],
+        ['Treatment', true],
+        ['Marketing', false],
+      ]);
+    });
+
+    it('updates consents through PUT /:id/consents and requires patients.update', async () => {
+      const createRes = await registerPatientWithConsents('9000000202');
+      const patientId = createRes.body.id;
+
+      const forbidden = await request(app.getHttpServer())
+        .put(`/api/patients/${patientId}/consents`)
+        .set('Authorization', `Bearer ${readOnlyToken}`)
+        .send({ consents: [{ consentType: 'Marketing', granted: true }] });
+      expect(forbidden.status).toBe(403);
+
+      const updated = await request(app.getHttpServer())
+        .put(`/api/patients/${patientId}/consents`)
+        .set('Authorization', `Bearer ${fullPermToken}`)
+        .send({ consents: [{ consentType: 'Marketing', granted: true }] });
+      expect(updated.status).toBe(200);
+      expect(
+        updated.body.find((row: { consentType: string }) => row.consentType === 'Marketing'),
+      ).toEqual(expect.objectContaining({ granted: true }));
+
+      const invalid = await request(app.getHttpServer())
+        .put(`/api/patients/${patientId}/consents`)
+        .set('Authorization', `Bearer ${fullPermToken}`)
+        .send({ consents: [{ consentType: 'Advertising', granted: true }] });
+      expect(invalid.status).toBe(400);
+    });
+
+    it('returns 404 for consent routes on an unknown patient', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/api/patients/00000000-0000-4000-8000-000000000099/consents')
+        .set('Authorization', `Bearer ${readOnlyToken}`);
+      expect(response.status).toBe(404);
+    });
+  });
 });

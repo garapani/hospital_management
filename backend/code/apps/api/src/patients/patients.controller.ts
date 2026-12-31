@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query, StreamableFile, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Put, Query, StreamableFile, UseGuards } from '@nestjs/common';
 import { PermissionGuard, RequirePermission } from '@hospital/auth-guards';
 import { PatientsService } from './patients.service.js';
 import { CreatePatientDto } from './dto/create-patient.dto.js';
@@ -6,6 +6,7 @@ import { UpdatePatientDto } from './dto/update-patient.dto.js';
 import { SearchPatientsDto } from './dto/search-patients.dto.js';
 import { CreatePortalInviteDto } from './dto/create-portal-invite.dto.js';
 import { CheckDuplicatesDto } from './dto/check-duplicates.dto.js';
+import { UpdatePatientConsentsDto } from './dto/patient-consent.dto.js';
 
 @Controller('patients')
 @UseGuards(PermissionGuard)
@@ -44,6 +45,18 @@ export class PatientsController {
   @RequirePermission('patients.read')
   async findOne(@Param('id') id: string) {
     return this.patientsService.findOne(id, { auditRead: true });
+  }
+
+  @Get(':id/consents')
+  @RequirePermission('patients.read')
+  async getConsents(@Param('id') id: string) {
+    return this.patientsService.getConsents(id);
+  }
+
+  @Put(':id/consents')
+  @RequirePermission('patients.update')
+  async updateConsents(@Param('id') id: string, @Body() dto: UpdatePatientConsentsDto) {
+    return this.patientsService.updateConsents(id, dto);
   }
 
   @Patch(':id')

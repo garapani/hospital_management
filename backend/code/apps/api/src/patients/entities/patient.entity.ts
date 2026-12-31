@@ -1,6 +1,7 @@
 import { Column, Entity, OneToMany, PrimaryGeneratedColumn } from 'typeorm';
 import { PatientAddress } from './patient-address.entity.js';
 import { PatientKin } from './patient-kin.entity.js';
+import { PatientConsent } from './patient-consent.entity.js';
 import { SoftDeletableEntity } from '../../database/auditable.entity.js';
 
 @Entity('patients')
@@ -63,4 +64,7 @@ export class Patient extends SoftDeletableEntity {
 
   @OneToMany(() => PatientKin, (kin) => kin.patient, { cascade: true })
   kins!: PatientKin[];
+
+  @OneToMany(() => PatientConsent, (consent) => consent.patient)
+  consents!: PatientConsent[];
 }
