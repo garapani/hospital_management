@@ -11,7 +11,10 @@ feature completion, then net-new platform work, then the multi-quarter product b
 follows the PRD's own phase order — no reason to re-litigate that). **Exception, as of
 2026-08-09:** the "MVP hardening (fast track)" section below jumps this queue — see
 `new/docs/technical-design/mvp-status.md` for how it was scoped and `CLAUDE.md`'s "The MVP Fast
-Track" for the lighter process it's worked under.
+Track" for the lighter process it's worked under. **Exception, as of 2026-12-31:** **Phase 7 —
+Stabilization** (bottom of this file) jumps ahead of all remaining feature work. Its Step 1
+(green baseline) is a hard gate: no new features until backend and frontend tests, typecheck,
+lint, formatting, and the OpenAPI contract check are all green.
 
 ## MVP hardening (fast track)
 
@@ -799,6 +802,69 @@ Follow the PRD's own phase ordering as-is:
   backend change needed. Stock-aware e-prescribing (the original review's "real-time stock lookup
   and auto-order generation") explicitly deferred as a separate, larger follow-on — prescriptions
   stay plain-text for now. 5 new frontend tests. Found in the 2026-09-03 external review.
+
+## Phase 7 — Stabilization (active gate, defined 2026-12-31)
+
+Proposed after the 2026-12-31 review of existing functionality: make what is already built
+trustworthy before adding scope. **Step 1 is a hard gate — no new features until it is green.**
+Work the steps in order; each entry's acceptance criteria are the handoff contract. If an item
+turns out to need a product decision, stop and escalate to the Tech Lead rather than deciding it
+inside the task.
+
+- [ ] **7.1 Green baseline (gate).** No new features until every check below passes on `main`.
+  Known red signals at definition time: the backend `platform-branding` suite is MinIO-dependent
+  while backend CI has no MinIO service; frontend Nx typecheck is blocked by stale project
+  references (`nx sync`); existing lint failures; and the recent frontend patient-detail markup
+  change (`chore: update patient detail template markup`, frontend commit `9699d0d`) removed
+  accessibility attributes and label associations.
+  - [ ] **Backend CI MinIO service.** Add a MinIO service (and the matching
+        `OBJECT_STORAGE_*` env for the API test run) to `backend/code/.github/workflows/ci.yml`
+        so `platform-branding.integration-spec.ts` passes in CI, not only on a dev machine with
+        MinIO running. Acceptance: the branding suite passes in an environment provisioned only
+        by the CI workflow; full backend suite green.
+  - [ ] **Frontend Nx sync + typecheck.** Run `nx sync` to regenerate missing/stale TypeScript
+        project references (`apps/patient-portal`, `apps/staff-console`), commit the resulting
+        tsconfig changes, and get `staff-console:typecheck` (and the workspace `typecheck`) green.
+        Acceptance: `nx sync --check` and `typecheck` both exit 0.
+  - [ ] **Existing lint failures.** Fix the lint failures currently present in both repos
+        (backend `api:lint`, frontend `staff-console:lint`/workspace `lint`) without suppressions
+        that hide new violations. Acceptance: lint green in both repos.
+  - [ ] **Restore patient-detail accessibility.** In
+        `frontend/apps/staff-console/src/app/patients/patient-detail.html`, restore
+        `aria-hidden="true"` on decorative icons, `role="status"` + `aria-label` on loading
+        indicators, and the `[for]`/`[inputId]`/`[id]` associations for the order-item Type,
+        Priority, and Description fields removed in `9699d0d`. Cover the regression with a test
+        (template/a11y assertion) so it cannot silently recur. Acceptance: diff restores the
+        attributes; the new/updated frontend test passes.
+  - [ ] **Full baseline verification.** Record the actual commands and results in this item when
+        done: backend `api:test`, `api:typecheck`, `api:lint`, format check, `api:openapi-contract`;
+        frontend `staff-console:test`, `staff-console:typecheck`, `staff-console:lint`,
+        `staff-console:build`, format check. Acceptance: all pass on `main`, with no known red
+        signal left. Any new failure is fixed here, not deferred.
+- [ ] **7.2 Migration and seed safety.** Apply migrations `0105`–`0107` to every existing tenant
+  schema via `api:migrate-tenants` (and via `api:migrate` for the platform schema as applicable);
+  verify the fresh-provisioning path (a new tenant gets the new tables), and verify backfill and
+  rollback behavior for each migration in a scratch schema. Confirm demo/seed data covers doctor
+  schedules/leaves, HSN/SAC rates, and patient consents (`api:seed-demo-data`, and `seed-rbac` if
+  grants changed). Acceptance: migration rows and tables verified in every registered tenant
+  schema, fresh-provisioning test passes, rollback procedure/result recorded in the Runbook or
+  item, and the demo seeder covers all three areas.
+- [ ] **7.3 Core workflow regression pass.** Exercise the real product path end to end:
+  registration → appointment → admission → billing → lab/radiology/pharmacy → reporting. Add a
+  small reusable smoke/E2E suite (extend or build on `mvp-workflow.integration-spec.ts`) instead
+  of relying only on unit and integration tests, and document how to run it. Acceptance: one
+  documented command boots the real AppModule and walks the whole path, failing loudly on
+  regressions; it is wired into CI or explicitly recorded as the pre-release smoke gate.
+- [ ] **7.4 Operational confidence.** Run a backup/restore and migration-recovery drill and record
+  the result in the Runbook; check health endpoints, worker/outbox processing, logging, and
+  alerts; produce production builds for both apps (`api:build`, `staff-console:build`).
+  Acceptance: drill results, health/worker/logging/alert checks, and both build results recorded
+  in this item and the Runbook, with any defect found fixed or filed as its own task.
+- [ ] **7.5 Contract hardening.** Add Swagger DTO field metadata (`@ApiProperty` / field-level
+  decorators on request and response DTOs) and extend the OpenAPI contract check
+  (`api:openapi-contract`) from operation-level to request/response field-level, now that the
+  baseline is stable. Acceptance: the checker fails on a missing/renamed field, and backend tests
+  plus the frontend contract spec stay green.
 
 ## Dependencies worth calling out explicitly
 
