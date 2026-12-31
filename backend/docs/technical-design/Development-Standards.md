@@ -5499,3 +5499,54 @@ extend this check to request/response fields; do not claim the current check pro
 compatibility. `api-contract.spec.ts` pins the pure scanner, and
 `api-contract.integration-spec.ts` runs the real AppModule Swagger document against the local
 frontend when that sibling checkout exists (it is skipped in a backend-only CI checkout).
+
+## 146. Additive tenant migrations need a behind-head backfill test and a real down()/re-apply drill; demo-seed coverage must be idempotent per area (Phase 7.2)
+
+Migrations `0105`–`0107` (doctor schedules/leaves, HSN/SAC tax rates, patient consents) are
+`CREATE TABLE`-only tenant migrations: there is **no row backfill**, existing rows are untouched,
+and the new tables start empty (for `0107`, absence of a `patient_consents` row is deliberately
+not consent). What needs verifying is therefore delivery, not data movement — three seams, each
+pinned by a spec:
+
+- **Existing tenants:** `migrate-tenants-backfill.integration-spec.ts` provisions a schema with
+  the `TENANT_MIGRATIONS` prefix ending at `0104`, inserts a pre-existing patient, runs the real
+  registry-wide `runTenantMigrations()` runner once, and asserts that all 0105–0107 migration rows
+  and tables appear, the old row survives, the new tables stay empty, and a second pass of the
+  tenant's own `runMigrations()` applies nothing. (The live `api:migrate-tenants` command was also
+  run twice against the dev DB: identical processed/skipped lists and row totals.)
+  The runner only walks the `tenants` registry and skips purged tombstones / schemas that don't
+  exist: read its processed *and* skipped lists, and SQL-verify tables + migration rows per
+  processed schema instead of trusting the processed count. `api:migrate` is platform-only and
+  will never apply these tenant migrations.
+- **Fresh provisioning:** `tenant-provisioning.service.integration-spec.ts` asserts the four new
+  tables, their key CHECK/unique/FK constraints and indexes, and that `SET LOCAL ROLE
+  tenant_<id>` can read/write all four. A table that exists but isn't reachable by the tenant
+  role would pass a table-existence-only check; provisioning's post-migration `GRANT ALL ON ALL
+  TABLES` is what makes this work for new tables.
+- **Rollback:** `migrations-0105-0107-rollback.integration-spec.ts` runs TypeORM's real
+  `undoLastMigration()` path for each of 0107 → 0106 → 0105 in a scratch schema, asserts each
+  table and its migration row disappears, re-applies cleanly, and pins the limit: rows written to
+  those tables are lost (`DROP TABLE`), while pre-existing tables (`patients`) survive. Runbook §1
+  records the rollback procedure and the backup-before-rollback requirement.
+
+**Don't add a third parallel spec that invokes the registry-wide runner.** `runTenantMigrations()`
+iterates every registered tenant, so two Jest workers calling it at once can race each other while
+creating a `migrations` table for the other's freshly provisioned schema (`relation "migrations"
+already exists`). The 0105–0107 behind-head test therefore lives in the existing
+`migrate-tenants-backfill.integration-spec.ts` file (sequential with the other runner test)
+rather than in its own spec; rollback needs no registry-wide runner and stays separate.
+
+**Demo-seed coverage is split by idempotency class, not hidden behind the patient gate.**
+`seedDemoData`'s business block skips itself once any patient exists, so new coverage placed
+inside it would never reach an already-seeded demo tenant. Reference/config data runs
+unconditionally: HSN/SAC rates in `seedCatalogData` (checked per `code`, including soft-deleted
+codes so a re-run can't trip the unique constraint), and the demo doctor's schedules/leaves via
+`ensureDemoDoctorAvailability()` (schedules upserted on doctor/day/startTime; leaves matched on
+date + time range since there is no natural unique key). Per-patient DPDP consents are topped up
+by `ensureDemoPatientConsents()`: the onboarding patients are matched by reserved phone, or the
+first three active patients by `patientNo` when the tenant was bulk/manual-seeded; a patient with
+any existing consent rows is left untouched so a manual capture in the demo tenant is never
+overwritten. All three helpers are exported and covered by
+`seed-demo-coverage.integration-spec.ts` (twice-run idempotency plus the fallback path). Verified
+against the dev demo tenant: first run → 6 schedules, 2 leaves, 4 rates, 9 consent rows; second
+run → unchanged.

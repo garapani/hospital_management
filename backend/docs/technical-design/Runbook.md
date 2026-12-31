@@ -48,6 +48,87 @@ not exist` error into a generic "Invalid username or password" 401. The
 regression in the backfill mechanism itself in CI, but it cannot force the deploy-time command to
 actually be run — treat this as a mandatory manual step in the deploy checklist, not optional.
 
+#### `api:migrate` vs `api:migrate-tenants` — don't mix them up
+
+`api:migrate` runs only `PLATFORM_MIGRATIONS` (the shared `public`-schema RBAC and tenant-registry
+tables). Tenant-scoped migrations such as `0105`–`0107` are **never** applied by `api:migrate`;
+`api:migrate-tenants` is the only command that reaches already-provisioned tenant schemas (and
+`TenantProvisioningService` covers newly provisioned tenants). `api:migrate-tenants` walks every
+row in the `tenants` registry, skips `status='purged'` tombstones and any row with no live
+`tenant_<hospitalId>` schema, and is safe to re-run: TypeORM's per-schema migration tracking means
+a second run applies nothing. Record both the processed and the skipped lists from its output, and
+SQL-verify the migration rows and tables in every processed schema — don't trust only the count.
+
+#### Phase 7.2 rollout evidence (2026-12-31, migrations 0105–0107)
+
+Applied against the local dev database (`localhost:5435`, `hospital_db_user` / `hospital_db`) with:
+
+```bash
+DB_HOST=localhost DB_PORT=5435 DB_USERNAME=hospital_db_user \
+DB_PASSWORD=hospital_db_password DB_DATABASE=hospital_db \
+  pnpm exec nx run api:migrate-tenants
+# migrate-tenants: applied pending migrations across 2 tenant schema(s).
+# migrate-tenants: skipped 92 tenant(s) with no live schema: [92 purged test_* tombstones]
+```
+
+- **Processed (2):** `tenant___platform`, `tenant_demo`.
+- **Skipped (92):** purged test tombstones (`test_auth_purge_cp_*` / `test_auth_purge_login_*`,
+  no live schema). A second run reported the same 2 processed / 92 skipped and left each processed
+  schema at 13 migration rows (3 of them `0105`–`0107`) with `doctor_schedules`, `doctor_leaves`,
+  `hsn_sac_tax_rates`, and `patient_consents` present and granted to the tenant's own role.
+- **Row backfill: none.** `0105`–`0107` are `CREATE TABLE`-only — no existing row is rewritten and
+  the new tables start empty (pinned by the `0104`→head test in
+  `apps/api/src/database/migrate-tenants-backfill.integration-spec.ts`). Existing rows, e.g.
+  patients, are untouched. `0107` deliberately creates no default consent rows: absence of a row
+  is not consent.
+- **Fresh provisioning:** `tenant-provisioning.service.integration-spec.ts` asserts all four new
+  tables, their key constraints/FKs and indexes, and that the tenant role can insert/select across
+  all four after a fresh `provisionTenantSchema()`.
+- **Demo/seed coverage:** `api:seed-demo-data` ensures HSN/SAC rates (catalog, per code), the demo
+  doctor's schedules/leaves (per natural key), and DPDP consents for demo patients (onboarding
+  patients by phone, or the first 3 active patients on an already-seeded tenant), without
+  overwriting existing rows. Run twice against the dev demo tenant: 26 patients, 6 schedules,
+  2 leaves, 4 tax rates, 9 consent rows after the first run — unchanged after the second.
+
+#### Rolling back `0105`–`0107` (or any additive tenant migration)
+
+There is no `nx run api:rollback-tenants` target. Roll back one tenant schema with TypeORM's
+`undoLastMigration()` against a DataSource scoped to that schema (the same
+`createTenantMigrationDataSource(schemaName)` helper `migrate-tenants.ts` uses, in a one-off
+script), which runs the last migration's `down()` and removes its `migrations` row:
+
+```ts
+const ds = createTenantMigrationDataSource('tenant_<hospitalId>');
+await ds.initialize();
+await ds.undoLastMigration(); // 0107 → DROP TABLE patient_consents
+await ds.undoLastMigration(); // 0106 → DROP TABLE hsn_sac_tax_rates
+await ds.undoLastMigration(); // 0105 → DROP TABLE doctor_leaves, doctor_schedules
+await ds.destroy();
+```
+
+Rollback is per tenant schema; repeat for every affected schema, or rehearse in a fresh throwaway
+schema first. The integration spec
+`apps/api/src/database/migrations-0105-0107-rollback.integration-spec.ts` exercises exactly this
+sequence in a scratch schema and asserts each table and migration row disappears, then re-applies
+with `runMigrations({ transaction: 'each' })` and checks the tables return. Re-run the drill with:
+
+```bash
+DB_HOST=localhost DB_PORT=5435 DB_USERNAME=hospital_db_user \
+DB_PASSWORD=hospital_db_password DB_DATABASE=hospital_db \
+  pnpm exec nx run api:test --skip-nx-cache \
+  --testPathPatterns="src/database/migrations-0105-0107-rollback"
+```
+
+**Data-loss limits:** `down()` for these three migrations is `DROP TABLE` — **every row in
+`doctor_schedules`, `doctor_leaves`, `hsn_sac_tax_rates` and `patient_consents` is destroyed** and
+is recoverable only from a backup or PITR (see "Restoring from Backup"). Other tables (e.g.
+`patients`) survive; the `patient_consents` foreign key drops with its table. Before rolling back
+an environment with real data: take a `pg_dump` of the schema (or confirm the nightly backup is
+current), stop writers / put the app in maintenance, and accept that consent evidence and schedule
+data captured since the last backup will be lost. `down()` does not restore any data a migration
+moved (`0105`–`0107` move none). Because these tables are additive, roll back only while the
+deployed app no longer references them — otherwise keep the tables and fix forward.
+
 ## 2. Event Archiver and Audit Logs Missing
 We use asynchronous TypeORM `EntitySubscriberInterface` hooks (`AuditSubscriber`/
 `ReportingSubscriber`) plus a transactional outbox to capture Audit Logs and Reporting Events
