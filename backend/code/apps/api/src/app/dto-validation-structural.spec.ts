@@ -9,7 +9,13 @@ function findDtoFiles(dir: string): string[] {
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       results.push(...findDtoFiles(fullPath));
-    } else if (entry.isFile() && entry.name.endsWith('.dto.ts')) {
+      // `*-response.dto.ts` files are output-only Swagger metadata, not request bodies — they
+      // never pass through ValidationPipe, so class-validator decorators do not apply to them.
+    } else if (
+      entry.isFile() &&
+      entry.name.endsWith('.dto.ts') &&
+      !entry.name.endsWith('-response.dto.ts')
+    ) {
       results.push(fullPath);
     }
   }
@@ -37,7 +43,9 @@ const VALIDATION_DECORATOR_PREFIXES = [
 ];
 
 function isValidationDecorator(decoratorName: string): boolean {
-  return VALIDATION_DECORATOR_PREFIXES.some((prefix) => decoratorName.startsWith(prefix));
+  return VALIDATION_DECORATOR_PREFIXES.some((prefix) =>
+    decoratorName.startsWith(prefix),
+  );
 }
 
 function getDecoratorName(decorator: ts.Decorator): string | null {
@@ -52,7 +60,9 @@ function getDecoratorName(decorator: ts.Decorator): string | null {
   return null;
 }
 
-function findUndecoratedDtoProperties(dtoFiles: string[]): UndecoratedProperty[] {
+function findUndecoratedDtoProperties(
+  dtoFiles: string[],
+): UndecoratedProperty[] {
   const missing: UndecoratedProperty[] = [];
 
   for (const file of dtoFiles) {
@@ -73,14 +83,18 @@ function findUndecoratedDtoProperties(dtoFiles: string[]): UndecoratedProperty[]
 
       if (ts.isPropertyDeclaration(node) && currentClass) {
         const propertyName = node.name.getText(sourceFile);
-        
+
         // Skip static properties
-        const isStatic = node.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+        const isStatic = node.modifiers?.some(
+          (m) => m.kind === ts.SyntaxKind.StaticKeyword,
+        );
         if (isStatic) {
           return;
         }
 
-        const decorators = ts.canHaveDecorators(node) ? (ts.getDecorators(node) ?? []) : [];
+        const decorators = ts.canHaveDecorators(node)
+          ? (ts.getDecorators(node) ?? [])
+          : [];
         const hasValidationDecorator = decorators.some((d) => {
           const name = getDecoratorName(d);
           return name !== null && isValidationDecorator(name);
@@ -105,7 +119,7 @@ function findUndecoratedDtoProperties(dtoFiles: string[]): UndecoratedProperty[]
 }
 
 describe('DTO Validation Structural Enforcement (Task 3.6)', () => {
-  it('enforces that every property in every DTO file has at least one class-validator decorator', () => {
+  it('enforces that every property in every request DTO file has at least one class-validator decorator (response DTO files excluded)', () => {
     const srcDir = path.resolve(__dirname, '..');
     const dtoFiles = findDtoFiles(srcDir);
 
@@ -137,12 +151,19 @@ describe('DTO Validation Structural Enforcement (Task 3.6)', () => {
         unvalidatedField!: number;
       }
     `;
-    const sourceFile = ts.createSourceFile('fixture.dto.ts', fixtureCode, ts.ScriptTarget.Latest, true);
+    const sourceFile = ts.createSourceFile(
+      'fixture.dto.ts',
+      fixtureCode,
+      ts.ScriptTarget.Latest,
+      true,
+    );
     const failedFields: string[] = [];
 
     function visit(node: ts.Node) {
       if (ts.isPropertyDeclaration(node)) {
-        const decorators = ts.canHaveDecorators(node) ? (ts.getDecorators(node) ?? []) : [];
+        const decorators = ts.canHaveDecorators(node)
+          ? (ts.getDecorators(node) ?? [])
+          : [];
         const hasValidator = decorators.some((d) => {
           const name = getDecoratorName(d);
           return name !== null && isValidationDecorator(name);
@@ -155,6 +176,9 @@ describe('DTO Validation Structural Enforcement (Task 3.6)', () => {
     }
     visit(sourceFile);
 
-    expect(failedFields).toEqual(['nonValidatorDecoratedField', 'unvalidatedField']);
+    expect(failedFields).toEqual([
+      'nonValidatorDecoratedField',
+      'unvalidatedField',
+    ]);
   });
 });
