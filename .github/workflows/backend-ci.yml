@@ -84,6 +84,19 @@ jobs:
             sleep 2
           done
 
+      # The fresh CI database has no platform tables. Tests provision tenant schemas
+      # themselves, but seedPackagesCatalog/seedRbacCatalog write to public-schema tables, so
+      # apply PLATFORM_MIGRATIONS before running the suite. Verified against a fresh database:
+      # the full api:test suite passes after this step alone.
+      - name: Apply platform migrations to the CI database
+        run: pnpm exec nx run api:migrate
+        env:
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_USERNAME: hospital_db_user
+          DB_PASSWORD: hospital_db_password
+          DB_DATABASE: hospital_db
+
       # MinIO is started as a plain `docker run` step rather than a job `services:` entry:
       # GitHub's services `command`/`entrypoint` support is flag-gated/preview
       # (`AllowServiceContainerCommand` may be off), so relying on it would not run `server /data`
