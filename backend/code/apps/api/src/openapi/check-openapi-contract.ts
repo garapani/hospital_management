@@ -5,6 +5,7 @@ import {
   FrontendApiSource,
   OpenApiDocument,
 } from './api-contract.js';
+import { checkApiContractFields } from './api-contract-fields.js';
 
 const IGNORED_DIRECTORIES = new Set([
   'node_modules',
@@ -66,10 +67,12 @@ function main() {
     source: readFileSync(file, 'utf8'),
   }));
   const result = checkApiContract(sources, document, '/api');
+  const fields = checkApiContractFields(frontendRoot, document, '/api');
+  const violations = [...result.violations, ...fields.violations];
 
-  if (result.violations.length > 0) {
+  if (violations.length > 0) {
     console.error('OpenAPI contract check failed:');
-    for (const violation of result.violations) {
+    for (const violation of violations) {
       console.error(
         `- ${violation.sourceFile}: ${violation.method} ${violation.path} — ${violation.message}`,
       );
@@ -81,7 +84,10 @@ function main() {
   }
 
   console.log(
-    `OpenAPI contract OK: ${result.callsChecked} frontend API calls across ${sources.length} API services match ${result.operationsChecked} Swagger operations.`,
+    `OpenAPI contract OK: ${result.callsChecked} frontend API calls across ${sources.length} API services match ${result.operationsChecked} Swagger operations; ` +
+      `field-level check covered ${fields.requestFieldsChecked} request fields across ${fields.requestsChecked} requests and ` +
+      `${fields.responseFieldsChecked} response fields across ${fields.responsesChecked} responses, with ${fields.schemasChecked} non-empty schemas. ` +
+      `${fields.responseSchemasMissing} typed frontend responses have no Swagger response schema (not field-checked).`,
   );
 }
 

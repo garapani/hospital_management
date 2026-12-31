@@ -49,6 +49,16 @@ jobs:
           filter: tree:0
           fetch-depth: 0
 
+      # The OpenAPI field contract integration spec fails loudly without the sibling frontend
+      # checkout. The frontend is a separate (public) repository; check it out at the same
+      # relative path the local combined workspace uses.
+      - name: Check out frontend for the OpenAPI field contract
+        uses: actions/checkout@v5
+        with:
+          repository: garapani/hospital_management_frontend
+          path: frontend
+          fetch-depth: 1
+
       # Nx Cloud task distribution is not connected yet.
       # When it is, re-add the corresponding `nx start-ci-run` step here,
       # run as early as possible (before dependencies are installed).
