@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Body, Param, Query, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
+import { Controller, Delete, Get, Post, Put, Body, Param, Query, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
 import { RequirePermission, PermissionGuard } from '@hospital/auth-guards';
 import { AppointmentsService } from './appointments.service.js';
 import { CreateAppointmentDto } from './dto/create-appointment.dto.js';
@@ -6,6 +6,8 @@ import { UpdateAppointmentDto } from './dto/update-appointment.dto.js';
 import { SearchAppointmentsDto } from './dto/search-appointments.dto.js';
 import { CancelAppointmentDto } from './dto/cancel-appointment.dto.js';
 import { ScheduleQueryDto } from './dto/schedule-query.dto.js';
+import { UpsertDoctorScheduleDto } from './dto/upsert-doctor-schedule.dto.js';
+import { CreateDoctorLeaveDto } from './dto/create-doctor-leave.dto.js';
 
 @Controller('appointments')
 @UseGuards(PermissionGuard)
@@ -62,6 +64,44 @@ export class AppointmentsController {
   @RequirePermission('appointment.manage')
   async cancelAppointment(@Param('id') id: string, @Body() body: CancelAppointmentDto) {
     return this.appointmentsService.cancel(id, body.cancelledRemarks);
+  }
+
+  @Get('doctors/:doctorId/working-hours')
+  @RequirePermission('appointment.read')
+  async listDoctorSchedules(@Param('doctorId') doctorId: string) {
+    return this.appointmentsService.listDoctorSchedules(doctorId);
+  }
+
+  @Post('doctors/:doctorId/working-hours')
+  @RequirePermission('appointment.manage')
+  async upsertDoctorSchedule(@Param('doctorId') doctorId: string, @Body() body: UpsertDoctorScheduleDto) {
+    return this.appointmentsService.upsertDoctorSchedule(doctorId, body);
+  }
+
+  @Delete('doctors/:doctorId/working-hours/:scheduleId')
+  @RequirePermission('appointment.manage')
+  async deleteDoctorSchedule(@Param('doctorId') doctorId: string, @Param('scheduleId') scheduleId: string) {
+    await this.appointmentsService.deleteDoctorSchedule(doctorId, scheduleId);
+    return { success: true };
+  }
+
+  @Get('doctors/:doctorId/leaves')
+  @RequirePermission('appointment.read')
+  async listDoctorLeaves(@Param('doctorId') doctorId: string) {
+    return this.appointmentsService.listDoctorLeaves(doctorId);
+  }
+
+  @Post('doctors/:doctorId/leaves')
+  @RequirePermission('appointment.manage')
+  async createDoctorLeave(@Param('doctorId') doctorId: string, @Body() body: CreateDoctorLeaveDto) {
+    return this.appointmentsService.createDoctorLeave(doctorId, body);
+  }
+
+  @Delete('doctors/:doctorId/leaves/:leaveId')
+  @RequirePermission('appointment.manage')
+  async deleteDoctorLeave(@Param('doctorId') doctorId: string, @Param('leaveId') leaveId: string) {
+    await this.appointmentsService.deleteDoctorLeave(doctorId, leaveId);
+    return { success: true };
   }
 
   @Get('doctors/:doctorId/schedule')

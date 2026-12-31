@@ -1,11 +1,56 @@
 import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
-import { In, Not, QueryFailedError } from 'typeorm';
+import { EntityManager, In, Not, QueryFailedError } from 'typeorm';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
 import { Appointment } from './entities/appointment.entity.js';
+import { DoctorSchedule } from './entities/doctor-schedule.entity.js';
+import { DoctorLeave } from './entities/doctor-leave.entity.js';
 import { Department } from '../master-data/entities/department.entity.js';
 import { Patient } from '../patients/entities/patient.entity.js';
 import { paginate, PaginatedResponseDto } from '@hospital/pagination';
 import { SearchAppointmentsDto } from './dto/search-appointments.dto.js';
+import { UpsertDoctorScheduleDto } from './dto/upsert-doctor-schedule.dto.js';
+import { CreateDoctorLeaveDto } from './dto/create-doctor-leave.dto.js';
+
+export function parseTimeToMinutes(timeStr: string): number {
+  const [hours, minutes] = timeStr.slice(0, 5).split(':').map(Number);
+  return hours * 60 + minutes;
+}
+
+export function formatMinutesToTime(totalMinutes: number): string {
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
+export function getDayOfWeekUtc(dateStr: string): number {
+  return new Date(`${dateStr}T00:00:00Z`).getUTCDay();
+}
+
+export function isTimeCoveredByLeave(timeStr: string, leaves: DoctorLeave[]): boolean {
+  const targetMinutes = parseTimeToMinutes(timeStr);
+  return leaves.some((leave) => {
+    if (!leave.startTime || !leave.endTime) {
+      return true; // full-day leave
+    }
+    const startMin = parseTimeToMinutes(leave.startTime);
+    const endMin = parseTimeToMinutes(leave.endTime);
+    return targetMinutes >= startMin && targetMinutes < endMin;
+  });
+}
+
+export function generateSlotsFromSchedules(schedules: DoctorSchedule[]): string[] {
+  const slotSet = new Set<string>();
+  for (const schedule of schedules) {
+    if (!schedule.isActive) continue;
+    const startMin = parseTimeToMinutes(schedule.startTime);
+    const endMin = parseTimeToMinutes(schedule.endTime);
+    const duration = Math.max(5, schedule.slotDurationMinutes || 30);
+    for (let t = startMin; t + duration <= endMin; t += duration) {
+      slotSet.add(formatMinutesToTime(t));
+    }
+  }
+  return Array.from(slotSet).sort();
+}
 
 export interface CreateAppointmentInput {
   patientId?: string;
@@ -83,8 +128,9 @@ export class AppointmentsService {
         }
       }
       
-      // Check for doctor schedule conflicts if doctorId is provided
+      // Check for doctor availability (leaves & configured working hours) and conflicts
       if (input.doctorId && input.appointmentDate && input.appointmentTime) {
+        await this.assertDoctorAvailable(manager, input.doctorId, input.appointmentDate, input.appointmentTime);
         const conflictingAppointment = await manager.getRepository(Appointment).findOne({
           where: {
             doctorId: input.doctorId,
@@ -186,6 +232,7 @@ export class AppointmentsService {
         }
 
         if (nextDoctorId && nextDate && nextTime) {
+          await this.assertDoctorAvailable(manager, nextDoctorId, nextDate, nextTime);
           const conflictingAppointment = await manager.getRepository(Appointment).findOne({
             where: {
               doctorId: nextDoctorId,
@@ -314,29 +361,194 @@ export class AppointmentsService {
     });
   }
   
+  private async assertDoctorAvailable(
+    manager: EntityManager,
+    doctorId: string,
+    appointmentDate: string,
+    appointmentTime: string,
+  ): Promise<void> {
+    const leaves = await manager.getRepository(DoctorLeave).find({
+      where: { doctorId, leaveDate: appointmentDate },
+    });
+    if (isTimeCoveredByLeave(appointmentTime, leaves)) {
+      throw new ConflictException(
+        `Doctor is on leave at ${appointmentTime} on ${appointmentDate}`,
+      );
+    }
+
+    const allSchedules = await manager.getRepository(DoctorSchedule).find({
+      where: { doctorId },
+    });
+    if (allSchedules.length === 0) {
+      return; // Backward compatible: no configured shifts means default open schedule
+    }
+
+    const dayOfWeek = getDayOfWeekUtc(appointmentDate);
+    const activeDayShifts = allSchedules.filter((s) => s.isActive && s.dayOfWeek === dayOfWeek);
+    const targetMinutes = parseTimeToMinutes(appointmentTime);
+    const withinShift = activeDayShifts.some(
+      (s) =>
+        targetMinutes >= parseTimeToMinutes(s.startTime) &&
+        targetMinutes < parseTimeToMinutes(s.endTime),
+    );
+    if (!withinShift) {
+      throw new ConflictException(
+        `Doctor is not available at ${appointmentTime} on ${appointmentDate} (outside configured working hours)`,
+      );
+    }
+  }
+
+  // --- Doctor Working Hours ---
+  async listDoctorSchedules(doctorId: string): Promise<DoctorSchedule[]> {
+    return this.tenantConnection.runInTenantSchema(async (manager) =>
+      manager.getRepository(DoctorSchedule).find({
+        where: { doctorId },
+        order: { dayOfWeek: 'ASC', startTime: 'ASC' },
+      }),
+    );
+  }
+
+  async upsertDoctorSchedule(doctorId: string, dto: UpsertDoctorScheduleDto): Promise<DoctorSchedule> {
+    if (parseTimeToMinutes(dto.startTime) >= parseTimeToMinutes(dto.endTime)) {
+      throw new BadRequestException('startTime must be before endTime');
+    }
+
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const repo = manager.getRepository(DoctorSchedule);
+      const existing = await repo.findOne({
+        where: { doctorId, dayOfWeek: dto.dayOfWeek, startTime: dto.startTime },
+      });
+      if (existing) {
+        existing.endTime = dto.endTime;
+        if (dto.slotDurationMinutes !== undefined) existing.slotDurationMinutes = dto.slotDurationMinutes;
+        if (dto.isActive !== undefined) existing.isActive = dto.isActive;
+        return repo.save(existing);
+      }
+      return repo.save(
+        repo.create({
+          doctorId,
+          dayOfWeek: dto.dayOfWeek,
+          startTime: dto.startTime,
+          endTime: dto.endTime,
+          slotDurationMinutes: dto.slotDurationMinutes ?? 30,
+          isActive: dto.isActive ?? true,
+        }),
+      );
+    });
+  }
+
+  async deleteDoctorSchedule(doctorId: string, scheduleId: string): Promise<void> {
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const repo = manager.getRepository(DoctorSchedule);
+      const existing = await repo.findOne({ where: { id: scheduleId, doctorId } });
+      if (!existing) {
+        throw new NotFoundException(`Doctor schedule ${scheduleId} not found`);
+      }
+      await repo.remove(existing);
+    });
+  }
+
+  // --- Doctor Leaves ---
+  async listDoctorLeaves(doctorId: string): Promise<DoctorLeave[]> {
+    return this.tenantConnection.runInTenantSchema(async (manager) =>
+      manager.getRepository(DoctorLeave).find({
+        where: { doctorId },
+        order: { leaveDate: 'ASC', startTime: 'ASC' },
+      }),
+    );
+  }
+
+  async createDoctorLeave(doctorId: string, dto: CreateDoctorLeaveDto): Promise<DoctorLeave> {
+    if ((dto.startTime && !dto.endTime) || (!dto.startTime && dto.endTime)) {
+      throw new BadRequestException('Both startTime and endTime must be provided for partial-day leave');
+    }
+    if (dto.startTime && dto.endTime && parseTimeToMinutes(dto.startTime) >= parseTimeToMinutes(dto.endTime)) {
+      throw new BadRequestException('startTime must be before endTime');
+    }
+
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const repo = manager.getRepository(DoctorLeave);
+      return repo.save(
+        repo.create({
+          doctorId,
+          leaveDate: dto.leaveDate,
+          startTime: dto.startTime ?? null,
+          endTime: dto.endTime ?? null,
+          reason: dto.reason ?? null,
+        }),
+      );
+    });
+  }
+
+  async deleteDoctorLeave(doctorId: string, leaveId: string): Promise<void> {
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const repo = manager.getRepository(DoctorLeave);
+      const existing = await repo.findOne({ where: { id: leaveId, doctorId } });
+      if (!existing) {
+        throw new NotFoundException(`Doctor leave ${leaveId} not found`);
+      }
+      await repo.remove(existing);
+    });
+  }
+
   /**
    * Check if a doctor has available slots on a given date
    */
-  async getDoctorSchedule(doctorId: string, date: string): Promise<{ available: boolean; bookedSlots: string[]; totalSlots: number }> {
+  async getDoctorSchedule(
+    doctorId: string,
+    date: string,
+  ): Promise<{ available: boolean; bookedSlots: string[]; totalSlots: number; availableSlots: string[]; onLeave: boolean }> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const appointments = await manager.getRepository(Appointment).find({
-        where: {
-          doctorId,
-          appointmentDate: date,
-          status: In(ACTIVE_APPOINTMENT_STATUSES),
-        },
-        order: { appointmentTime: 'ASC' },
-      });
-      
-      const bookedSlots = appointments.map(a => a.appointmentTime);
-      
-      // Assuming 8-hour workday with 30-minute slots = 16 slots
-      const totalSlots = 16;
-      
+      const [appointments, allSchedules, leaves] = await Promise.all([
+        manager.getRepository(Appointment).find({
+          where: {
+            doctorId,
+            appointmentDate: date,
+            status: In(ACTIVE_APPOINTMENT_STATUSES),
+          },
+          order: { appointmentTime: 'ASC' },
+        }),
+        manager.getRepository(DoctorSchedule).find({ where: { doctorId } }),
+        manager.getRepository(DoctorLeave).find({ where: { doctorId, leaveDate: date } }),
+      ]);
+
+      const bookedSlots = appointments.map((a) => a.appointmentTime);
+      const bookedSet = new Set(bookedSlots.map((t) => t.slice(0, 5)));
+      const hasFullDayLeave = leaves.some((l) => !l.startTime || !l.endTime);
+
+      if (allSchedules.length === 0) {
+        // Backward compatibility: assuming 8-hour workday (09:00-17:00) with 30-min slots = 16 slots
+        const defaultSlots = generateSlotsFromSchedules([
+          {
+            startTime: '09:00',
+            endTime: '17:00',
+            slotDurationMinutes: 30,
+            isActive: true,
+          } as DoctorSchedule,
+        ]);
+        const openSlots = defaultSlots.filter((s) => !isTimeCoveredByLeave(s, leaves));
+        const availableSlots = openSlots.filter((s) => !bookedSet.has(s));
+        return {
+          available: !hasFullDayLeave && availableSlots.length > 0,
+          bookedSlots,
+          totalSlots: openSlots.length,
+          availableSlots,
+          onLeave: hasFullDayLeave,
+        };
+      }
+
+      const dayOfWeek = getDayOfWeekUtc(date);
+      const dayShifts = allSchedules.filter((s) => s.isActive && s.dayOfWeek === dayOfWeek);
+      const generatedSlots = generateSlotsFromSchedules(dayShifts);
+      const openSlots = generatedSlots.filter((s) => !isTimeCoveredByLeave(s, leaves));
+      const availableSlots = openSlots.filter((s) => !bookedSet.has(s));
+
       return {
-        available: bookedSlots.length < totalSlots,
+        available: !hasFullDayLeave && availableSlots.length > 0,
         bookedSlots,
-        totalSlots,
+        totalSlots: openSlots.length,
+        availableSlots,
+        onLeave: hasFullDayLeave,
       };
     });
   }
