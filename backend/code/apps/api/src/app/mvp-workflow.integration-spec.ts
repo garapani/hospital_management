@@ -194,7 +194,13 @@ describe('MVP end-to-end workflow (integration)', () => {
   }
 
   beforeAll(async () => {
-    ctx = await setupTenantTestContext({ namePrefix: 'mvp_workflow' });
+    // The tenant-provisioning case at the end needs the platform RBAC catalog (it bootstraps a
+    // Hospital Admin account); without seedRbac it only passed when another spec happened to
+    // seed the catalog first — which is exactly what failed on a fresh CI database.
+    ctx = await setupTenantTestContext({
+      namePrefix: 'mvp_workflow',
+      seedRbac: true,
+    });
     staffId = '00000000-0000-4000-8000-0000000000aa';
     // NotificationsService.create() drops notifications addressed to a nonexistent or
     // deactivated account (notifications P1 fix), so the staff actor used as
