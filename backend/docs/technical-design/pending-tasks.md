@@ -894,7 +894,7 @@ inside the task.
         operations"); frontend fresh-install sync/format/lint/test/typecheck/build all green.
         **Caveat:** remote GitHub Actions run pending push; on push to main, the
         `--base=remotes/origin/main` format check is vacuous when HEAD==origin/main (it gates PRs).
-- [ ] **7.2 Migration and seed safety.** `0105`–`0107` are tenant migrations only (the platform
+- [x] **7.2 Migration and seed safety.** **Resolved (2026-12-31):** `0105`–`0107` are tenant migrations only (the platform
   `api:migrate` path does not apply them); apply them to every existing tenant schema via
   `api:migrate-tenants`. They are create-table-only — there is no row backfill, so record that
   explicitly rather than inventing one. The runner skips purged/missing schemas: record the
@@ -909,7 +909,19 @@ inside the task.
   "no patients yet", so new coverage must be idempotent per area and apply to an already-seeded
   demo tenant — run the seeder twice and SQL-verify counts. Acceptance: processed/skipped schema
   evidence with migration rows and tables verified, new fresh-provisioning assertions, rollback
-  evidence, and seeder coverage verified after two runs.
+  evidence, and seeder coverage verified after two runs. **Done:** `api:migrate-tenants` processed
+  the two live schemas (`tenant___platform`, `tenant_demo`) and skipped 92 purged test tombstones
+  at the recorded run (the count grew with later test runs), with the three migration rows, all
+  four tables, and tenant-role grants SQL-verified; the second run was a no-op. No row backfill
+  (create-table-only; pinned by the 0104→head backfill test). Fresh provisioning now asserts all
+  four tables, 11 named constraints/FK/indexes, and tenant-role insert/select (6/6 tests). The new
+  rollback spec drives real `undoLastMigration()` 0107→0106→0105, verifies table and
+  migration-row removal, patient-row survival, re-apply, and the data-loss limit; Runbook §1
+  documents the procedure. Demo seed covers HSN/SAC rates, doctor schedules/leaves, and consents
+  independently of the "patients exist" gate; run twice against demo (final 26/6/2/4/9, no-op) and
+  covered by 4/4 seed tests. Full suite 147 passed/1 skipped suites (1257 passed/1 skipped tests).
+  Commits `5be110c`, `6255647`, `2db3ab1`; critic-audited PASS, minor Runbook wording/compliance
+  nits fixed afterwards.
 - [ ] **7.3 Core workflow regression pass.** Exercise the real product path end to end:
   registration → appointment → admission → billing → lab/radiology/pharmacy → reporting. Build
   the reusable smoke/E2E suite on `mvp-workflow.integration-spec.ts` (real AppModule, no

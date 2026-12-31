@@ -56,8 +56,11 @@ tables). Tenant-scoped migrations such as `0105`–`0107` are **never** applied 
 `TenantProvisioningService` covers newly provisioned tenants). `api:migrate-tenants` walks every
 row in the `tenants` registry, skips `status='purged'` tombstones and any row with no live
 `tenant_<hospitalId>` schema, and is safe to re-run: TypeORM's per-schema migration tracking means
-a second run applies nothing. Record both the processed and the skipped lists from its output, and
-SQL-verify the migration rows and tables in every processed schema — don't trust only the count.
+a second run applies nothing. The runner prints only the processed count and the skipped-ID list;
+derive the processed tenant IDs from the registry/SQL, record both the processed and skipped
+lists, and SQL-verify the migration rows and tables in every processed schema — don't trust only
+the count. (Its "applied pending migrations across N tenant schema(s)" line prints even when
+nothing was pending, so it means "walked/processed", not "changed".)
 
 #### Phase 7.2 rollout evidence (2026-12-31, migrations 0105–0107)
 
@@ -87,8 +90,15 @@ DB_PASSWORD=hospital_db_password DB_DATABASE=hospital_db \
 - **Demo/seed coverage:** `api:seed-demo-data` ensures HSN/SAC rates (catalog, per code), the demo
   doctor's schedules/leaves (per natural key), and DPDP consents for demo patients (onboarding
   patients by phone, or the first 3 active patients on an already-seeded tenant), without
-  overwriting existing rows. Run twice against the dev demo tenant: 26 patients, 6 schedules,
-  2 leaves, 4 tax rates, 9 consent rows after the first run — unchanged after the second.
+  overwriting existing rows. Runs against the already-seeded dev demo tenant left the final state
+  at 26 patients, 6 schedules, 2 leaves, 4 tax rates, and 9 consent rows, with repeat runs creating
+  nothing. (The saved 2026-12-31 run-1 log predates the consent wiring; the final code calls
+  consent seeding in both the fresh and already-seeded branches, so a clean first run should
+  produce the same final state — re-capture a clean first-run log at the next drill.)
+  **Never point `api:seed-demo-data` at a real tenant.** Its consent fallback writes synthetic
+  DPDP decisions (Registration/Treatment granted, Marketing possibly true) for the first three
+  active patients in the target tenant; it targets the demo tenant and refuses the platform
+  tenant, but `MASTER_ADMIN_TENANT_ID` can redirect it. Treat it as a demo-only tool.
 
 #### Rolling back `0105`–`0107` (or any additive tenant migration)
 
