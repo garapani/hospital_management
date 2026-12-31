@@ -3,7 +3,6 @@ import { InvoicesService } from './invoices.service.js';
 import { InvoiceExportService } from './invoice-export.service.js';
 import { PatientsService } from '../patients/patients.service.js';
 import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 import { AccountingService } from '../accounting/accounting.service.js';
 import { JournalNumberGeneratorService } from '../accounting/journal-number-generator.service.js';
 import {
@@ -23,11 +22,13 @@ describe('InvoiceExportService (integration)', () => {
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'invoice_export' });
 
-    const patientSequence = new PatientNumberGeneratorService(ctx.tenantConnection);
+    const patientSequence = new PatientNumberGeneratorService(
+      ctx.tenantConnection,
+    );
     patientsService = new PatientsService(
       ctx.tenantConnection,
       patientSequence,
-      new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext),
+      ctx.accountsService,
       new PdfService(),
     );
     const accountingService = new AccountingService(
@@ -35,8 +36,16 @@ describe('InvoiceExportService (integration)', () => {
       new JournalNumberGeneratorService(ctx.tenantConnection),
       ctx.tenantContext,
     );
-    invoicesService = new InvoicesService(ctx.tenantConnection, ctx.tenantContext, accountingService);
-    exportService = new InvoiceExportService(invoicesService, ctx.tenantConnection, new PdfService());
+    invoicesService = new InvoicesService(
+      ctx.tenantConnection,
+      ctx.tenantContext,
+      accountingService,
+    );
+    exportService = new InvoiceExportService(
+      invoicesService,
+      ctx.tenantConnection,
+      new PdfService(),
+    );
   });
 
   afterAll(() => teardownTenantTestContext(ctx));
@@ -53,7 +62,9 @@ describe('InvoiceExportService (integration)', () => {
       const invoice = await invoicesService.create({
         patientId: patient.id,
         createdBy: STAFF_ID,
-        items: [{ description: 'Consultation Fee', unitPrice: 500, taxPercent: 12 }],
+        items: [
+          { description: 'Consultation Fee', unitPrice: 500, taxPercent: 12 },
+        ],
       });
       return exportService.renderInvoicePdf(invoice.id);
     });

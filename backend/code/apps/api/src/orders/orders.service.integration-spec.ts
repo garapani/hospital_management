@@ -1,8 +1,11 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { OrdersService } from './orders.service.js';
 import { PatientsService } from '../patients/patients.service.js';
 import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 import { PdfService } from '@hospital/pdf';
 import {
   setupTenantTestContext,
@@ -20,14 +23,24 @@ describe('OrdersService (integration)', () => {
     ctx = await setupTenantTestContext({ namePrefix: 'orders_svc' });
     tenantB = await ctx.createTenant();
 
-    const patientSequence = new PatientNumberGeneratorService(ctx.tenantConnection);
-    patientsService = new PatientsService(ctx.tenantConnection, patientSequence, new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext), new PdfService());
+    const patientSequence = new PatientNumberGeneratorService(
+      ctx.tenantConnection,
+    );
+    patientsService = new PatientsService(
+      ctx.tenantConnection,
+      patientSequence,
+      ctx.accountsService,
+      new PdfService(),
+    );
     ordersService = new OrdersService(ctx.tenantConnection, ctx.tenantContext);
   });
 
   afterAll(() => teardownTenantTestContext(ctx));
 
-  async function makePatient(tenantCtx: TenantTestContext, phoneNumber: string) {
+  async function makePatient(
+    tenantCtx: TenantTestContext,
+    phoneNumber: string,
+  ) {
     return tenantCtx.inTenant(() =>
       patientsService.create({
         firstName: 'Test',
@@ -50,7 +63,11 @@ describe('OrdersService (integration)', () => {
         orderedBy: DOCTOR_ID,
         items: [
           { itemType: 'Lab', itemDescription: 'CBC' },
-          { itemType: 'Radiology', itemDescription: 'Chest X-ray', priority: 'Urgent' },
+          {
+            itemType: 'Radiology',
+            itemDescription: 'Chest X-ray',
+            priority: 'Urgent',
+          },
         ],
       }),
     );
@@ -60,7 +77,10 @@ describe('OrdersService (integration)', () => {
     expect(order.items[0].status).toBe('Pending');
     expect(order.items[0].priority).toBe('Routine');
     expect(order.items[1].priority).toBe('Urgent');
-    expect(order.items.map((i) => i.itemType).sort()).toEqual(['Lab', 'Radiology']);
+    expect(order.items.map((i) => i.itemType).sort()).toEqual([
+      'Lab',
+      'Radiology',
+    ]);
   });
 
   it('rejects providing both sourceAppointmentId and sourceAdmissionId', async () => {
@@ -84,7 +104,11 @@ describe('OrdersService (integration)', () => {
 
     await expect(
       ctx.inTenant(() =>
-        ordersService.create({ patientId: patient.id, orderedBy: DOCTOR_ID, items: [] }),
+        ordersService.create({
+          patientId: patient.id,
+          orderedBy: DOCTOR_ID,
+          items: [],
+        }),
       ),
     ).rejects.toThrow(BadRequestException);
   });
@@ -116,7 +140,9 @@ describe('OrdersService (integration)', () => {
     const [firstItem, secondItem] = order.items;
 
     const completed = await ctx.inTenant(() =>
-      ordersService.completeItem(order.id, firstItem.id, { completedBy: DOCTOR_ID }),
+      ordersService.completeItem(order.id, firstItem.id, {
+        completedBy: DOCTOR_ID,
+      }),
     );
     expect(completed.status).toBe('Completed');
     expect(completed.completedBy).toBe(DOCTOR_ID);
@@ -138,7 +164,9 @@ describe('OrdersService (integration)', () => {
     );
 
     const cancelled = await ctx.inTenant(() =>
-      ordersService.cancelItem(order.id, order.items[0].id, { cancelReason: 'Duplicate order' }),
+      ordersService.cancelItem(order.id, order.items[0].id, {
+        cancelReason: 'Duplicate order',
+      }),
     );
     expect(cancelled.status).toBe('Cancelled');
     expect(cancelled.cancelReason).toBe('Duplicate order');
@@ -157,7 +185,9 @@ describe('OrdersService (integration)', () => {
         items: [{ itemType: 'Lab', itemDescription: 'CBC' }],
       }),
     );
-    await ctx.inTenant(() => ordersService.cancelItem(order.id, order.items[0].id, {}));
+    await ctx.inTenant(() =>
+      ordersService.cancelItem(order.id, order.items[0].id, {}),
+    );
 
     const result = await ctx.inTenant(() =>
       ctx.tenantConnection.runInTenantSchema((manager) =>
@@ -182,10 +212,16 @@ describe('OrdersService (integration)', () => {
     );
     const itemId = order.items[0].id;
 
-    await ctx.inTenant(() => ordersService.completeItem(order.id, itemId, { completedBy: DOCTOR_ID }));
+    await ctx.inTenant(() =>
+      ordersService.completeItem(order.id, itemId, { completedBy: DOCTOR_ID }),
+    );
 
     await expect(
-      ctx.inTenant(() => ordersService.completeItem(order.id, itemId, { completedBy: DOCTOR_ID })),
+      ctx.inTenant(() =>
+        ordersService.completeItem(order.id, itemId, {
+          completedBy: DOCTOR_ID,
+        }),
+      ),
     ).rejects.toThrow(ConflictException);
     await expect(
       ctx.inTenant(() => ordersService.cancelItem(order.id, itemId, {})),
@@ -195,14 +231,26 @@ describe('OrdersService (integration)', () => {
   it('throws NotFoundException when completing an item under the wrong order id', async () => {
     const patient = await makePatient(ctx, '4440000007');
     const orderA = await ctx.inTenant(() =>
-      ordersService.create({ patientId: patient.id, orderedBy: DOCTOR_ID, items: [{ itemType: 'Lab', itemDescription: 'CBC' }] }),
+      ordersService.create({
+        patientId: patient.id,
+        orderedBy: DOCTOR_ID,
+        items: [{ itemType: 'Lab', itemDescription: 'CBC' }],
+      }),
     );
     const orderB = await ctx.inTenant(() =>
-      ordersService.create({ patientId: patient.id, orderedBy: DOCTOR_ID, items: [{ itemType: 'Lab', itemDescription: 'LFT' }] }),
+      ordersService.create({
+        patientId: patient.id,
+        orderedBy: DOCTOR_ID,
+        items: [{ itemType: 'Lab', itemDescription: 'LFT' }],
+      }),
     );
 
     await expect(
-      ctx.inTenant(() => ordersService.completeItem(orderB.id, orderA.items[0].id, { completedBy: DOCTOR_ID })),
+      ctx.inTenant(() =>
+        ordersService.completeItem(orderB.id, orderA.items[0].id, {
+          completedBy: DOCTOR_ID,
+        }),
+      ),
     ).rejects.toThrow(NotFoundException);
   });
 
@@ -210,13 +258,23 @@ describe('OrdersService (integration)', () => {
     const patientA = await makePatient(tenantB, '4440000008');
     const patientB = await makePatient(tenantB, '4440000009');
     await tenantB.inTenant(() =>
-      ordersService.create({ patientId: patientA.id, orderedBy: DOCTOR_ID, items: [{ itemType: 'Lab', itemDescription: 'CBC' }] }),
+      ordersService.create({
+        patientId: patientA.id,
+        orderedBy: DOCTOR_ID,
+        items: [{ itemType: 'Lab', itemDescription: 'CBC' }],
+      }),
     );
     await tenantB.inTenant(() =>
-      ordersService.create({ patientId: patientB.id, orderedBy: DOCTOR_ID, items: [{ itemType: 'Lab', itemDescription: 'LFT' }] }),
+      ordersService.create({
+        patientId: patientB.id,
+        orderedBy: DOCTOR_ID,
+        items: [{ itemType: 'Lab', itemDescription: 'LFT' }],
+      }),
     );
 
-    const filtered = await tenantB.inTenant(() => ordersService.list({ patientId: patientA.id }));
+    const filtered = await tenantB.inTenant(() =>
+      ordersService.list({ patientId: patientA.id }),
+    );
     expect(filtered.meta.total).toBe(1);
     expect(filtered.data).toHaveLength(1);
     expect(filtered.data[0].patientId).toBe(patientA.id);
@@ -228,17 +286,25 @@ describe('OrdersService (integration)', () => {
     const patient = await makePatient(ctx, '4440000011');
     for (const description of ['CBC', 'LFT', 'RFT']) {
       await ctx.inTenant(() =>
-        ordersService.create({ patientId: patient.id, orderedBy: DOCTOR_ID, items: [{ itemType: 'Lab', itemDescription: description }] }),
+        ordersService.create({
+          patientId: patient.id,
+          orderedBy: DOCTOR_ID,
+          items: [{ itemType: 'Lab', itemDescription: description }],
+        }),
       );
     }
 
-    const firstPage = await ctx.inTenant(() => ordersService.list({ patientId: patient.id, page: 1, limit: 2 }));
+    const firstPage = await ctx.inTenant(() =>
+      ordersService.list({ patientId: patient.id, page: 1, limit: 2 }),
+    );
     expect(firstPage.meta.total).toBe(3);
     expect(firstPage.data).toHaveLength(2);
     expect(firstPage.meta.page).toBe(1);
     expect(firstPage.meta.limit).toBe(2);
 
-    const secondPage = await ctx.inTenant(() => ordersService.list({ patientId: patient.id, page: 2, limit: 2 }));
+    const secondPage = await ctx.inTenant(() =>
+      ordersService.list({ patientId: patient.id, page: 2, limit: 2 }),
+    );
     expect(secondPage.meta.total).toBe(3);
     expect(secondPage.data).toHaveLength(1);
     expect(secondPage.meta.page).toBe(2);
@@ -250,10 +316,16 @@ describe('OrdersService (integration)', () => {
   it('caps limit at 100 even when a larger value is requested', async () => {
     const patient = await makePatient(ctx, '4440000012');
     await ctx.inTenant(() =>
-      ordersService.create({ patientId: patient.id, orderedBy: DOCTOR_ID, items: [{ itemType: 'Lab', itemDescription: 'CBC' }] }),
+      ordersService.create({
+        patientId: patient.id,
+        orderedBy: DOCTOR_ID,
+        items: [{ itemType: 'Lab', itemDescription: 'CBC' }],
+      }),
     );
 
-    const result = await ctx.inTenant(() => ordersService.list({ patientId: patient.id, page: 1, limit: 500 }));
+    const result = await ctx.inTenant(() =>
+      ordersService.list({ patientId: patient.id, page: 1, limit: 500 }),
+    );
     expect(result.meta.limit).toBe(100);
   });
 
@@ -268,14 +340,20 @@ describe('OrdersService (integration)', () => {
 
   it('throws NotFoundException for an unknown order id', async () => {
     await expect(
-      ctx.inTenant(() => ordersService.findOne('00000000-0000-0000-0000-000000000000')),
+      ctx.inTenant(() =>
+        ordersService.findOne('00000000-0000-0000-0000-000000000000'),
+      ),
     ).rejects.toThrow(NotFoundException);
   });
 
   it('enforces tenant isolation for orders', async () => {
     const patient = await makePatient(ctx, '4440000010');
     const order = await ctx.inTenant(() =>
-      ordersService.create({ patientId: patient.id, orderedBy: DOCTOR_ID, items: [{ itemType: 'Lab', itemDescription: 'CBC' }] }),
+      ordersService.create({
+        patientId: patient.id,
+        orderedBy: DOCTOR_ID,
+        items: [{ itemType: 'Lab', itemDescription: 'CBC' }],
+      }),
     );
 
     await expect(
@@ -291,7 +369,11 @@ describe('OrdersService (integration)', () => {
 
     function withActor<T>(work: () => Promise<T>): Promise<T> {
       return ctx.tenantContext.run(
-        { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'actor-test' },
+        {
+          tenantId: ctx.tenantId,
+          accountId: AUTHENTICATED_ACCOUNT,
+          correlationId: 'actor-test',
+        },
         work,
       );
     }
@@ -315,7 +397,9 @@ describe('OrdersService (integration)', () => {
       );
       expect(order.orderedBy).toBe(AUTHENTICATED_ACCOUNT);
 
-      const persisted = await ctx.inTenant(() => ordersService.findOne(order.id));
+      const persisted = await ctx.inTenant(() =>
+        ordersService.findOne(order.id),
+      );
       expect(persisted.orderedBy).toBe(AUTHENTICATED_ACCOUNT);
     });
 
@@ -331,11 +415,15 @@ describe('OrdersService (integration)', () => {
       const spoofed = '00000000-0000-4000-8000-0000000000ff';
 
       const completed = await withActor(() =>
-        ordersService.completeItem(order.id, order.items[0].id, { completedBy: spoofed }),
+        ordersService.completeItem(order.id, order.items[0].id, {
+          completedBy: spoofed,
+        }),
       );
       expect(completed.completedBy).toBe(AUTHENTICATED_ACCOUNT);
 
-      const persisted = await ctx.inTenant(() => ordersService.findOne(order.id));
+      const persisted = await ctx.inTenant(() =>
+        ordersService.findOne(order.id),
+      );
       expect(persisted.items[0].completedBy).toBe(AUTHENTICATED_ACCOUNT);
     });
 
@@ -359,7 +447,9 @@ describe('OrdersService (integration)', () => {
       );
       expect(completed?.completedBy).toBe(AUTHENTICATED_ACCOUNT);
 
-      const persisted = await ctx.inTenant(() => ordersService.findOne(order.id));
+      const persisted = await ctx.inTenant(() =>
+        ordersService.findOne(order.id),
+      );
       expect(persisted.items[0].completedBy).toBe(AUTHENTICATED_ACCOUNT);
     });
   });

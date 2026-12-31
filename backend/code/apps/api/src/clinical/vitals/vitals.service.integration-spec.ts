@@ -2,7 +2,6 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { VitalsService } from './vitals.service.js';
 import { PatientsService } from '../../patients/patients.service.js';
 import { PatientNumberGeneratorService } from '../../patients/patient-number-generator.service.js';
-import { AccountsService } from '../../accounts/accounts.service.js';
 import { PdfService } from '@hospital/pdf';
 import {
   setupTenantTestContext,
@@ -20,8 +19,15 @@ describe('VitalsService (integration)', () => {
     ctx = await setupTenantTestContext({ namePrefix: 'vitals_svc' });
     tenantB = await ctx.createTenant();
 
-    const patientSequence = new PatientNumberGeneratorService(ctx.tenantConnection);
-    patientsService = new PatientsService(ctx.tenantConnection, patientSequence, new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext), new PdfService());
+    const patientSequence = new PatientNumberGeneratorService(
+      ctx.tenantConnection,
+    );
+    patientsService = new PatientsService(
+      ctx.tenantConnection,
+      patientSequence,
+      ctx.accountsService,
+      new PdfService(),
+    );
     vitalsService = new VitalsService(ctx.tenantConnection, ctx.tenantContext);
   });
 
@@ -56,7 +62,8 @@ describe('VitalsService (integration)', () => {
       expect(vital.id).toBeDefined();
       expect(vital.bmi).toBe(23.15); // 75 / (1.8 * 1.8) = 23.148... -> 23.15
 
-      const patientVitals = (await vitalsService.listByPatient(patient.id, {})).data;
+      const patientVitals = (await vitalsService.listByPatient(patient.id, {}))
+        .data;
       expect(patientVitals).toHaveLength(1);
       expect(patientVitals[0].id).toBe(vital.id);
     });
@@ -88,12 +95,19 @@ describe('VitalsService (integration)', () => {
   it('leaves BMI unset rather than overflowing its decimal(5,2) column on an extreme height/weight combo', async () => {
     await ctx.inTenant(async () => {
       const patient = await patientsService.create({
-        firstName: 'Extreme', lastName: 'Combo', gender: 'Male', phoneNumber: '1234500001',
+        firstName: 'Extreme',
+        lastName: 'Combo',
+        gender: 'Male',
+        phoneNumber: '1234500001',
       });
 
       // Both individually within CreateVitalDto's range, but height=30cm/weight=500kg computes
       // to a BMI (~5555) far past decimal(5,2)'s 999.99 ceiling.
-      const vital = await vitalsService.create({ patientId: patient.id, height: 30, weight: 500 });
+      const vital = await vitalsService.create({
+        patientId: patient.id,
+        height: 30,
+        weight: 500,
+      });
       expect(vital.bmi).toBeFalsy();
     });
   });
@@ -101,10 +115,17 @@ describe('VitalsService (integration)', () => {
   it('nulls a stale BMI when height/weight no longer both resolve to a valid combination', async () => {
     await ctx.inTenant(async () => {
       const patient = await patientsService.create({
-        firstName: 'Stale', lastName: 'Bmi', gender: 'Female', phoneNumber: '1234500002',
+        firstName: 'Stale',
+        lastName: 'Bmi',
+        gender: 'Female',
+        phoneNumber: '1234500002',
       });
 
-      const created = await vitalsService.create({ patientId: patient.id, height: 160, weight: 60 });
+      const created = await vitalsService.create({
+        patientId: patient.id,
+        height: 160,
+        weight: 60,
+      });
       expect(created.bmi).toBe(23.44);
 
       // height=0 fails calculateBmi's own truthiness check (falls back to "no BMI"), simulating
@@ -129,7 +150,8 @@ describe('VitalsService (integration)', () => {
         pulse: 80,
       });
 
-      let patientVitals = (await vitalsService.listByPatient(patient.id, {})).data;
+      let patientVitals = (await vitalsService.listByPatient(patient.id, {}))
+        .data;
       expect(patientVitals).toHaveLength(1);
 
       await vitalsService.void(vital.id);
@@ -141,9 +163,11 @@ describe('VitalsService (integration)', () => {
 
   it('throws NotFoundException when updating non-existent vital', async () => {
     await ctx.inTenant(async () => {
-      await expect(vitalsService.update('00000000-0000-0000-0000-000000000000', { weight: 70 })).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(
+        vitalsService.update('00000000-0000-0000-0000-000000000000', {
+          weight: 70,
+        }),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
@@ -172,10 +196,13 @@ describe('VitalsService (integration)', () => {
 
     // Verify not visible in tenant 2
     await tenantB.inTenant(async () => {
-      const vitals = (await vitalsService.listByPatient(sharedPatientId, {})).data;
+      const vitals = (await vitalsService.listByPatient(sharedPatientId, {}))
+        .data;
       expect(vitals).toHaveLength(0);
 
-      await expect(vitalsService.update(sharedVitalId, { weight: 75 })).rejects.toThrow(NotFoundException);
+      await expect(
+        vitalsService.update(sharedVitalId, { weight: 75 }),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
@@ -186,10 +213,16 @@ describe('VitalsService (integration)', () => {
     /** Simulates a ward-assigned staff member's request context (the JWT's wardId claim,
      *  see auth-context.middleware.ts). Bypasses ctx.inTenant() (which never sets wardId). */
     function withWard<T>(wardId: string, work: () => Promise<T>): Promise<T> {
-      return ctx.tenantContext.run({ tenantId: ctx.tenantId, wardId, correlationId: 'vitals-ward-test' }, work);
+      return ctx.tenantContext.run(
+        { tenantId: ctx.tenantId, wardId, correlationId: 'vitals-ward-test' },
+        work,
+      );
     }
 
-    async function admitPatient(patientId: string, wardId: string): Promise<void> {
+    async function admitPatient(
+      patientId: string,
+      wardId: string,
+    ): Promise<void> {
       await ctx.tenantConnection.runInTenantSchema((manager) =>
         manager.query(
           `INSERT INTO admissions ("patientId", "admissionSource", "admittingDoctorId", "wardId", "bedId", status)
@@ -208,7 +241,10 @@ describe('VitalsService (integration)', () => {
     it('lets a ward-assigned nurse record vitals for a patient admitted to her own ward', async () => {
       await ctx.inTenant(async () => {
         const patient = await patientsService.create({
-          firstName: 'Ward', lastName: 'Match', gender: 'Male', phoneNumber: '2220000001',
+          firstName: 'Ward',
+          lastName: 'Match',
+          gender: 'Male',
+          phoneNumber: '2220000001',
         });
         await admitPatient(patient.id, WARD_A);
 
@@ -217,23 +253,34 @@ describe('VitalsService (integration)', () => {
         );
         expect(vital.id).toBeDefined();
 
-        const list = (await withWard(WARD_A, () => vitalsService.listByPatient(patient.id, {}))).data;
+        const list = (
+          await withWard(WARD_A, () =>
+            vitalsService.listByPatient(patient.id, {}),
+          )
+        ).data;
         expect(list).toHaveLength(1);
 
-        const updated = await withWard(WARD_A, () => vitalsService.update(vital.id, { pulse: 80 }));
+        const updated = await withWard(WARD_A, () =>
+          vitalsService.update(vital.id, { pulse: 80 }),
+        );
         expect(updated.pulse).toBe(80);
       });
     });
 
-    it("denies a ward-assigned nurse recording vitals for a patient admitted to a different ward", async () => {
+    it('denies a ward-assigned nurse recording vitals for a patient admitted to a different ward', async () => {
       await ctx.inTenant(async () => {
         const patient = await patientsService.create({
-          firstName: 'Ward', lastName: 'Mismatch', gender: 'Female', phoneNumber: '2220000002',
+          firstName: 'Ward',
+          lastName: 'Mismatch',
+          gender: 'Female',
+          phoneNumber: '2220000002',
         });
         await admitPatient(patient.id, WARD_B);
 
         await expect(
-          withWard(WARD_A, () => vitalsService.create({ patientId: patient.id, pulse: 72 })),
+          withWard(WARD_A, () =>
+            vitalsService.create({ patientId: patient.id, pulse: 72 }),
+          ),
         ).rejects.toThrow(ForbiddenException);
         await expect(
           withWard(WARD_A, () => vitalsService.listByPatient(patient.id, {})),
@@ -244,11 +291,16 @@ describe('VitalsService (integration)', () => {
     it('denies a ward-assigned nurse recording vitals for a patient with no active admission at all', async () => {
       await ctx.inTenant(async () => {
         const patient = await patientsService.create({
-          firstName: 'Never', lastName: 'Admitted', gender: 'Male', phoneNumber: '2220000003',
+          firstName: 'Never',
+          lastName: 'Admitted',
+          gender: 'Male',
+          phoneNumber: '2220000003',
         });
 
         await expect(
-          withWard(WARD_A, () => vitalsService.create({ patientId: patient.id, pulse: 72 })),
+          withWard(WARD_A, () =>
+            vitalsService.create({ patientId: patient.id, pulse: 72 }),
+          ),
         ).rejects.toThrow(ForbiddenException);
       });
     });
@@ -256,11 +308,17 @@ describe('VitalsService (integration)', () => {
     it('leaves an unassigned staff member (no wardId) with unrestricted tenant-wide access', async () => {
       await ctx.inTenant(async () => {
         const patient = await patientsService.create({
-          firstName: 'No', lastName: 'WardStaff', gender: 'Female', phoneNumber: '2220000004',
+          firstName: 'No',
+          lastName: 'WardStaff',
+          gender: 'Female',
+          phoneNumber: '2220000004',
         });
         await admitPatient(patient.id, WARD_B);
 
-        const vital = await vitalsService.create({ patientId: patient.id, pulse: 72 });
+        const vital = await vitalsService.create({
+          patientId: patient.id,
+          pulse: 72,
+        });
         expect(vital.id).toBeDefined();
       });
     });

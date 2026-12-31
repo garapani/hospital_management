@@ -2,7 +2,6 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { TriageService } from './triage.service.js';
 import { PatientsService } from '../../patients/patients.service.js';
 import { PatientNumberGeneratorService } from '../../patients/patient-number-generator.service.js';
-import { AccountsService } from '../../accounts/accounts.service.js';
 import { PdfService } from '@hospital/pdf';
 import {
   setupTenantTestContext,
@@ -20,8 +19,15 @@ describe('TriageService (integration)', () => {
     ctx = await setupTenantTestContext({ namePrefix: 'triage_svc' });
     tenantB = await ctx.createTenant();
 
-    const patientSequence = new PatientNumberGeneratorService(ctx.tenantConnection);
-    patientsService = new PatientsService(ctx.tenantConnection, patientSequence, new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext), new PdfService());
+    const patientSequence = new PatientNumberGeneratorService(
+      ctx.tenantConnection,
+    );
+    patientsService = new PatientsService(
+      ctx.tenantConnection,
+      patientSequence,
+      ctx.accountsService,
+      new PdfService(),
+    );
     triageService = new TriageService(ctx.tenantConnection, ctx.tenantContext);
   });
 
@@ -91,7 +97,10 @@ describe('TriageService (integration)', () => {
 
   it('links an anonymous entry to a newly registered patient', async () => {
     await tenantB.inTenant(async () => {
-      const entry = await triageService.create({ firstName: 'Jane', lastName: 'Roe' });
+      const entry = await triageService.create({
+        firstName: 'Jane',
+        lastName: 'Roe',
+      });
       expect(entry.patientId).toBeNull();
 
       const patient = await patientsService.create({
@@ -111,58 +120,92 @@ describe('TriageService (integration)', () => {
     await tenantB.inTenant(async () => {
       const entry = await triageService.create({ chiefComplaint: 'Unlinked' });
       await expect(
-        triageService.linkPatient(entry.id, '11111111-1111-1111-1111-111111111111'),
+        triageService.linkPatient(
+          entry.id,
+          '11111111-1111-1111-1111-111111111111',
+        ),
       ).rejects.toThrow(NotFoundException);
     });
   });
 
   it('rejects re-linking an entry that already has a patient', async () => {
     await tenantB.inTenant(async () => {
-      const entry = await triageService.create({ chiefComplaint: 'Already linked' });
+      const entry = await triageService.create({
+        chiefComplaint: 'Already linked',
+      });
       const patientA = await patientsService.create({
-        firstName: 'A', lastName: 'Patient', gender: 'Female', phoneNumber: '3333333333',
+        firstName: 'A',
+        lastName: 'Patient',
+        gender: 'Female',
+        phoneNumber: '3333333333',
       });
       const patientB = await patientsService.create({
-        firstName: 'B', lastName: 'Patient', gender: 'Female', phoneNumber: '4444444444',
+        firstName: 'B',
+        lastName: 'Patient',
+        gender: 'Female',
+        phoneNumber: '4444444444',
       });
       await triageService.linkPatient(entry.id, patientA.id);
 
-      await expect(triageService.linkPatient(entry.id, patientB.id)).rejects.toThrow(ConflictException);
+      await expect(
+        triageService.linkPatient(entry.id, patientB.id),
+      ).rejects.toThrow(ConflictException);
     });
   });
 
   it('rejects linking a closed entry to a patient', async () => {
     await tenantB.inTenant(async () => {
-      const entry = await triageService.create({ chiefComplaint: 'Will be discharged' });
+      const entry = await triageService.create({
+        chiefComplaint: 'Will be discharged',
+      });
       await triageService.update(entry.id, { status: 'Discharged' });
       const patient = await patientsService.create({
-        firstName: 'Closed', lastName: 'Entry', gender: 'Female', phoneNumber: '5555555555',
+        firstName: 'Closed',
+        lastName: 'Entry',
+        gender: 'Female',
+        phoneNumber: '5555555555',
       });
 
-      await expect(triageService.linkPatient(entry.id, patient.id)).rejects.toThrow(ConflictException);
+      await expect(
+        triageService.linkPatient(entry.id, patient.id),
+      ).rejects.toThrow(ConflictException);
     });
   });
 
   it('rejects updating a closed entry', async () => {
     await ctx.inTenant(async () => {
-      const entry = await triageService.create({ chiefComplaint: 'Will be discharged' });
+      const entry = await triageService.create({
+        chiefComplaint: 'Will be discharged',
+      });
       await triageService.update(entry.id, { status: 'Discharged' });
 
-      await expect(triageService.update(entry.id, { chiefComplaint: 'trying to edit' })).rejects.toThrow(
-        ConflictException,
-      );
+      await expect(
+        triageService.update(entry.id, { chiefComplaint: 'trying to edit' }),
+      ).rejects.toThrow(ConflictException);
     });
   });
 
   it('lists active entries ordered by acuity then triagedAt, excluding closed entries', async () => {
     await ctx.inTenant(async () => {
-      const low = await triageService.create({ chiefComplaint: 'Low priority' });
-      const high = await triageService.create({ chiefComplaint: 'High priority' });
-      const closed = await triageService.create({ chiefComplaint: 'Already handled' });
+      const low = await triageService.create({
+        chiefComplaint: 'Low priority',
+      });
+      const high = await triageService.create({
+        chiefComplaint: 'High priority',
+      });
+      const closed = await triageService.create({
+        chiefComplaint: 'Already handled',
+      });
 
       await triageService.update(low.id, { acuityLevel: 4, status: 'Triaged' });
-      await triageService.update(high.id, { acuityLevel: 1, status: 'Triaged' });
-      await triageService.update(closed.id, { acuityLevel: 2, status: 'Discharged' });
+      await triageService.update(high.id, {
+        acuityLevel: 1,
+        status: 'Triaged',
+      });
+      await triageService.update(closed.id, {
+        acuityLevel: 2,
+        status: 'Discharged',
+      });
 
       const active = await triageService.listActive();
       const ids = active.data.map((e) => e.id);
@@ -188,7 +231,9 @@ describe('TriageService (integration)', () => {
   it('throws NotFoundException when updating a non-existent entry', async () => {
     await ctx.inTenant(async () => {
       await expect(
-        triageService.update('00000000-0000-0000-0000-000000000000', { status: 'Triaged' }),
+        triageService.update('00000000-0000-0000-0000-000000000000', {
+          status: 'Triaged',
+        }),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -197,12 +242,16 @@ describe('TriageService (integration)', () => {
     let sharedEntryId: string;
 
     await ctx.inTenant(async () => {
-      const entry = await triageService.create({ chiefComplaint: 'Isolated case' });
+      const entry = await triageService.create({
+        chiefComplaint: 'Isolated case',
+      });
       sharedEntryId = entry.id;
     });
 
     await tenantB.inTenant(async () => {
-      await expect(triageService.findOne(sharedEntryId)).rejects.toThrow(NotFoundException);
+      await expect(triageService.findOne(sharedEntryId)).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 
@@ -214,7 +263,11 @@ describe('TriageService (integration)', () => {
 
     function withActor<T>(work: () => Promise<T>): Promise<T> {
       return ctx.tenantContext.run(
-        { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'actor-test' },
+        {
+          tenantId: ctx.tenantId,
+          accountId: AUTHENTICATED_ACCOUNT,
+          correlationId: 'actor-test',
+        },
         work,
       );
     }
@@ -223,21 +276,31 @@ describe('TriageService (integration)', () => {
       const spoofed = '00000000-0000-4000-8000-0000000000ff';
 
       const entry = await withActor(() =>
-        triageService.create({ chiefComplaint: 'Chest pain', triagedBy: spoofed }),
+        triageService.create({
+          chiefComplaint: 'Chest pain',
+          triagedBy: spoofed,
+        }),
       );
       expect(entry.triagedBy).toBe(AUTHENTICATED_ACCOUNT);
     });
 
     it('update records the authenticated account as triagedBy, never the spoofed value', async () => {
-      const entry = await ctx.inTenant(() => triageService.create({ chiefComplaint: 'Fever' }));
+      const entry = await ctx.inTenant(() =>
+        triageService.create({ chiefComplaint: 'Fever' }),
+      );
       const spoofed = '00000000-0000-4000-8000-0000000000ff';
 
       const updated = await withActor(() =>
-        triageService.update(entry.id, { status: 'Triaged', triagedBy: spoofed }),
+        triageService.update(entry.id, {
+          status: 'Triaged',
+          triagedBy: spoofed,
+        }),
       );
       expect(updated.triagedBy).toBe(AUTHENTICATED_ACCOUNT);
 
-      const persisted = await ctx.inTenant(() => triageService.findOne(entry.id));
+      const persisted = await ctx.inTenant(() =>
+        triageService.findOne(entry.id),
+      );
       expect(persisted.triagedBy).toBe(AUTHENTICATED_ACCOUNT);
     });
   });

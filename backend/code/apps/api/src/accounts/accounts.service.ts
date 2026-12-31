@@ -15,7 +15,7 @@ import { Role } from '../rbac/entities/role.entity.js';
 import { Permission } from '../rbac/entities/permission.entity.js';
 import { RolePermission } from '../rbac/entities/role-permission.entity.js';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
-import { resolvePlatformTenantId } from '../tenants/platform-tenant.js';
+import { resolvePlatformTenantId } from '../database/platform-tenant.js';
 
 const BCRYPT_SALT_ROUNDS = 12;
 
@@ -75,7 +75,9 @@ export class AccountsService {
     private readonly tenantContext: TenantContextService,
   ) {}
 
-  async createStaffAccount(input: CreateStaffAccountInput): Promise<CreateStaffAccountResult> {
+  async createStaffAccount(
+    input: CreateStaffAccountInput,
+  ): Promise<CreateStaffAccountResult> {
     let role: Role;
     try {
       role = await this.dataSource.getRepository(Role).findOneOrFail({
@@ -85,7 +87,9 @@ export class AccountsService {
       throw new BadRequestException(`Unknown role: ${input.roleName}`);
     }
     if (!role.isActive) {
-      throw new BadRequestException(`Role ${role.name} has been deactivated and cannot be assigned`);
+      throw new BadRequestException(
+        `Role ${role.name} has been deactivated and cannot be assigned`,
+      );
     }
 
     // A hospital tenant must never hold cross-tenant (Super Admin) roles, and staff can only be
@@ -96,9 +100,11 @@ export class AccountsService {
     // — only cross-tenant (Super Admin) roles are offered there, never hospital roles like
     // Doctor/Nurse. The seed's internal allowPlatformRole escape hatch (test-scoped platform
     // tenants) is the only other cross-tenant path, and the HTTP layer can never set it.
-    const isPlatformTenant = this.tenantContext.getTenantId() === resolvePlatformTenantId();
+    const isPlatformTenant =
+      this.tenantContext.getTenantId() === resolvePlatformTenantId();
     const platformBypass =
-      role.isCrossTenant && (input.allowPlatformRole === true || isPlatformTenant);
+      role.isCrossTenant &&
+      (input.allowPlatformRole === true || isPlatformTenant);
     if (role.isCrossTenant && !platformBypass) {
       throw new BadRequestException(
         `Role ${role.name} is platform-only and cannot be assigned to a hospital tenant account`,
@@ -115,9 +121,10 @@ export class AccountsService {
     // without a registry row, and tenant_roles FKs to the registry. Real customer tenants always
     // have a row, so the guard is effective where it matters.
     const registryRow: { hospitalId: string }[] = tenantId
-      ? await this.dataSource.query(`SELECT "hospitalId" FROM tenants WHERE "hospitalId" = $1`, [
-          tenantId,
-        ])
+      ? await this.dataSource.query(
+          `SELECT "hospitalId" FROM tenants WHERE "hospitalId" = $1`,
+          [tenantId],
+        )
       : [];
     if (registryRow.length > 0 && !platformBypass) {
       const enabled: { roleId: string }[] = await this.dataSource.query(
@@ -131,12 +138,17 @@ export class AccountsService {
       }
     }
 
-    const generatedPassword = input.password ? undefined : generateInitialPassword();
+    const generatedPassword = input.password
+      ? undefined
+      : generateInitialPassword();
     const password = input.password ?? generatedPassword;
     // An admin-supplied password is subject to the same 8-character minimum as every other
     // password path — otherwise a tenant could be provisioned with a 1-character Hospital Admin
     // password (code-review-findings-2026-08-25 accounts P2).
-    if (input.password !== undefined && (typeof input.password !== 'string' || input.password.length < 8)) {
+    if (
+      input.password !== undefined &&
+      (typeof input.password !== 'string' || input.password.length < 8)
+    ) {
       throw new BadRequestException('Password must be at least 8 characters');
     }
     // A generated initial password always forces a change on first login — the client cannot
@@ -145,40 +157,49 @@ export class AccountsService {
     const needsPasswordUpdate = input.password
       ? (input.needsPasswordUpdate ?? false)
       : true;
-    const passwordHash = await bcrypt.hash(password as string, BCRYPT_SALT_ROUNDS);
+    const passwordHash = await bcrypt.hash(
+      password as string,
+      BCRYPT_SALT_ROUNDS,
+    );
 
-    const account = await this.tenantConnection.runInTenantSchema(async (manager) => {
-      const repository = manager.getRepository(Account);
-      let saved: Account;
-      try {
-        saved = await repository.save(
-          repository.create({
-            accountType: 'staff',
-            username: input.username,
-            email: input.email,
-            displayName: input.displayName,
-            passwordHash,
-            needsPasswordUpdate,
+    const account = await this.tenantConnection.runInTenantSchema(
+      async (manager) => {
+        const repository = manager.getRepository(Account);
+        let saved: Account;
+        try {
+          saved = await repository.save(
+            repository.create({
+              accountType: 'staff',
+              username: input.username,
+              email: input.email,
+              displayName: input.displayName,
+              passwordHash,
+              needsPasswordUpdate,
+            }),
+          );
+        } catch (error) {
+          // A duplicate staff username must 409, not 500 — same shape as the patient-account path
+          // below (code-review-findings-2026-08-25 accounts P3).
+          if ((error as { code?: string }).code === '23505') {
+            throw new ConflictException(
+              `Username "${input.username}" is already in use`,
+            );
+          }
+          throw error;
+        }
+        await manager.getRepository(AccountRole).save(
+          manager.getRepository(AccountRole).create({
+            accountId: saved.id,
+            roleId: role.id,
           }),
         );
-      } catch (error) {
-        // A duplicate staff username must 409, not 500 — same shape as the patient-account path
-        // below (code-review-findings-2026-08-25 accounts P3).
-        if ((error as { code?: string }).code === '23505') {
-          throw new ConflictException(`Username "${input.username}" is already in use`);
-        }
-        throw error;
-      }
-      await manager.getRepository(AccountRole).save(
-        manager.getRepository(AccountRole).create({
-          accountId: saved.id,
-          roleId: role.id,
-        }),
-      );
-      return saved;
-    });
+        return saved;
+      },
+    );
 
-    return generatedPassword ? { ...account, initialPassword: generatedPassword } : account;
+    return generatedPassword
+      ? { ...account, initialPassword: generatedPassword }
+      : account;
   }
 
   /**
@@ -189,40 +210,51 @@ export class AccountsService {
    * role assignment: patient accounts are gated by PatientAuthGuard (accountType === 'patient'),
    * not the staff RBAC catalog.
    */
-  async createPatientAccount(input: CreatePatientAccountInput): Promise<CreatePatientAccountResult> {
+  async createPatientAccount(
+    input: CreatePatientAccountInput,
+  ): Promise<CreatePatientAccountResult> {
     const generatedPassword = generateInitialPassword();
-    const passwordHash = await bcrypt.hash(generatedPassword, BCRYPT_SALT_ROUNDS);
+    const passwordHash = await bcrypt.hash(
+      generatedPassword,
+      BCRYPT_SALT_ROUNDS,
+    );
 
-    const account = await this.tenantConnection.runInTenantSchema(async (manager) => {
-      const repository = manager.getRepository(Account);
-      const existing = await repository.findOne({ where: { patientId: input.patientId } });
-      if (existing) {
-        throw new ConflictException(`Patient ${input.patientId} already has a portal account`);
-      }
-      try {
-        return await repository.save(
-          repository.create({
-            accountType: 'patient',
-            patientId: input.patientId,
-            username: input.username,
-            email: input.email,
-            displayName: input.displayName,
-            passwordHash,
-            needsPasswordUpdate: true,
-          }),
-        );
-      } catch (error) {
-        // The partial unique index on patientId (and the plain unique constraint on username)
-        // close the same race the proactive check above can't: concurrent invites for the same
-        // patient, or a username collision with any other account.
-        if ((error as { code?: string }).code === '23505') {
+    const account = await this.tenantConnection.runInTenantSchema(
+      async (manager) => {
+        const repository = manager.getRepository(Account);
+        const existing = await repository.findOne({
+          where: { patientId: input.patientId },
+        });
+        if (existing) {
           throw new ConflictException(
-            `Could not create the portal account — username or patient already has one`,
+            `Patient ${input.patientId} already has a portal account`,
           );
         }
-        throw error;
-      }
-    });
+        try {
+          return await repository.save(
+            repository.create({
+              accountType: 'patient',
+              patientId: input.patientId,
+              username: input.username,
+              email: input.email,
+              displayName: input.displayName,
+              passwordHash,
+              needsPasswordUpdate: true,
+            }),
+          );
+        } catch (error) {
+          // The partial unique index on patientId (and the plain unique constraint on username)
+          // close the same race the proactive check above can't: concurrent invites for the same
+          // patient, or a username collision with any other account.
+          if ((error as { code?: string }).code === '23505') {
+            throw new ConflictException(
+              `Could not create the portal account — username or patient already has one`,
+            );
+          }
+          throw error;
+        }
+      },
+    );
 
     return { ...account, initialPassword: generatedPassword };
   }
@@ -235,7 +267,9 @@ export class AccountsService {
   async deactivatePatientAccount(patientId: string): Promise<void> {
     await this.tenantConnection.runInTenantSchema(async (manager) => {
       const repository = manager.getRepository(Account);
-      const account = await repository.findOne({ where: { patientId, accountType: 'patient' } });
+      const account = await repository.findOne({
+        where: { patientId, accountType: 'patient' },
+      });
       if (!account || !account.isActive) {
         return;
       }
@@ -244,7 +278,9 @@ export class AccountsService {
     });
   }
 
-  async findByUsernameWithRoles(username: string): Promise<AccountWithRoles | null> {
+  async findByUsernameWithRoles(
+    username: string,
+  ): Promise<AccountWithRoles | null> {
     const account = await this.tenantConnection.runInTenantSchema((manager) =>
       manager.getRepository(Account).findOne({ where: { username } }),
     );
@@ -261,7 +297,9 @@ export class AccountsService {
     const rolePermissions = await this.dataSource
       .getRepository(RolePermission)
       .find({ where: { roleId: In(roleIds) } });
-    const permissionIds = [...new Set(rolePermissions.map((rp) => rp.permissionId))];
+    const permissionIds = [
+      ...new Set(rolePermissions.map((rp) => rp.permissionId)),
+    ];
     if (permissionIds.length === 0) {
       return [];
     }
@@ -272,14 +310,19 @@ export class AccountsService {
   }
 
   private async attachRoles(account: Account): Promise<AccountWithRoles> {
-    const accountRoles = await this.tenantConnection.runInTenantSchema((manager) =>
-      manager.getRepository(AccountRole).find({ where: { accountId: account.id, isActive: true } }),
+    const accountRoles = await this.tenantConnection.runInTenantSchema(
+      (manager) =>
+        manager
+          .getRepository(AccountRole)
+          .find({ where: { accountId: account.id, isActive: true } }),
     );
     const roleIds = accountRoles.map((accountRole) => accountRole.roleId);
     const roles =
       roleIds.length === 0
         ? []
-        : await this.dataSource.getRepository(Role).find({ where: { id: In(roleIds) } });
+        : await this.dataSource
+            .getRepository(Role)
+            .find({ where: { id: In(roleIds) } });
     const roleNameById = new Map(roles.map((role) => [role.id, role.name]));
 
     return {
@@ -306,7 +349,9 @@ export class AccountsService {
     newPassword: string,
   ): Promise<void> {
     if (typeof newPassword !== 'string' || newPassword.length < 8) {
-      throw new BadRequestException('New password must be at least 8 characters');
+      throw new BadRequestException(
+        'New password must be at least 8 characters',
+      );
     }
 
     await this.tenantConnection.runInTenantSchema(async (manager) => {
@@ -314,7 +359,9 @@ export class AccountsService {
       const account = await repository.findOne({ where: { username } });
       const matches =
         account?.passwordHash !== null &&
-        (account ? await bcrypt.compare(currentPassword, account.passwordHash) : false);
+        (account
+          ? await bcrypt.compare(currentPassword, account.passwordHash)
+          : false);
       if (!account || !matches) {
         throw new UnauthorizedException('Invalid credentials');
       }
@@ -329,13 +376,18 @@ export class AccountsService {
    * sets the new one, and clears `needsPasswordUpdate` (the flag that blocks login until the
    * initial/generated password is replaced).
    */
-  async changeOwnPassword(currentPassword: string, newPassword: string): Promise<void> {
+  async changeOwnPassword(
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<void> {
     const accountId = this.tenantContext.getAccountId();
     if (!accountId) {
       throw new BadRequestException('No authenticated account in context');
     }
     if (typeof newPassword !== 'string' || newPassword.length < 8) {
-      throw new BadRequestException('New password must be at least 8 characters');
+      throw new BadRequestException(
+        'New password must be at least 8 characters',
+      );
     }
 
     await this.tenantConnection.runInTenantSchema(async (manager) => {
@@ -417,7 +469,11 @@ export class AccountsService {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       const repository = manager.getRepository(Account);
       const [items, total] = await Promise.all([
-        repository.find({ take: limit, skip: offset, order: { createdAt: 'ASC' } }),
+        repository.find({
+          take: limit,
+          skip: offset,
+          order: { createdAt: 'ASC' },
+        }),
         repository.count(),
       ]);
       return { items, total };
@@ -425,7 +481,8 @@ export class AccountsService {
   }
 
   async listRoles(): Promise<Role[]> {
-    const query = this.dataSource.getRepository(Role)
+    const query = this.dataSource
+      .getRepository(Role)
       .createQueryBuilder('role')
       .orderBy('role.priority', 'DESC')
       .addOrderBy('role.name', 'ASC');
@@ -435,7 +492,9 @@ export class AccountsService {
       // Platform operators are tenant-agnostic but platform-only: offer just the cross-tenant
       // (Super Admin) roles — never hospital roles like Doctor/Nurse, which have no meaning in
       // the platform tenant and would leak hospital permissions into platform JWTs.
-      query.where('role."isCrossTenant" = true').andWhere('role."isActive" = true');
+      query
+        .where('role."isCrossTenant" = true')
+        .andWhere('role."isActive" = true');
     } else if (tenantId) {
       // Package-gated hospital tenants only see roles their tenant_roles enabled — AND never
       // cross-tenant (platform) roles, which are blocked at assignment but would otherwise
@@ -457,14 +516,24 @@ export class AccountsService {
    * identity.accounts.manage just to look up a name. Same cross-schema two-step as attachRoles():
    * Role lives in the platform dataSource, AccountRole/Account are tenant-scoped.
    */
-  async listDirectory(roleName: string): Promise<Array<{ id: string; displayName: string; username: string | null }>> {
-    const role = await this.dataSource.getRepository(Role).findOne({ where: { name: roleName } });
+  async listDirectory(
+    roleName: string,
+  ): Promise<
+    Array<{ id: string; displayName: string; username: string | null }>
+  > {
+    const role = await this.dataSource
+      .getRepository(Role)
+      .findOne({ where: { name: roleName } });
     if (!role) {
       return [];
     }
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const accountRoles = await manager.getRepository(AccountRole).find({ where: { roleId: role.id, isActive: true } });
-      const accountIds = accountRoles.map((accountRole) => accountRole.accountId);
+      const accountRoles = await manager
+        .getRepository(AccountRole)
+        .find({ where: { roleId: role.id, isActive: true } });
+      const accountIds = accountRoles.map(
+        (accountRole) => accountRole.accountId,
+      );
       if (accountIds.length === 0) {
         return [];
       }
@@ -472,11 +541,17 @@ export class AccountsService {
         where: { id: In(accountIds), isActive: true },
         order: { displayName: 'ASC' },
       });
-      return accounts.map((account) => ({ id: account.id, displayName: account.displayName, username: account.username }));
+      return accounts.map((account) => ({
+        id: account.id,
+        displayName: account.displayName,
+        username: account.username,
+      }));
     });
   }
 
-  async getAccountWithRoles(accountId: string): Promise<AccountWithRoles | null> {
+  async getAccountWithRoles(
+    accountId: string,
+  ): Promise<AccountWithRoles | null> {
     const account = await this.tenantConnection.runInTenantSchema((manager) =>
       manager.getRepository(Account).findOne({ where: { id: accountId } }),
     );
@@ -496,7 +571,9 @@ export class AccountsService {
       // Already-deactivated accounts are rejected, matching the catalog-service convention
       // (code-review-findings-2026-08-25 accounts P3).
       if (!account.isActive) {
-        throw new ConflictException(`Account ${accountId} is already deactivated`);
+        throw new ConflictException(
+          `Account ${accountId} is already deactivated`,
+        );
       }
       account.isActive = false;
       return repository.save(account);
@@ -569,12 +646,18 @@ export class AccountsService {
   ): Promise<{ initialPassword?: string }> {
     // An admin-supplied temporary password honors the same 8-character minimum as every other
     // password path (code-review-findings-2026-08-25 accounts P2).
-    if (password !== undefined && (typeof password !== 'string' || password.length < 8)) {
+    if (
+      password !== undefined &&
+      (typeof password !== 'string' || password.length < 8)
+    ) {
       throw new BadRequestException('Password must be at least 8 characters');
     }
     const generatedPassword = password ? undefined : generateInitialPassword();
     const newPassword = password ?? generatedPassword;
-    const passwordHash = await bcrypt.hash(newPassword as string, BCRYPT_SALT_ROUNDS);
+    const passwordHash = await bcrypt.hash(
+      newPassword as string,
+      BCRYPT_SALT_ROUNDS,
+    );
 
     await this.tenantConnection.runInTenantSchema(async (manager) => {
       const repository = manager.getRepository(Account);
@@ -594,13 +677,22 @@ export class AccountsService {
     return generatedPassword ? { initialPassword: generatedPassword } : {};
   }
 
-  async assignRole(accountId: string, roleName: string, startDate?: Date, endDate?: Date): Promise<AccountRole> {
-    const role = await this.dataSource.getRepository(Role).findOne({ where: { name: roleName } });
+  async assignRole(
+    accountId: string,
+    roleName: string,
+    startDate?: Date,
+    endDate?: Date,
+  ): Promise<AccountRole> {
+    const role = await this.dataSource
+      .getRepository(Role)
+      .findOne({ where: { name: roleName } });
     if (!role) {
       throw new NotFoundException(`Unknown role: ${roleName}`);
     }
     if (!role.isActive) {
-      throw new BadRequestException(`Role ${role.name} has been deactivated and cannot be assigned`);
+      throw new BadRequestException(
+        `Role ${role.name} has been deactivated and cannot be assigned`,
+      );
     }
 
     // Same guards as createStaffAccount: a hospital tenant can never gain a cross-tenant role
@@ -620,9 +712,10 @@ export class AccountsService {
       );
     }
     const registryRow: { hospitalId: string }[] = tenantId
-      ? await this.dataSource.query(`SELECT "hospitalId" FROM tenants WHERE "hospitalId" = $1`, [
-          tenantId,
-        ])
+      ? await this.dataSource.query(
+          `SELECT "hospitalId" FROM tenants WHERE "hospitalId" = $1`,
+          [tenantId],
+        )
       : [];
     if (registryRow.length > 0 && !isPlatformTenant) {
       const enabled: { roleId: string }[] = await this.dataSource.query(
@@ -637,7 +730,9 @@ export class AccountsService {
     }
 
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const account = await manager.getRepository(Account).findOne({ where: { id: accountId } });
+      const account = await manager
+        .getRepository(Account)
+        .findOne({ where: { id: accountId } });
       if (!account) {
         throw new NotFoundException(`Account ${accountId} not found`);
       }
@@ -647,7 +742,9 @@ export class AccountsService {
         where: { accountId, roleId: role.id, isActive: true },
       });
       if (existing) {
-        throw new ConflictException(`Account ${accountId} already holds an active assignment of role "${roleName}"`);
+        throw new ConflictException(
+          `Account ${accountId} already holds an active assignment of role "${roleName}"`,
+        );
       }
       try {
         return await repository.save(
@@ -660,25 +757,39 @@ export class AccountsService {
         );
       } catch (error) {
         if ((error as { code?: string }).code === '23505') {
-          throw new ConflictException(`Account ${accountId} already holds an active assignment of role "${roleName}"`);
+          throw new ConflictException(
+            `Account ${accountId} already holds an active assignment of role "${roleName}"`,
+          );
         }
         throw error;
       }
     });
   }
 
-  async revokeRoleAssignment(accountId: string, accountRoleId: string): Promise<void> {
+  async revokeRoleAssignment(
+    accountId: string,
+    accountRoleId: string,
+  ): Promise<void> {
     await this.tenantConnection.runInTenantSchema(async (manager) => {
       const repository = manager.getRepository(AccountRole);
-      const accountRole = await repository.findOne({ where: { id: accountRoleId, accountId } });
+      const accountRole = await repository.findOne({
+        where: { id: accountRoleId, accountId },
+      });
       if (!accountRole) {
-        throw new NotFoundException(`Role assignment ${accountRoleId} not found for account ${accountId}`);
+        throw new NotFoundException(
+          `Role assignment ${accountRoleId} not found for account ${accountId}`,
+        );
       }
 
       // Platform lockout guard: the platform tenant must always keep at least one Super Admin,
       // otherwise the whole platform console becomes unrecoverable (no operator can log in).
-      if (this.tenantContext.getTenantId() === resolvePlatformTenantId() && accountRole.isActive) {
-        const role = await this.dataSource.getRepository(Role).findOne({ where: { id: accountRole.roleId } });
+      if (
+        this.tenantContext.getTenantId() === resolvePlatformTenantId() &&
+        accountRole.isActive
+      ) {
+        const role = await this.dataSource
+          .getRepository(Role)
+          .findOne({ where: { id: accountRole.roleId } });
         if (role?.isCrossTenant) {
           const remaining = await manager
             .getRepository(AccountRole)

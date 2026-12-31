@@ -1,4 +1,8 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { PatientsService } from '../patients/patients.service.js';
 import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
 import { MasterDataService } from '../master-data/master-data.service.js';
@@ -8,7 +12,6 @@ import { AdmissionsService } from './admissions.service.js';
 import { Admission } from './entities/admission.entity.js';
 import { BedTransfer } from './entities/bed-transfer.entity.js';
 import { DischargeSummary } from './entities/discharge-summary.entity.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 import { PdfService } from '@hospital/pdf';
 import {
   setupTenantTestContext,
@@ -29,17 +32,30 @@ describe('AdmissionsService (integration)', () => {
     ctx = await setupTenantTestContext({ namePrefix: 'admissions_svc' });
     ctx2 = await ctx.createTenant();
 
-    const patientSequence = new PatientNumberGeneratorService(ctx.tenantConnection);
-    patientsService = new PatientsService(ctx.tenantConnection, patientSequence, new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext), new PdfService());
+    const patientSequence = new PatientNumberGeneratorService(
+      ctx.tenantConnection,
+    );
+    patientsService = new PatientsService(
+      ctx.tenantConnection,
+      patientSequence,
+      ctx.accountsService,
+      new PdfService(),
+    );
     masterDataService = new MasterDataService(ctx.tenantConnection);
     appointmentsService = new AppointmentsService(ctx.tenantConnection);
     triageService = new TriageService(ctx.tenantConnection, ctx.tenantContext);
-    admissionsService = new AdmissionsService(ctx.tenantConnection, ctx.tenantContext);
+    admissionsService = new AdmissionsService(
+      ctx.tenantConnection,
+      ctx.tenantContext,
+    );
   });
 
   afterAll(() => teardownTenantTestContext(ctx));
 
-  async function makePatient(tenantCtx: TenantTestContext, phoneNumber: string) {
+  async function makePatient(
+    tenantCtx: TenantTestContext,
+    phoneNumber: string,
+  ) {
     return tenantCtx.inTenant(() =>
       patientsService.create({
         firstName: 'Test',
@@ -51,10 +67,17 @@ describe('AdmissionsService (integration)', () => {
     );
   }
 
-  async function makeBed(tenantCtx: TenantTestContext, wardCode: string, bedNumber = '1') {
+  async function makeBed(
+    tenantCtx: TenantTestContext,
+    wardCode: string,
+    bedNumber = '1',
+  ) {
     const ward = await tenantCtx.inTenant(async () => {
       try {
-        return await masterDataService.createWard({ wardCode, wardName: wardCode });
+        return await masterDataService.createWard({
+          wardCode,
+          wardName: wardCode,
+        });
       } catch (error) {
         if (error instanceof ConflictException) {
           const wards = (await masterDataService.listWards({})).data;
@@ -66,7 +89,9 @@ describe('AdmissionsService (integration)', () => {
         throw error;
       }
     });
-    return tenantCtx.inTenant(() => masterDataService.createBed({ wardId: ward.id, bedNumber }));
+    return tenantCtx.inTenant(() =>
+      masterDataService.createBed({ wardId: ward.id, bedNumber }),
+    );
   }
 
   const DOCTOR_ID = '00000000-0000-4000-8000-0000000000d1';
@@ -88,7 +113,9 @@ describe('AdmissionsService (integration)', () => {
     expect(admission.wardId).toBe(bed.wardId);
     expect(admission.bedId).toBe(bed.id);
 
-    const occupiedBed = await ctx.inTenant(() => masterDataService.getBed(bed.id));
+    const occupiedBed = await ctx.inTenant(() =>
+      masterDataService.getBed(bed.id),
+    );
     expect(occupiedBed?.status).toBe('Occupied');
   });
 
@@ -124,8 +151,12 @@ describe('AdmissionsService (integration)', () => {
   it('admits from a linked triage entry', async () => {
     const patient = await makePatient(ctx, '3330000003');
     const bed = await makeBed(ctx, 'ADT3');
-    const triageEntry = await ctx.inTenant(() => triageService.create({ chiefComplaint: 'Test' }));
-    await ctx.inTenant(() => triageService.linkPatient(triageEntry.id, patient.id));
+    const triageEntry = await ctx.inTenant(() =>
+      triageService.create({ chiefComplaint: 'Test' }),
+    );
+    await ctx.inTenant(() =>
+      triageService.linkPatient(triageEntry.id, patient.id),
+    );
 
     const admission = await ctx.inTenant(() =>
       admissionsService.admit({
@@ -143,11 +174,17 @@ describe('AdmissionsService (integration)', () => {
   it('advances the triage entry status to Admitted and removes it from the active triage board', async () => {
     const patient = await makePatient(ctx, '3330000004');
     const bed = await makeBed(ctx, 'ADT3B');
-    const triageEntry = await ctx.inTenant(() => triageService.create({ chiefComplaint: 'Test' }));
-    await ctx.inTenant(() => triageService.linkPatient(triageEntry.id, patient.id));
+    const triageEntry = await ctx.inTenant(() =>
+      triageService.create({ chiefComplaint: 'Test' }),
+    );
+    await ctx.inTenant(() =>
+      triageService.linkPatient(triageEntry.id, patient.id),
+    );
 
     const activeBefore = await ctx.inTenant(() => triageService.listActive());
-    expect(activeBefore.data.some((entry) => entry.id === triageEntry.id)).toBe(true);
+    expect(activeBefore.data.some((entry) => entry.id === triageEntry.id)).toBe(
+      true,
+    );
 
     await ctx.inTenant(() =>
       admissionsService.admit({
@@ -159,19 +196,27 @@ describe('AdmissionsService (integration)', () => {
       }),
     );
 
-    const updatedEntry = await ctx.inTenant(() => triageService.findOne(triageEntry.id));
+    const updatedEntry = await ctx.inTenant(() =>
+      triageService.findOne(triageEntry.id),
+    );
     expect(updatedEntry.status).toBe('Admitted');
 
     const activeAfter = await ctx.inTenant(() => triageService.listActive());
-    expect(activeAfter.data.some((entry) => entry.id === triageEntry.id)).toBe(false);
+    expect(activeAfter.data.some((entry) => entry.id === triageEntry.id)).toBe(
+      false,
+    );
   });
 
   it('rejects admitting from a triage entry linked to a different patient', async () => {
     const patient = await makePatient(ctx, '3330000024');
     const otherPatient = await makePatient(ctx, '3330000025');
     const bed = await makeBed(ctx, 'ADT3C');
-    const triageEntry = await ctx.inTenant(() => triageService.create({ chiefComplaint: 'Test' }));
-    await ctx.inTenant(() => triageService.linkPatient(triageEntry.id, otherPatient.id));
+    const triageEntry = await ctx.inTenant(() =>
+      triageService.create({ chiefComplaint: 'Test' }),
+    );
+    await ctx.inTenant(() =>
+      triageService.linkPatient(triageEntry.id, otherPatient.id),
+    );
 
     await expect(
       ctx.inTenant(() =>
@@ -188,7 +233,9 @@ describe('AdmissionsService (integration)', () => {
 
   it('rejects admitting from an unlinked (anonymous) triage entry', async () => {
     const bed = await makeBed(ctx, 'ADT4');
-    const anonymousEntry = await ctx.inTenant(() => triageService.create({ firstName: 'Unknown' }));
+    const anonymousEntry = await ctx.inTenant(() =>
+      triageService.create({ firstName: 'Unknown' }),
+    );
 
     await expect(
       ctx.inTenant(() =>
@@ -227,12 +274,22 @@ describe('AdmissionsService (integration)', () => {
     const patientB = await makePatient(ctx, '3330000007');
 
     await ctx.inTenant(() =>
-      admissionsService.admit({ patientId: patientA.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bed.id }),
+      admissionsService.admit({
+        patientId: patientA.id,
+        admissionSource: 'Direct',
+        admittingDoctorId: DOCTOR_ID,
+        bedId: bed.id,
+      }),
     );
 
     await expect(
       ctx.inTenant(() =>
-        admissionsService.admit({ patientId: patientB.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bed.id }),
+        admissionsService.admit({
+          patientId: patientB.id,
+          admissionSource: 'Direct',
+          admittingDoctorId: DOCTOR_ID,
+          bedId: bed.id,
+        }),
       ),
     ).rejects.toThrow(ConflictException);
   });
@@ -288,7 +345,12 @@ describe('AdmissionsService (integration)', () => {
 
     await expect(
       ctx.inTenant(() =>
-        admissionsService.admit({ patientId: patientB.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bed.id }),
+        admissionsService.admit({
+          patientId: patientB.id,
+          admissionSource: 'Direct',
+          admittingDoctorId: DOCTOR_ID,
+          bedId: bed.id,
+        }),
       ),
     ).rejects.toThrow(ConflictException);
   });
@@ -299,12 +361,22 @@ describe('AdmissionsService (integration)', () => {
     const bedB = await makeBed(ctx, 'ADT7B');
 
     await ctx.inTenant(() =>
-      admissionsService.admit({ patientId: patient.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bedA.id }),
+      admissionsService.admit({
+        patientId: patient.id,
+        admissionSource: 'Direct',
+        admittingDoctorId: DOCTOR_ID,
+        bedId: bedA.id,
+      }),
     );
 
     await expect(
       ctx.inTenant(() =>
-        admissionsService.admit({ patientId: patient.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bedB.id }),
+        admissionsService.admit({
+          patientId: patient.id,
+          admissionSource: 'Direct',
+          admittingDoctorId: DOCTOR_ID,
+          bedId: bedB.id,
+        }),
       ),
     ).rejects.toThrow(ConflictException);
   });
@@ -347,19 +419,32 @@ describe('AdmissionsService (integration)', () => {
     const bedB = await makeBed(ctx, 'ADT7', 'B');
 
     const admission = await ctx.inTenant(() =>
-      admissionsService.admit({ patientId: patient.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bedA.id }),
+      admissionsService.admit({
+        patientId: patient.id,
+        admissionSource: 'Direct',
+        admittingDoctorId: DOCTOR_ID,
+        bedId: bedA.id,
+      }),
     );
 
     const transferred = await ctx.inTenant(() =>
-      admissionsService.transfer(admission.id, { toBedId: bedB.id, transferredBy: DOCTOR_ID, reason: 'ICU step-down' }),
+      admissionsService.transfer(admission.id, {
+        toBedId: bedB.id,
+        transferredBy: DOCTOR_ID,
+        reason: 'ICU step-down',
+      }),
     );
 
     expect(transferred.bedId).toBe(bedB.id);
     expect(transferred.wardId).toBe(bedB.wardId);
 
-    const freedBed = await ctx.inTenant(() => masterDataService.getBed(bedA.id));
+    const freedBed = await ctx.inTenant(() =>
+      masterDataService.getBed(bedA.id),
+    );
     expect(freedBed?.status).toBe('Available');
-    const occupiedBed = await ctx.inTenant(() => masterDataService.getBed(bedB.id));
+    const occupiedBed = await ctx.inTenant(() =>
+      masterDataService.getBed(bedB.id),
+    );
     expect(occupiedBed?.status).toBe('Occupied');
   });
 
@@ -370,14 +455,29 @@ describe('AdmissionsService (integration)', () => {
     const bedB = await makeBed(ctx, 'ADT8', 'B');
 
     const admissionA = await ctx.inTenant(() =>
-      admissionsService.admit({ patientId: patientA.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bedA.id }),
+      admissionsService.admit({
+        patientId: patientA.id,
+        admissionSource: 'Direct',
+        admittingDoctorId: DOCTOR_ID,
+        bedId: bedA.id,
+      }),
     );
     await ctx.inTenant(() =>
-      admissionsService.admit({ patientId: patientB.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bedB.id }),
+      admissionsService.admit({
+        patientId: patientB.id,
+        admissionSource: 'Direct',
+        admittingDoctorId: DOCTOR_ID,
+        bedId: bedB.id,
+      }),
     );
 
     await expect(
-      ctx.inTenant(() => admissionsService.transfer(admissionA.id, { toBedId: bedB.id, transferredBy: DOCTOR_ID })),
+      ctx.inTenant(() =>
+        admissionsService.transfer(admissionA.id, {
+          toBedId: bedB.id,
+          transferredBy: DOCTOR_ID,
+        }),
+      ),
     ).rejects.toThrow(ConflictException);
   });
 
@@ -394,7 +494,12 @@ describe('AdmissionsService (integration)', () => {
     const bedB = await makeBed(ctx, 'ADTRACE3', 'B');
 
     const admissionA = await ctx.inTenant(() =>
-      admissionsService.admit({ patientId: patientA.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bedA.id }),
+      admissionsService.admit({
+        patientId: patientA.id,
+        admissionSource: 'Direct',
+        admittingDoctorId: DOCTOR_ID,
+        bedId: bedA.id,
+      }),
     );
 
     await ctx.inTenant(() =>
@@ -414,7 +519,12 @@ describe('AdmissionsService (integration)', () => {
     );
 
     await expect(
-      ctx.inTenant(() => admissionsService.transfer(admissionA.id, { toBedId: bedB.id, transferredBy: DOCTOR_ID })),
+      ctx.inTenant(() =>
+        admissionsService.transfer(admissionA.id, {
+          toBedId: bedB.id,
+          transferredBy: DOCTOR_ID,
+        }),
+      ),
     ).rejects.toThrow(ConflictException);
   });
 
@@ -423,11 +533,20 @@ describe('AdmissionsService (integration)', () => {
     const bed = await makeBed(ctx, 'ADT9');
 
     const admission = await ctx.inTenant(() =>
-      admissionsService.admit({ patientId: patient.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bed.id }),
+      admissionsService.admit({
+        patientId: patient.id,
+        admissionSource: 'Direct',
+        admittingDoctorId: DOCTOR_ID,
+        bedId: bed.id,
+      }),
     );
 
     const discharged = await ctx.inTenant(() =>
-      admissionsService.discharge(admission.id, { dischargedBy: DOCTOR_ID, dischargeType: 'Routine', dischargeCondition: 'Improved' }),
+      admissionsService.discharge(admission.id, {
+        dischargedBy: DOCTOR_ID,
+        dischargeType: 'Routine',
+        dischargeCondition: 'Improved',
+      }),
     );
 
     expect(discharged.status).toBe('Discharged');
@@ -443,15 +562,29 @@ describe('AdmissionsService (integration)', () => {
     const bedB = await makeBed(ctx, 'ADT10', 'B');
 
     const admission = await ctx.inTenant(() =>
-      admissionsService.admit({ patientId: patient.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bedA.id }),
+      admissionsService.admit({
+        patientId: patient.id,
+        admissionSource: 'Direct',
+        admittingDoctorId: DOCTOR_ID,
+        bedId: bedA.id,
+      }),
     );
-    await ctx.inTenant(() => admissionsService.discharge(admission.id, { dischargedBy: DOCTOR_ID }));
+    await ctx.inTenant(() =>
+      admissionsService.discharge(admission.id, { dischargedBy: DOCTOR_ID }),
+    );
 
     await expect(
-      ctx.inTenant(() => admissionsService.transfer(admission.id, { toBedId: bedB.id, transferredBy: DOCTOR_ID })),
+      ctx.inTenant(() =>
+        admissionsService.transfer(admission.id, {
+          toBedId: bedB.id,
+          transferredBy: DOCTOR_ID,
+        }),
+      ),
     ).rejects.toThrow(ConflictException);
     await expect(
-      ctx.inTenant(() => admissionsService.discharge(admission.id, { dischargedBy: DOCTOR_ID })),
+      ctx.inTenant(() =>
+        admissionsService.discharge(admission.id, { dischargedBy: DOCTOR_ID }),
+      ),
     ).rejects.toThrow(ConflictException);
   });
 
@@ -462,18 +595,32 @@ describe('AdmissionsService (integration)', () => {
     const bedB = await makeBed(ctx2, 'ADTLIST_B');
 
     const admissionA = await ctx2.inTenant(() =>
-      admissionsService.admit({ patientId: patientA.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bedA.id }),
+      admissionsService.admit({
+        patientId: patientA.id,
+        admissionSource: 'Direct',
+        admittingDoctorId: DOCTOR_ID,
+        bedId: bedA.id,
+      }),
     );
     const admissionB = await ctx2.inTenant(() =>
-      admissionsService.admit({ patientId: patientB.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bedB.id }),
+      admissionsService.admit({
+        patientId: patientB.id,
+        admissionSource: 'Direct',
+        admittingDoctorId: DOCTOR_ID,
+        bedId: bedB.id,
+      }),
     );
-    await ctx2.inTenant(() => admissionsService.discharge(admissionB.id, { dischargedBy: DOCTOR_ID }));
+    await ctx2.inTenant(() =>
+      admissionsService.discharge(admissionB.id, { dischargedBy: DOCTOR_ID }),
+    );
 
     const all = await ctx2.inTenant(() => admissionsService.listActive());
     expect(all.some((a) => a.id === admissionA.id)).toBe(true);
     expect(all.some((a) => a.id === admissionB.id)).toBe(false);
 
-    const filtered = await ctx2.inTenant(() => admissionsService.listActive(admissionA.wardId));
+    const filtered = await ctx2.inTenant(() =>
+      admissionsService.listActive(admissionA.wardId),
+    );
     expect(filtered.some((a) => a.id === admissionA.id)).toBe(true);
 
     // Ward Board reads patient display fields off the joined row, not a separate lookup.
@@ -484,7 +631,9 @@ describe('AdmissionsService (integration)', () => {
 
   it('throws NotFoundException for an unknown admission id', async () => {
     await expect(
-      ctx.inTenant(() => admissionsService.findOne('00000000-0000-0000-0000-000000000000')),
+      ctx.inTenant(() =>
+        admissionsService.findOne('00000000-0000-0000-0000-000000000000'),
+      ),
     ).rejects.toThrow(NotFoundException);
   });
 
@@ -493,7 +642,12 @@ describe('AdmissionsService (integration)', () => {
     const bed = await makeBed(ctx, 'ADTISO');
 
     const admission = await ctx.inTenant(() =>
-      admissionsService.admit({ patientId: patient.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bed.id }),
+      admissionsService.admit({
+        patientId: patient.id,
+        admissionSource: 'Direct',
+        admittingDoctorId: DOCTOR_ID,
+        bedId: bed.id,
+      }),
     );
 
     await expect(
@@ -505,19 +659,38 @@ describe('AdmissionsService (integration)', () => {
     const patient = await makePatient(ctx, '3330000023');
     const bed = await makeBed(ctx, 'ADTRACE5');
     const admission = await ctx.inTenant(() =>
-      admissionsService.admit({ patientId: patient.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bed.id }),
+      admissionsService.admit({
+        patientId: patient.id,
+        admissionSource: 'Direct',
+        admittingDoctorId: DOCTOR_ID,
+        bedId: bed.id,
+      }),
     );
-    await ctx.inTenant(() => admissionsService.discharge(admission.id, { dischargedBy: DOCTOR_ID }));
+    await ctx.inTenant(() =>
+      admissionsService.discharge(admission.id, { dischargedBy: DOCTOR_ID }),
+    );
     const summary = await ctx.inTenant(() =>
-      admissionsService.createDischargeSummary({ admissionId: admission.id, patientId: patient.id, preparedBy: DOCTOR_ID }),
+      admissionsService.createDischargeSummary({
+        admissionId: admission.id,
+        patientId: patient.id,
+        preparedBy: DOCTOR_ID,
+      }),
     );
-    await ctx.inTenant(() => admissionsService.reviewDischargeSummary(summary.id, DOCTOR_ID));
+    await ctx.inTenant(() =>
+      admissionsService.reviewDischargeSummary(summary.id, DOCTOR_ID),
+    );
 
     await expect(
-      ctx.inTenant(() => admissionsService.updateDischargeSummary(summary.id, { primaryDiagnosis: 'Changed after review' })),
+      ctx.inTenant(() =>
+        admissionsService.updateDischargeSummary(summary.id, {
+          primaryDiagnosis: 'Changed after review',
+        }),
+      ),
     ).rejects.toThrow(ConflictException);
     await expect(
-      ctx.inTenant(() => admissionsService.reviewDischargeSummary(summary.id, DOCTOR_ID)),
+      ctx.inTenant(() =>
+        admissionsService.reviewDischargeSummary(summary.id, DOCTOR_ID),
+      ),
     ).rejects.toThrow(ConflictException);
   });
 
@@ -528,9 +701,16 @@ describe('AdmissionsService (integration)', () => {
     const patient = await makePatient(ctx, '3330000022');
     const bed = await makeBed(ctx, 'ADTRACE4');
     const admission = await ctx.inTenant(() =>
-      admissionsService.admit({ patientId: patient.id, admissionSource: 'Direct', admittingDoctorId: DOCTOR_ID, bedId: bed.id }),
+      admissionsService.admit({
+        patientId: patient.id,
+        admissionSource: 'Direct',
+        admittingDoctorId: DOCTOR_ID,
+        bedId: bed.id,
+      }),
     );
-    await ctx.inTenant(() => admissionsService.discharge(admission.id, { dischargedBy: DOCTOR_ID }));
+    await ctx.inTenant(() =>
+      admissionsService.discharge(admission.id, { dischargedBy: DOCTOR_ID }),
+    );
 
     const results = await ctx.inTenant(() =>
       ctx.tenantConnection.runInTenantSchema((manager) => {
@@ -559,7 +739,11 @@ describe('AdmissionsService (integration)', () => {
 
     function withActor<T>(work: () => Promise<T>): Promise<T> {
       return ctx.tenantContext.run(
-        { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'actor-test' },
+        {
+          tenantId: ctx.tenantId,
+          accountId: AUTHENTICATED_ACCOUNT,
+          correlationId: 'actor-test',
+        },
         work,
       );
     }
@@ -567,7 +751,10 @@ describe('AdmissionsService (integration)', () => {
     let actorSeq = 0;
     async function makeAdmission() {
       actorSeq += 1;
-      const patient = await makePatient(ctx, `3340000${String(actorSeq).padStart(3, '0')}`);
+      const patient = await makePatient(
+        ctx,
+        `3340000${String(actorSeq).padStart(3, '0')}`,
+      );
       const bed = await makeBed(ctx, `ACT${actorSeq}`);
       const admission = await ctx.inTenant(() =>
         admissionsService.admit({
@@ -586,7 +773,10 @@ describe('AdmissionsService (integration)', () => {
       const spoofed = '00000000-0000-4000-8000-0000000000ff';
 
       await withActor(() =>
-        admissionsService.transfer(admission.id, { toBedId: bedB.id, transferredBy: spoofed }),
+        admissionsService.transfer(admission.id, {
+          toBedId: bedB.id,
+          transferredBy: spoofed,
+        }),
       );
 
       const transfer = await ctx.inTenant(() =>
