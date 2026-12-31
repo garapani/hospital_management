@@ -54,6 +54,22 @@ describe('AppModule auth-exclusion wiring (integration)', () => {
     expect(response.body.message).toBe('Missing or malformed Authorization header');
   });
 
+  it('POST /auth/logout is excluded from AuthContextMiddleware: callers with expired access tokens can revoke refresh tokens', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/auth/logout')
+      .set('x-tenant-id', ctx.tenantId)
+      .send({ refreshToken: 'not-a-valid-token' });
+
+    expect(response.body.message).not.toBe('Missing or malformed Authorization header');
+  });
+
+  it('GET /auth/logout (wrong method, same path) is NOT excluded: AuthContextMiddleware rejects it with 401', async () => {
+    const response = await request(app.getHttpServer()).get('/auth/logout');
+
+    expect(response.status).toBe(401);
+    expect(response.body.message).toBe('Missing or malformed Authorization header');
+  });
+
   it('GET /patients (a protected route) with no Authorization header returns 401', async () => {
     const response = await request(app.getHttpServer()).get('/patients');
 

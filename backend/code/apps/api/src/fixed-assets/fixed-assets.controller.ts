@@ -3,9 +3,11 @@ import { PermissionGuard, RequirePermission } from '@hospital/auth-guards';
 import { FixedAssetsService } from './fixed-assets.service.js';
 import { CreateFixedAssetCategoryDto } from './dto/create-fixed-asset-category.dto.js';
 import { CreateFixedAssetDto } from './dto/create-fixed-asset.dto.js';
+import { DisposeFixedAssetDto } from './dto/dispose-fixed-asset.dto.js';
 import { ListDepreciationEntriesQueryDto } from './dto/list-depreciation-entries.dto.js';
 import { ListFixedAssetsQueryDto } from './dto/list-fixed-assets.dto.js';
 import { RunDepreciationDto } from './dto/run-depreciation.dto.js';
+import { TransferFixedAssetDto } from './dto/transfer-fixed-asset.dto.js';
 import { UpdateFixedAssetDto } from './dto/update-fixed-asset.dto.js';
 
 @Controller('fixed-assets')
@@ -91,5 +93,17 @@ export class FixedAssetsController {
   @RequirePermission('fixed-asset.manage')
   async reactivateAsset(@Param('id') id: string) {
     return this.fixedAssetsService.reactivateAsset(id);
+  }
+
+  @Post(':id/dispose')
+  @RequirePermission('fixed-asset.manage')
+  async disposeAsset(@Param('id') id: string, @Body() dto: DisposeFixedAssetDto) {
+    return this.fixedAssetsService.disposeAsset(id, dto);
+  }
+
+  @Post(':id/transfer')
+  @RequirePermission('fixed-asset.manage')
+  async transferAsset(@Param('id') id: string, @Body() dto: TransferFixedAssetDto) {
+    return this.fixedAssetsService.transferAsset(id, dto);
   }
 }

@@ -1,8 +1,9 @@
-import { Controller, Get, Query, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Query, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { PermissionGuard, RequestContextFactory, RequirePermission } from '@hospital/auth-guards';
 import { NotificationsService } from './notifications.service.js';
 import { SearchNotificationsDto } from './dto/search-notifications.dto.js';
+import { CleanupNotificationsDto } from './dto/cleanup-notifications.dto.js';
 
 // Class-level: every endpoint is self-scoped (the caller only ever reads/marks their OWN
 // notifications), so one gate covers the controller — the guard honors class-level metadata
@@ -40,5 +41,14 @@ export class NotificationsController {
     const { accountId } = this.requestContextFactory.fromRequest(req);
     await this.notificationsService.markAllAsRead(accountId as string);
     return { success: true };
+  }
+
+  @Post('cleanup')
+  @RequirePermission('identity.accounts.manage')
+  async cleanup(@Body() dto: CleanupNotificationsDto) {
+    return this.notificationsService.cleanupOldNotifications(
+      dto.retentionDays,
+      dto.includeUnread,
+    );
   }
 }

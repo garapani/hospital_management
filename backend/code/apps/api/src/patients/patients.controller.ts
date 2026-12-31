@@ -43,7 +43,7 @@ export class PatientsController {
   @Get(':id')
   @RequirePermission('patients.read')
   async findOne(@Param('id') id: string) {
-    return this.patientsService.findOne(id);
+    return this.patientsService.findOne(id, { auditRead: true });
   }
 
   @Patch(':id')

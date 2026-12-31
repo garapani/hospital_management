@@ -146,6 +146,7 @@ export class InvoicesService {
       // patient, so they share the same inter-state determination (see isInterStateSupply's doc
       // comment for what "unknown" defaults to).
       const isInterState = await this.isInterStateSupply(manager, input.patientId);
+      const subsidyPercent = await this.resolveActiveSsuSubsidyPercent(manager, input.patientId);
 
       let subtotal = 0;
       let discountAmount = 0;
@@ -156,7 +157,10 @@ export class InvoicesService {
       const itemsToInsert = input.items.map((item) => {
         const quantity = item.quantity ?? 1;
         const lineSubtotal = roundMoney(item.unitPrice * quantity);
-        const lineDiscount = roundMoney(item.discountAmount ?? 0);
+        const manualDiscount = roundMoney(item.discountAmount ?? 0);
+        const netAfterManual = roundMoney(lineSubtotal - manualDiscount);
+        const ssuDiscount = subsidyPercent > 0 ? roundMoney(netAfterManual * (subsidyPercent / 100)) : 0;
+        const lineDiscount = roundMoney(manualDiscount + ssuDiscount);
         const lineTaxable = roundMoney(lineSubtotal - lineDiscount);
         const taxPercent = item.taxPercent ?? 0;
         const lineTax = roundMoney(lineTaxable * (taxPercent / 100));
@@ -437,8 +441,11 @@ export class InvoicesService {
 
     await manager.getRepository(InvoiceItem).delete({ id: invoiceItem.id });
 
-    invoice.subtotal = roundMoney(invoice.subtotal - invoiceItem.unitPrice * invoiceItem.quantity);
-    invoice.taxableAmount = roundMoney(invoice.taxableAmount - invoiceItem.unitPrice * invoiceItem.quantity);
+    const lineSubtotal = roundMoney(invoiceItem.unitPrice * invoiceItem.quantity);
+    const lineTaxable = roundMoney(lineSubtotal - invoiceItem.discountAmount);
+    invoice.subtotal = roundMoney(invoice.subtotal - lineSubtotal);
+    invoice.discountAmount = roundMoney(invoice.discountAmount - invoiceItem.discountAmount);
+    invoice.taxableAmount = roundMoney(invoice.taxableAmount - lineTaxable);
     invoice.taxAmount = roundMoney(
       invoice.taxAmount - (invoiceItem.cgstAmount + invoiceItem.sgstAmount + invoiceItem.igstAmount),
     );
@@ -450,17 +457,19 @@ export class InvoicesService {
     // requires identical lines on a repeat — reusing that same key here, with the debit/credit
     // sides swapped, would trip its "conflicting duplicate" guard instead of posting the reversal.
     // Matches this file's existing precedent of a dedicated sourceType per reversal kind
-    // ('InvoiceCancellation', 'Return').
-    await this.accountingService.postAutoJournal(manager, {
-      sourceType: 'WalkInSaleVoid',
-      sourceId: dispensingId,
-      entryDate: today(),
-      narration: `Walk-in sale reversed: ${invoiceItem.description}`,
-      lines: [
-        { accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, debit: invoiceItem.totalAmount },
-        { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: invoiceItem.totalAmount },
-      ],
-    });
+    // ('InvoiceCancellation', 'Return'). Skip zero-amount lines (e.g. 100% SSU subsidy).
+    if (invoiceItem.totalAmount > 0) {
+      await this.accountingService.postAutoJournal(manager, {
+        sourceType: 'WalkInSaleVoid',
+        sourceId: dispensingId,
+        entryDate: today(),
+        narration: `Walk-in sale reversed: ${invoiceItem.description}`,
+        lines: [
+          { accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, debit: invoiceItem.totalAmount },
+          { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: invoiceItem.totalAmount },
+        ],
+      });
+    }
   }
 
   /**
@@ -519,6 +528,9 @@ export class InvoicesService {
     const unitPrice = roundMoney(input.priceRaw);
     const quantity = input.quantity ?? 1;
     const lineSubtotal = roundMoney(unitPrice * quantity);
+    const subsidyPercent = await this.resolveActiveSsuSubsidyPercent(manager, input.patientId);
+    const lineDiscount = subsidyPercent > 0 ? roundMoney(lineSubtotal * (subsidyPercent / 100)) : 0;
+    const lineTaxable = roundMoney(lineSubtotal - lineDiscount);
 
     // Charge capture no longer hardcodes 0% tax: the line carries the tenant's configured
     // default GST rate from billing_settings (0 = exempt, and the pre-settings behavior) —
@@ -529,9 +541,9 @@ export class InvoicesService {
       `SELECT "defaultTaxPercent" FROM billing_settings WHERE id = 'default'`,
     );
     const taxPercent = settingsRows.length > 0 ? Number(settingsRows[0].defaultTaxPercent) : 0;
-    const lineTax = roundMoney((lineSubtotal * taxPercent) / 100);
+    const lineTax = roundMoney((lineTaxable * taxPercent) / 100);
     const { cgstAmount, sgstAmount, igstAmount } = splitGstTax(lineTax, invoice.isInterStateSupply);
-    const lineTotal = roundMoney(lineSubtotal + lineTax);
+    const lineTotal = roundMoney(lineTaxable + lineTax);
 
     const invoiceItem = await manager.getRepository(InvoiceItem).save(
       manager.getRepository(InvoiceItem).create({
@@ -540,7 +552,7 @@ export class InvoicesService {
         description: input.description,
         quantity,
         unitPrice,
-        discountAmount: 0,
+        discountAmount: lineDiscount,
         taxPercent,
         cgstAmount,
         sgstAmount,
@@ -550,10 +562,10 @@ export class InvoicesService {
     );
 
     invoice.subtotal = roundMoney(invoice.subtotal + lineSubtotal);
-    // Captured lines carry taxPercent from billing_settings (possibly 0), so the line's taxable
-    // amount is its subtotal — without this, taxableAmount silently stayed 0 forever on every
-    // auto-generated invoice (code-review-findings-2026-08-25 P1).
-    invoice.taxableAmount = roundMoney(invoice.taxableAmount + lineSubtotal);
+    invoice.discountAmount = roundMoney(invoice.discountAmount + lineDiscount);
+    // Captured lines carry taxPercent from billing_settings (possibly 0) and any active SSU
+    // subsidy discount, so taxableAmount tracks (subtotal - discountAmount) accurately.
+    invoice.taxableAmount = roundMoney(invoice.taxableAmount + lineTaxable);
     invoice.taxAmount = roundMoney(invoice.taxAmount + lineTax);
     invoice.totalAmount = roundMoney(invoice.subtotal - invoice.discountAmount + invoice.taxAmount);
     invoice.status =
@@ -579,30 +591,58 @@ export class InvoicesService {
     // line's full total (subtotal + tax): this codebase has no GST-liability ledger account, so
     // tax is rolled into revenue exactly as manual-invoice payments already do (a separate
     // GST-liability model is net-new accounting work, not this fix).
-    try {
-      await this.accountingService.postAutoJournal(manager, {
-        sourceType: 'InvoiceItem',
-        sourceId: invoiceItem.id,
-        entryDate: today(),
-        narration: `Charge capture: ${input.description}`,
-        actor: input.completedBy,
-        lines: [
-          { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, debit: lineTotal },
-          { accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, credit: lineTotal },
-        ],
-      });
-    } catch (error) {
-      if (input.failLoud) {
-        throw error;
+    if (lineTotal > 0) {
+      try {
+        await this.accountingService.postAutoJournal(manager, {
+          sourceType: 'InvoiceItem',
+          sourceId: invoiceItem.id,
+          entryDate: today(),
+          narration: `Charge capture: ${input.description}`,
+          actor: input.completedBy,
+          lines: [
+            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, debit: lineTotal },
+            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, credit: lineTotal },
+          ],
+        });
+      } catch (error) {
+        if (input.failLoud) {
+          throw error;
+        }
+        this.logger.error(
+          `Revenue posting failed for invoice item ${invoiceItem.id} (source ${input.sourceId}): ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
       }
-      this.logger.error(
-        `Revenue posting failed for invoice item ${invoiceItem.id} (source ${input.sourceId}): ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
     }
 
     return { captured: true };
+  }
+
+  /**
+   * Resolves the active Approved SSU case's subsidy percentage (0-100) for a patient via raw SQL
+   * against `ssu_cases` (keeps billing decoupled from the ssu module, matching
+   * `isInterStateSupply` and `ChargeCaptureSubscriber`). Soft-deleted cases are excluded.
+   */
+  private async resolveActiveSsuSubsidyPercent(
+    manager: EntityManager,
+    patientId: string,
+  ): Promise<number> {
+    const rows: { subsidyPercent: string | number }[] = await manager.query(
+      `SELECT "subsidyPercent" FROM ssu_cases
+       WHERE "patientId" = $1 AND status = 'Approved' AND "deletedAt" IS NULL
+       ORDER BY "approvedAt" DESC NULLS LAST, "createdAt" DESC, id ASC
+       LIMIT 1`,
+      [patientId],
+    );
+    if (rows.length === 0) {
+      return 0;
+    }
+    const raw = Number(rows[0].subsidyPercent);
+    if (!Number.isFinite(raw) || raw <= 0) {
+      return 0;
+    }
+    return Math.min(100, raw);
   }
 
   /**

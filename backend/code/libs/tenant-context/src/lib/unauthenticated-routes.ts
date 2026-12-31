@@ -25,6 +25,7 @@ export interface UnauthenticatedRoute {
 const ROUTE_PATHS: ReadonlyArray<{ path: string; method: UnauthenticatedRoute['method'] }> = [
   { path: 'auth/login', method: 'POST' },
   { path: 'auth/refresh', method: 'POST' },
+  { path: 'auth/logout', method: 'POST' },
   { path: 'auth/change-password', method: 'POST' },
   { path: 'metrics', method: 'GET' },
   // '/branding' can't be a plain suffix match: PlatformBrandingController's JWT-protected admin

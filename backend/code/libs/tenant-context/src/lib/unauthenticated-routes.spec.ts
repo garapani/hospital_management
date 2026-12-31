@@ -16,6 +16,7 @@ describe('isExpectedUnauthenticatedFallback', () => {
   it('suppresses the warning for the other known unauthenticated routes', () => {
     expect(isExpectedUnauthenticatedFallback('/api/auth/login')).toBe(true);
     expect(isExpectedUnauthenticatedFallback('/api/auth/refresh')).toBe(true);
+    expect(isExpectedUnauthenticatedFallback('/api/auth/logout')).toBe(true);
     expect(isExpectedUnauthenticatedFallback('/api/auth/change-password')).toBe(true);
     expect(isExpectedUnauthenticatedFallback('/api/metrics')).toBe(true);
   });
@@ -25,6 +26,7 @@ describe('isExpectedUnauthenticatedFallback', () => {
     // one of the known suffixes (e.g. a hypothetical nested ".../tenant-metrics") must not match.
     expect(isExpectedUnauthenticatedFallback('/api/reporting/tenant-metrics')).toBe(false);
     expect(isExpectedUnauthenticatedFallback('/api/some/nested/auth/login')).toBe(false);
+    expect(isExpectedUnauthenticatedFallback('/api/some/nested/auth/logout')).toBe(false);
   });
 
   it('ignores a query string when matching', () => {

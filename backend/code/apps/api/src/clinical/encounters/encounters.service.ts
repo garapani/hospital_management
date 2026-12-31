@@ -1,9 +1,10 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import { TenantConnectionService } from '../../database/tenant-connection.service.js';
 import { TenantContextService } from '@hospital/tenant-context';
 import { paginate, PaginatedResponseDto, PaginationQueryDto } from '@hospital/pagination';
 import { SoftDeletableEntity } from '../../database/auditable.entity.js';
+import { OutboxEvent } from '../../outbox/entities/outbox-event.entity.js';
 import { ClinicalNote } from './entities/clinical-note.entity.js';
 import { Diagnosis } from './entities/diagnosis.entity.js';
 import { Prescription } from './entities/prescription.entity.js';
@@ -24,10 +25,49 @@ export type CreatePrescriptionInput = Omit<Prescription, 'id' | keyof SoftDeleta
 
 @Injectable()
 export class EncountersService {
+  private readonly logger = new Logger(EncountersService.name);
+
   constructor(
     private readonly tenantConnection: TenantConnectionService,
     private readonly tenantContext: TenantContextService,
   ) {}
+
+  /**
+   * Best-effort PHI read-access audit recorded via the existing Audit-kind OutboxEvent contract.
+   * Runs on its own transaction so an audit write failure can never abort or poison the read.
+   */
+  private async recordReadAudit(
+    tableName: string,
+    patientId: string,
+    route: string,
+    recordCount: number,
+  ): Promise<void> {
+    try {
+      await this.tenantConnection.runInTenantSchema(async (manager) => {
+        const repo = manager.getRepository(OutboxEvent);
+        await repo.save(
+          repo.create({
+            kind: 'Audit',
+            payload: {
+              tableName,
+              recordId: patientId,
+              action: 'read',
+              changedByAccountId: this.tenantContext.getAccountId() ?? null,
+              correlationId: this.tenantContext.getCorrelationId() ?? null,
+              diff: { accessType: 'read', route, recordCount },
+              occurredAt: new Date().toISOString(),
+            },
+          }),
+        );
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to record PHI read audit for ${tableName} (patient ${patientId}): ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
 
   /**
    * `doctorId` on a clinical note/diagnosis/prescription is never trusted from the caller: the
@@ -76,14 +116,22 @@ export class EncountersService {
     });
   }
 
-  async getNotesByPatient(patientId: string, query: PaginationQueryDto = {}): Promise<PaginatedResponseDto<ClinicalNote>> {
-    return this.tenantConnection.runInTenantSchema(async (manager) => {
+  async getNotesByPatient(
+    patientId: string,
+    query: PaginationQueryDto = {},
+    options?: { auditRead?: boolean },
+  ): Promise<PaginatedResponseDto<ClinicalNote>> {
+    const result = await this.tenantConnection.runInTenantSchema(async (manager) => {
       const qb = manager
         .createQueryBuilder(ClinicalNote, 'note')
         .where('note.patientId = :patientId', { patientId })
         .orderBy('note.createdAt', 'DESC');
       return paginate(qb, query);
     });
+    if (options?.auditRead) {
+      await this.recordReadAudit('clinical_notes', patientId, 'GET /encounters/notes/patient/:patientId', result.data.length);
+    }
+    return result;
   }
 
   // --- Diagnoses ---
@@ -108,14 +156,22 @@ export class EncountersService {
     });
   }
 
-  async getDiagnosesByPatient(patientId: string, query: PaginationQueryDto = {}): Promise<PaginatedResponseDto<Diagnosis>> {
-    return this.tenantConnection.runInTenantSchema(async (manager) => {
+  async getDiagnosesByPatient(
+    patientId: string,
+    query: PaginationQueryDto = {},
+    options?: { auditRead?: boolean },
+  ): Promise<PaginatedResponseDto<Diagnosis>> {
+    const result = await this.tenantConnection.runInTenantSchema(async (manager) => {
       const qb = manager
         .createQueryBuilder(Diagnosis, 'diagnosis')
         .where('diagnosis.patientId = :patientId', { patientId })
         .orderBy('diagnosis.createdAt', 'DESC');
       return paginate(qb, query);
     });
+    if (options?.auditRead) {
+      await this.recordReadAudit('diagnoses', patientId, 'GET /encounters/diagnoses/patient/:patientId', result.data.length);
+    }
+    return result;
   }
 
   // --- Prescriptions ---
@@ -168,13 +224,21 @@ export class EncountersService {
     });
   }
 
-  async getPrescriptionsByPatient(patientId: string, query: PaginationQueryDto = {}): Promise<PaginatedResponseDto<Prescription>> {
-    return this.tenantConnection.runInTenantSchema(async (manager) => {
+  async getPrescriptionsByPatient(
+    patientId: string,
+    query: PaginationQueryDto = {},
+    options?: { auditRead?: boolean },
+  ): Promise<PaginatedResponseDto<Prescription>> {
+    const result = await this.tenantConnection.runInTenantSchema(async (manager) => {
       const qb = manager
         .createQueryBuilder(Prescription, 'prescription')
         .where('prescription.patientId = :patientId', { patientId })
         .orderBy('prescription.createdAt', 'DESC');
       return paginate(qb, query);
     });
+    if (options?.auditRead) {
+      await this.recordReadAudit('prescriptions', patientId, 'GET /encounters/prescriptions/patient/:patientId', result.data.length);
+    }
+    return result;
   }
 }

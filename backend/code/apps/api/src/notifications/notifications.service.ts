@@ -13,6 +13,13 @@ export interface NotificationSummary {
   recentNotifications: Notification[];
 }
 
+export interface NotificationCleanupResult {
+  deletedCount: number;
+  retentionDays: number;
+  cutoff: string;
+  includeUnread: boolean;
+}
+
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
@@ -103,6 +110,37 @@ export class NotificationsService {
         .set({ isRead: true })
         .where('recipientAccountId = :accountId AND isRead = false', { accountId })
         .execute();
+    });
+  }
+
+  async cleanupOldNotifications(
+    retentionDays = 90,
+    includeUnread = false,
+  ): Promise<NotificationCleanupResult> {
+    const cutoffDate = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const qb = manager
+        .getRepository(Notification)
+        .createQueryBuilder()
+        .delete()
+        .from(Notification)
+        .where('"createdAt" < :cutoffDate', { cutoffDate });
+
+      if (!includeUnread) {
+        qb.andWhere('"isRead" = true');
+      }
+
+      const result = await qb.execute();
+      const deletedCount = result.affected ?? 0;
+      this.logger.log(
+        `Cleaned up ${deletedCount} notification(s) older than ${retentionDays} days (includeUnread=${includeUnread})`,
+      );
+      return {
+        deletedCount,
+        retentionDays,
+        cutoff: cutoffDate.toISOString(),
+        includeUnread,
+      };
     });
   }
 }

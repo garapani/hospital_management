@@ -44,6 +44,21 @@ export interface UpdateFixedAssetInput {
   salvageValue?: number;
 }
 
+export interface DisposeFixedAssetInput {
+  reason: string;
+  disposalDate?: string;
+  disposalValue?: number;
+}
+
+export interface TransferFixedAssetInput {
+  departmentId: string;
+  notes?: string;
+}
+
+function appendAssetNote(existing: string | null, entry: string): string {
+  return existing ? `${existing}\n${entry}` : entry;
+}
+
 export interface FixedAssetValuation {
   purchaseCost: number;
   salvageValue: number;
@@ -455,6 +470,59 @@ export class FixedAssetsService {
         throw new NotFoundException(`Fixed asset ${id} not found`);
       }
       asset.isActive = true;
+      return repository.save(asset);
+    });
+  }
+
+  async disposeAsset(id: string, input: DisposeFixedAssetInput): Promise<FixedAsset> {
+    if (!input.reason?.trim()) {
+      throw new BadRequestException('reason is required');
+    }
+    if (input.disposalValue !== undefined && (!Number.isFinite(input.disposalValue) || input.disposalValue < 0)) {
+      throw new BadRequestException('disposalValue must be a non-negative number');
+    }
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const repository = manager.getRepository(FixedAsset);
+      const asset = await repository.findOne({ where: { id } });
+      if (!asset) {
+        throw new NotFoundException(`Fixed asset ${id} not found`);
+      }
+      if (asset.condition === 'Retired') {
+        throw new ConflictException(`Fixed asset ${id} is already retired`);
+      }
+      const disposalDate = input.disposalDate ?? new Date().toISOString().slice(0, 10);
+      const parts = [`[Disposed ${disposalDate}] ${input.reason.trim()}`];
+      if (input.disposalValue !== undefined) {
+        parts.push(`(disposalValue: ${input.disposalValue})`);
+      }
+      asset.condition = 'Retired';
+      asset.isActive = false;
+      asset.description = appendAssetNote(asset.description, parts.join(' '));
+      return repository.save(asset);
+    });
+  }
+
+  async transferAsset(id: string, input: TransferFixedAssetInput): Promise<FixedAsset> {
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const repository = manager.getRepository(FixedAsset);
+      const asset = await repository.findOne({ where: { id } });
+      if (!asset) {
+        throw new NotFoundException(`Fixed asset ${id} not found`);
+      }
+      if (asset.condition === 'Retired') {
+        throw new ConflictException(`Fixed asset ${id} is retired and cannot be transferred`);
+      }
+      if (asset.departmentId === input.departmentId) {
+        throw new ConflictException(`Fixed asset ${id} is already assigned to department ${input.departmentId}`);
+      }
+      const previousDepartment = asset.departmentId ?? 'unassigned';
+      const transferDate = new Date().toISOString().slice(0, 10);
+      const parts = [`[Transferred ${transferDate}] ${previousDepartment} -> ${input.departmentId}`];
+      if (input.notes?.trim()) {
+        parts.push(`(${input.notes.trim()})`);
+      }
+      asset.departmentId = input.departmentId;
+      asset.description = appendAssetNote(asset.description, parts.join(' '));
       return repository.save(asset);
     });
   }

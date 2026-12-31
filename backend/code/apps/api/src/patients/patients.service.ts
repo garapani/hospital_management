@@ -1,7 +1,9 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
+import { TenantContextService } from '@hospital/tenant-context';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
 import { withAdvisoryLock } from '../database/advisory-lock.util.js';
+import { OutboxEvent } from '../outbox/entities/outbox-event.entity.js';
 import { AccountsService, CreatePatientAccountResult } from '../accounts/accounts.service.js';
 import { PatientNumberGeneratorService } from './patient-number-generator.service.js';
 import { Patient } from './entities/patient.entity.js';
@@ -18,12 +20,47 @@ import { buildPatientIdLabelDocument } from './patient-id-label-document.js';
 
 @Injectable()
 export class PatientsService {
+  private readonly logger = new Logger(PatientsService.name);
+
   constructor(
     private readonly tenantConnection: TenantConnectionService,
     private readonly patientNumberGenerator: PatientNumberGeneratorService,
     private readonly accountsService: AccountsService,
     private readonly pdfService: PdfService,
+    @Optional() private readonly tenantContext?: TenantContextService,
   ) {}
+
+  /**
+   * Best-effort PHI read-access audit recorded via the existing Audit-kind OutboxEvent contract.
+   * Runs on its own transaction so an audit write failure can never abort or poison the read.
+   */
+  private async recordReadAudit(patientId: string): Promise<void> {
+    try {
+      await this.tenantConnection.runInTenantSchema(async (manager) => {
+        const repo = manager.getRepository(OutboxEvent);
+        await repo.save(
+          repo.create({
+            kind: 'Audit',
+            payload: {
+              tableName: 'patients',
+              recordId: patientId,
+              action: 'read',
+              changedByAccountId: this.tenantContext?.getAccountId() ?? null,
+              correlationId: this.tenantContext?.getCorrelationId() ?? null,
+              diff: { accessType: 'read', route: 'GET /patients/:id' },
+              occurredAt: new Date().toISOString(),
+            },
+          }),
+        );
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to record PHI read audit for patient ${patientId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
 
   private async findDuplicates(manager: EntityManager, dto: CheckDuplicatesDto): Promise<Patient[]> {
     const qb = manager.createQueryBuilder(Patient, 'p').where('p.isActive = true');
@@ -141,17 +178,23 @@ export class PatientsService {
     });
   }
 
-  async findOne(id: string): Promise<Patient> {
-    return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const patient = await manager.findOne(Patient, {
+  async findOne(id: string, options?: { auditRead?: boolean }): Promise<Patient> {
+    const patient = await this.tenantConnection.runInTenantSchema(async (manager) => {
+      const found = await manager.findOne(Patient, {
         where: { id, isActive: true },
         relations: { addresses: true, kins: true },
       });
-      if (!patient) {
+      if (!found) {
         throw new NotFoundException(`Patient with ID "${id}" not found`);
       }
-      return patient;
+      return found;
     });
+
+    if (options?.auditRead) {
+      await this.recordReadAudit(patient.id);
+    }
+
+    return patient;
   }
 
   /**

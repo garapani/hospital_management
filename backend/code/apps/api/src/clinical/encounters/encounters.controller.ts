@@ -28,7 +28,7 @@ export class EncountersController {
   @Get('notes/patient/:patientId')
   @RequirePermission('encounter.read')
   async getNotesByPatient(@Param('patientId') patientId: string, @Query() query: PaginationQueryDto) {
-    return this.encountersService.getNotesByPatient(patientId, query);
+    return this.encountersService.getNotesByPatient(patientId, query, { auditRead: true });
   }
 
   // --- Diagnoses ---
@@ -48,7 +48,7 @@ export class EncountersController {
   @Get('diagnoses/patient/:patientId')
   @RequirePermission('encounter.read')
   async getDiagnosesByPatient(@Param('patientId') patientId: string, @Query() query: PaginationQueryDto) {
-    return this.encountersService.getDiagnosesByPatient(patientId, query);
+    return this.encountersService.getDiagnosesByPatient(patientId, query, { auditRead: true });
   }
 
   // --- Prescriptions ---
@@ -82,6 +82,6 @@ export class EncountersController {
   @Get('prescriptions/patient/:patientId')
   @RequirePermission('encounter.read')
   async getPrescriptionsByPatient(@Param('patientId') patientId: string, @Query() query: PaginationQueryDto) {
-    return this.encountersService.getPrescriptionsByPatient(patientId, query);
+    return this.encountersService.getPrescriptionsByPatient(patientId, query, { auditRead: true });
   }
 }
