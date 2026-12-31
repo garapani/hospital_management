@@ -265,6 +265,26 @@ data volume — add a second bind mount for the archive directory):
 treat it as a documented starting point, not a validated runbook, until it's been drilled at least
 once the way the nightly-dump restore already is.
 
+#### WAL/PITR restore drill checklist
+
+Run quarterly (and before relying on PITR as the stated RPO) on an isolated scratch instance or
+throwaway volume — never overwrite the live `hospital_db` data directory:
+
+- [ ] Confirm `archive_mode = on`, `wal_level = replica`, and `archive_timeout` are active on the
+  source Postgres instance (`SHOW archive_mode; SHOW wal_level; SHOW archive_timeout;`).
+- [ ] Verify no `.ready` files are backing up under `pg_wal/archive_status/` and the latest WAL
+  segments are present in offsite S3 (`wal-archive/` prefix).
+- [ ] Record a canary timestamp and row marker in a test tenant schema (`SELECT now();`).
+- [ ] Restore the latest `pg_basebackup` into an isolated data directory, add `recovery.signal`,
+  configure `restore_command` and `recovery_target_time` (just before or after the canary marker),
+  and start the scratch Postgres container.
+- [ ] Confirm Postgres replays WAL cleanly, reaches `recovery_target_time`, removes/renames
+  `recovery.signal`, and promotes to read-write.
+- [ ] Run smoke queries confirming `public.tenants`, at least one `tenant_<id>.patients` table,
+  and the canary marker match the expected target timestamp.
+- [ ] Record total wall-clock elapsed time (measured RTO), target vs. actual timestamp (measured
+  RPO), operator, and any issues in the drill log above, then tear down the scratch instance.
+
 ## 6. Hardware Failure Recovery
 
 Scope: the **Hostinger VPS** hosting path. `PRD.md` §12 open question #1 (self-owned server vs.
@@ -349,3 +369,54 @@ pressure once a real writer (e.g. DICOM in Phase 2, reporting exports in Phase 6
 
 **Not yet decided:** cron schedule and frequency for the mirror job — likely nightly, alongside
 `backup-db.sh`, but not fixed until real object volume exists to size it against.
+
+## 8. DPDP Act 2023 Breach Notification & Incident Response
+
+Scope: personal data and PHI processed by this platform under India's Digital Personal Data
+Protection (DPDP) Act, 2023 (and applicable rules once notified). **Status: operational
+checklist — legal counsel must confirm final statutory notification timelines, wording, and
+appointed Data Protection Officer (DPO) / Grievance Officer contacts.**
+
+### 1. Detection & triage (first 1 hour)
+- Classify the incident: unauthorized access, cross-tenant exposure, credential compromise,
+  ransomware/availability loss, or accidental disclosure.
+- Identify affected tenant(s) (`hospitalId`), data categories (patient demographics, clinical
+  records, billing/insurance data, staff accounts), and approximate record count.
+- Freeze the blast radius immediately:
+  - Revoke compromised credentials / deactivate affected staff accounts (or suspend/lock the
+    affected tenant if compromise is tenant-wide).
+  - Rotate `JWT_SECRET` (invalidates all active access/refresh tokens platform-wide) and affected
+    DB/object-storage/API secrets if infrastructure compromise is suspected.
+  - Preserve logs and snapshots before wiping or rebuilding containers.
+
+### 2. Evidence preservation & investigation
+- Export `audit_records` (and any un-drained `outbox_events`) for the affected tenant schema(s) and
+  correlate timestamps against API structured logs (`correlationId`, `tenantId`, `accountId`).
+- Note current limitation: write/mutation events are audited in `audit_records`; verify whether
+  relevant PHI read-access audit entries exist for the affected endpoints and time window.
+- Record root cause, exact exposure window (start/end UTC/IST), affected `hospitalId` values, and
+  remediation steps in a timestamped incident log.
+
+### 3. Notification obligations
+- **Data Protection Board of India (DPBI):** submit breach intimation in the prescribed form and
+  within the statutory window once notified (commonly modeled on an initial prompt intimation plus
+  detailed follow-up report; confirm exact deadline with legal counsel).
+- **Affected Data Principals (patients/staff) & hospital tenants (Data Fiduciaries):** notify
+  affected hospital administrators immediately so they can meet their tenant-level notice duties,
+  and issue plain-language notices covering what happened, likely impact, containment/remediation
+  taken, protective steps advised to affected individuals, and the Grievance Officer contact.
+- Do not wait for a complete root-cause report before issuing initial containment guidance if
+  active risk remains.
+
+### 4. Containment, recovery & post-mortem
+- Patch the vulnerability or misconfiguration, verify regression tests (including tenant isolation
+  checks), and re-verify backups/PITR integrity before returning affected services to normal load.
+- Conduct a post-incident review within 5 business days documenting timeline, detection gap,
+  preventive engineering actions, and any runbook updates.
+- Retain the incident record, exported audit evidence, and copies of all notifications per
+  statutory retention policy.
+
+### Contacts (fill in before production go-live)
+- **Incident Commander / On-call Lead:** _(placeholder — assign before prod onboarding)_
+- **DPO / Grievance Officer:** _(placeholder — assign before prod onboarding)_
+- **Legal Counsel:** _(placeholder — assign before prod onboarding)_
