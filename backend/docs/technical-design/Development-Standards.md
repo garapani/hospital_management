@@ -5480,7 +5480,7 @@ notice text/version shown, enforcement at a marketing-send boundary (there is no
 sender in this codebase), and patient-portal self-service/withdrawal. The compliance roadmap #1
 row records these remaining pieces rather than implying the whole obligation is met.
 
-## 145. The OpenAPI contract check compares live Nest Swagger operations with the frontend's literal API calls
+## 145. The OpenAPI contract check compares live Nest Swagger operations and frontend request/response fields
 
 `apps/api/src/openapi/openapi-document.ts` is the one document builder used by `main.ts`'s Swagger
 UI, `api:openapi` (writes the ignored `backend/code/swagger.json`), and the contract check. Keeping
@@ -5492,13 +5492,30 @@ and Express path placeholders normalize to the same shape; the `/api` global pre
 because `API_BASE_URL` adds it on the frontend. Non-literal path arguments count as unresolved
 violations instead of being silently skipped, so a new indirect wrapper cannot bypass the check.
 
-The scope is deliberately operation-level (method + path), not a deep schema comparison: most
-existing Nest DTOs carry no `@ApiProperty()` decorators, so Swagger currently emits empty property
-maps for them. A future change that adds Swagger metadata (or the Nest CLI Swagger plugin) should
-extend this check to request/response fields; do not claim the current check proves type-field
-compatibility. `api-contract.spec.ts` pins the pure scanner, and
-`api-contract.integration-spec.ts` runs the real AppModule Swagger document against the local
-frontend when that sibling checkout exists (it is skipped in a backend-only CI checkout).
+**Field-level hardening (Phase 7.5, 2026-12-31).** All request DTOs now carry explicit
+`@ApiProperty` metadata, so the swc-node export (`api:openapi`) — which does not run the Nest
+Swagger CLI plugin — emits real schemas (160 non-empty component schemas at the recorded run;
+`swagger.json` had 145 schemas with empty `properties` before). The field check
+(`api-contract-fields.ts`) parses every literal `apiClient` call with the TypeScript compiler,
+resolves the call's generic response type and its body-argument type across the frontend's local
+models, and compares their field names recursively (nested objects/arrays included) with the
+operation's request/response schema. It fails when a frontend field is missing/renamed in the
+Swagger schema, when a required Swagger field is missing from the frontend type, and when any
+component schema has empty `properties` (an explicit schema-coverage guard). Negative cases are
+pinned in `api-contract-fields.spec.ts` (missing/renamed fields in both directions, required
+fields, nested/array fields, empty schemas). At the recorded run the live check covered 346
+request fields across 72 requests and 191 response fields across 8 responses. Responses are only
+field-checked where Swagger has a response schema: all 179 typed frontend responses initially had
+none, so the patients slice (Patient, nested address/kin, paginated list, consents, portal-invite)
+now carries explicit response DTO metadata (`patients/dto/patient-response.dto.ts` plus
+`@ApiOkResponse`/`@ApiCreatedResponse` on `patients.controller.ts`), and the remaining 171 typed
+responses are tracked as pending-tasks 7.8. The check is a combined-workspace check: the contract
+integration spec now throws (not skips) when the sibling `frontend/` checkout is absent, and the
+root backend CI workflow checks out the public frontend repo at `frontend/` before running tests.
+The frontend and backend repos must be pushed together for CI to see matching types. The check
+compares field names, not primitive types or optionality. `api-contract.spec.ts` pins the pure
+operation scanner and `api-contract-fields.spec.ts` the field checker; the integration spec runs
+the real AppModule Swagger document against the frontend checkout.
 
 ## 146. Additive tenant migrations need a behind-head backfill test and a real down()/re-apply drill; demo-seed coverage must be idempotent per area (Phase 7.2)
 

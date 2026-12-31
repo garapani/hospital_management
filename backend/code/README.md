@@ -136,7 +136,10 @@ npx nx seed-demo-data api
 npx nx run api:openapi-contract
 ```
 
-The check is method+path level; see `backend/docs/technical-design/Development-Standards.md` §145.
+The check compares operations and, for typed calls, frontend request/response fields against the
+live Swagger schemas; see `backend/docs/technical-design/Development-Standards.md` §145. Response
+field coverage is still partial — the command reports how many typed frontend responses have no
+Swagger response schema yet.
 
 ### Core workflow smoke gate (`api:smoke`)
 

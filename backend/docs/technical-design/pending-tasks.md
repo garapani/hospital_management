@@ -996,6 +996,14 @@ inside the task.
   Acceptance: every top-level domain folder has a boundary tag or documented exclusion, lint has
   no boundary errors or hidden suppressions, and the standards table matches the config. This is
   a follow-up, not part of the 7.1 gate.
+- [ ] **7.8 Response DTO metadata coverage for the rest of the API.** Added 2026-12-31 from the
+  7.5 coverage report: request fields are enforced for all 72 typed request bodies, but 171 of the
+  179 typed frontend responses still have no Swagger response schema (only the patients slice —
+  8 responses — is checked). Add explicit response DTOs and
+  `@ApiOkResponse`/`@ApiCreatedResponse` metadata domain by domain, re-running
+  `api:openapi-contract` and tracking the checked/missing counts here. Acceptance: every typed
+  frontend response either has a non-empty response schema checked by the field contract or is
+  documented as an exception, and the checker stays field-level and green.
 
 ## Dependencies worth calling out explicitly
 
