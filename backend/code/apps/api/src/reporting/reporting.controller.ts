@@ -25,6 +25,12 @@ export class ReportingController {
     return this.reportingQueryService.getEventCounts(query);
   }
 
+  @Get('dashboard/overview')
+  @RequirePermission(REQUIRED_PERMISSION)
+  async getOverview(@Query() query: DateRangeQueryDto) {
+    return this.reportingQueryService.getOverview(query);
+  }
+
   @Get('dashboard/revenue')
   @RequirePermission(REQUIRED_PERMISSION)
   async getRevenue(@Query() query: DateRangeQueryDto) {
