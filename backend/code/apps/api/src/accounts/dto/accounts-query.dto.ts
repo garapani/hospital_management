@@ -1,13 +1,23 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsNotEmpty, IsOptional, IsString, Max, Min } from 'class-validator';
+import {
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
 
 export class DirectoryQueryDto {
+  @ApiProperty({ type: String })
   @IsString()
   @IsNotEmpty()
   role!: string;
 }
 
 export class ListAccountsQueryDto {
+  @ApiProperty({ type: Number, required: false })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -15,6 +25,7 @@ export class ListAccountsQueryDto {
   @Max(100)
   limit?: number;
 
+  @ApiProperty({ type: Number, required: false })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
