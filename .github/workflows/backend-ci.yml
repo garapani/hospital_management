@@ -1,4 +1,4 @@
-name: CI
+name: Backend CI
 
 on:
   push:
@@ -13,7 +13,7 @@ permissions:
 jobs:
   main:
     runs-on: ubuntu-latest
-    
+
     services:
       postgres:
         image: postgres:16
@@ -28,7 +28,7 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-      
+
       redis:
         image: redis:7
         ports:
@@ -38,6 +38,10 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+
+    defaults:
+      run:
+        working-directory: backend/code
 
     steps:
       - uses: actions/checkout@v5
@@ -51,11 +55,14 @@ jobs:
       # See: https://nx.dev/docs/reference/nx-cloud-cli#npx-nxcloud-startcirun
 
       - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: backend/code/package.json
 
       - uses: actions/setup-node@v5
         with:
           node-version: 20
           cache: 'pnpm'
+          cache-dependency-path: backend/code/pnpm-lock.yaml
 
       - run: pnpm install --frozen-lockfile
 
@@ -66,6 +73,33 @@ jobs:
             echo "Waiting for PostgreSQL..."
             sleep 2
           done
+
+      # MinIO is started as a plain `docker run` step rather than a job `services:` entry:
+      # GitHub's `services.*.command` handling overrides the image entrypoint on some runners and
+      # would break `server /data`. The dappros image is the same release as dev/prod (official
+      # minio/minio is unpullable), pinned by digest; it includes curl for the health check, unlike
+      # the Chainguard variant.
+      - name: Start MinIO
+        run: |
+          docker run -d --name minio \
+            -p 9000:9000 \
+            -e MINIO_ROOT_USER=hospital_dev \
+            -e MINIO_ROOT_PASSWORD=hospital_dev_password \
+            dappros/minio:RELEASE.2025-09-07T16-13-09Z@sha256:624bad2fe79a8613aa3c5c9b765ebcab365080b8445cf1b05c357cc7753725f0 \
+            server /data --console-address :9001
+
+      - name: Wait for MinIO
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -sf http://localhost:9000/minio/health/live; then
+              echo "MinIO is ready"
+              exit 0
+            fi
+            echo "Waiting for MinIO (attempt ${attempt}/30)..."
+            sleep 2
+          done
+          docker logs minio
+          exit 1
 
       - run: pnpm exec nx format:check --base="remotes/origin/main"
       # build/e2e are intentionally omitted: no build or e2e targets exist yet
@@ -80,6 +114,12 @@ jobs:
           DB_DATABASE: hospital_db
           REDIS_HOST: localhost
           REDIS_PORT: 6379
+          OBJECT_STORAGE_ENDPOINT: localhost
+          OBJECT_STORAGE_PORT: 9000
+          OBJECT_STORAGE_ACCESS_KEY: hospital_dev
+          OBJECT_STORAGE_SECRET_KEY: hospital_dev_password
+          OBJECT_STORAGE_BUCKET: hospital-objects
+          OBJECT_STORAGE_USE_SSL: 'false'
 
       # Nx Cloud self-healing CI is not connected yet.
       # When it is, re-add the corresponding `nx fix-ci` step here.
