@@ -854,9 +854,12 @@ inside the task.
         `frontend/apps/staff-console/src/app/patients/patient-detail.html`, restore
         `aria-hidden="true"` on decorative icons, `role="status"` + `aria-label` on loading
         indicators, and the `[for]`/`[inputId]`/`[id]` associations for the order-item Type,
-        Priority, and Description fields removed in `9699d0d`. Cover the regression with a test
-        (template/a11y assertion) so it cannot silently recur. Acceptance: diff restores the
-        attributes; the new/updated frontend test passes.
+        Priority, and Description fields removed in `9699d0d`, plus the portal-invite warning's
+        `role="alert"`. `9699d0d` was a pure accessibility-attribute removal (no other intent),
+        so the correct restore is a full revert of that commit. Cover the regression with a test
+        (real rendered-DOM assertions) so it cannot silently recur. Acceptance: diff restores the
+        attributes (including `role="alert"`), and the new/updated frontend test fails if an
+        attribute is removed.
   - [ ] **Full baseline verification.** Record the actual commands and results in this item when
         done: backend `api:test`, `api:typecheck`, `api:lint`, format check, `api:openapi-contract`;
         frontend `staff-console:test`, `staff-console:typecheck`, `staff-console:lint`,
@@ -864,33 +867,64 @@ inside the task.
         signal left. Any new failure is fixed here, not deferred. A remote GitHub Actions run can
         only be claimed after the commits are pushed; until then record the workflow-correct
         local equivalents and state that caveat explicitly.
-- [ ] **7.2 Migration and seed safety.** Apply migrations `0105`–`0107` to every existing tenant
-  schema via `api:migrate-tenants` (and via `api:migrate` for the platform schema as applicable);
-  verify the fresh-provisioning path (a new tenant gets the new tables), and verify backfill and
-  rollback behavior for each migration in a scratch schema. Confirm demo/seed data covers doctor
-  schedules/leaves, HSN/SAC rates, and patient consents (`api:seed-demo-data`, and `seed-rbac` if
-  grants changed). Acceptance: migration rows and tables verified in every registered tenant
-  schema, fresh-provisioning test passes, rollback procedure/result recorded in the Runbook or
-  item, and the demo seeder covers all three areas.
+- [ ] **7.2 Migration and seed safety.** `0105`–`0107` are tenant migrations only (the platform
+  `api:migrate` path does not apply them); apply them to every existing tenant schema via
+  `api:migrate-tenants`. They are create-table-only — there is no row backfill, so record that
+  explicitly rather than inventing one. The runner skips purged/missing schemas: record the
+  processed and skipped schema lists, SQL-verify the migration rows and all four tables
+  (`doctor_schedules`, `doctor_leaves`, `hsn_sac_tax_rates`, `patient_consents`) in each
+  processed schema, and confirm a second run is a no-op. Extend the fresh-provisioning test
+  beyond its current `accounts`-only assertion to assert the four new tables, key constraints/
+  FKs, and that the tenant role can read/write them. Exercise each migration's `down()` in a
+  scratch schema, confirm the migration rows are removed, and re-apply successfully; document
+  the procedure and data-loss limits in the Runbook. Extend demo/seed data to cover doctor
+  schedules/leaves, HSN/SAC rates, and patient consents; the business-data block is gated behind
+  "no patients yet", so new coverage must be idempotent per area and apply to an already-seeded
+  demo tenant — run the seeder twice and SQL-verify counts. Acceptance: processed/skipped schema
+  evidence with migration rows and tables verified, new fresh-provisioning assertions, rollback
+  evidence, and seeder coverage verified after two runs.
 - [ ] **7.3 Core workflow regression pass.** Exercise the real product path end to end:
-  registration → appointment → admission → billing → lab/radiology/pharmacy → reporting. Add a
-  small reusable smoke/E2E suite (extend or build on `mvp-workflow.integration-spec.ts`) instead
-  of relying only on unit and integration tests, and document how to run it. Acceptance: one
-  documented command boots the real AppModule and walks the whole path, failing loudly on
-  regressions; it is wired into CI or explicitly recorded as the pre-release smoke gate.
+  registration → appointment → admission → billing → lab/radiology/pharmacy → reporting. Build
+  the reusable smoke/E2E suite on `mvp-workflow.integration-spec.ts` (real AppModule, no
+  `overrideProvider`/mocks, no `.skip`) and strengthen per-stage state assertions, not just
+  200s and defined ids: appointment state, bed occupied after admission, stock decremented by
+  the dispensed quantity, invoice lines/totals plus payment and ledger rows, and reporting event
+  counts. Reporting events are outbox-asynchronous — flush the dispatcher deterministically
+  rather than sleeping. Acceptance: one documented command boots the real AppModule and asserts
+  each stage's state, failing loudly on regressions; the exact command and when it runs (CI via
+  the test suite and/or the named pre-release smoke gate) are recorded in the docs; run it and
+  record results.
 - [ ] **7.4 Operational confidence.** Run a backup/restore and migration-recovery drill and record
   the result in the Runbook; check health endpoints, worker/outbox processing, logging, and
   alerts; produce production builds for both apps (`api:build`, `staff-console:build`).
   Acceptance: drill results, health/worker/logging/alert checks, and both build results recorded
-  in this item and the Runbook, with any defect found fixed or filed as its own task. **Dev-only
-  interim (allowed):** repoint `docker-compose.dev.yml`'s MinIO image at the digest-pinned
-  `dappros` mirror used by CI so fresh dev onboarding works; do not touch
-  `docker-compose.prod.yml` (production image replacement is 7.6, Tech Lead decision).
-- [ ] **7.5 Contract hardening.** Add Swagger DTO field metadata (`@ApiProperty` / field-level
-  decorators on request and response DTOs) and extend the OpenAPI contract check
-  (`api:openapi-contract`) from operation-level to request/response field-level, now that the
-  baseline is stable. Acceptance: the checker fails on a missing/renamed field, and backend tests
-  plus the frontend contract spec stay green.
+  in this item and the Runbook, with P0/P1 defects fixed (only P2+ may be filed as follow-ups,
+  with Tech Lead awareness). There is currently **no API health endpoint and no alert rules**
+  (only postgres/redis/minio container healthchecks, Prometheus scrape, and Grafana dashboards):
+  explicitly add the minimal liveness/readiness endpoint and alerting you judge necessary, or
+  file dated follow-ups and say so in 7.4. Fill in the Runbook restore-drill placeholder
+  (`Runbook.md` §5) with a dated, filled record: backup checksum, restore into a scratch
+  database (never the live DB), row/integrity counts, and a migration-recovery case (restore
+  dump → run pending migrations → start API → health/smoke query). "Production builds" also
+  means smoke-booting the built API artifact and serving the built frontend, not only `build`
+  exit 0. Verify the outbox dispatcher processes events. **Dev-only interim (allowed):** repoint
+  `docker-compose.dev.yml`'s MinIO image at the digest-pinned `dappros` mirror used by CI so
+  fresh dev onboarding works; do not touch `docker-compose.prod.yml` (production image
+  replacement is 7.6, Tech Lead decision).
+- [ ] **7.5 Contract hardening.** The current `swagger.json` has 145 schemas, all with empty
+  `properties`, and `api:openapi`/`api:openapi-contract` run via swc-node without the Nest
+  Swagger CLI plugin (the webpack build does apply it) — a field-level check over that artifact
+  would pass vacuously. First make the exported document authoritative: align the export path
+  with the plugin or add explicit `@ApiProperty` metadata with a schema-coverage guard so empty
+  schemas cannot pass. Then add field-level request/response checks comparing the frontend TS
+  models/API-service payloads against OpenAPI schemas, with committed negative tests (missing
+  backend field, renamed field, both directions, nested/array/optional) and a guard that fails
+  on any empty schema. The existing contract spec is backend
+  `apps/api/src/openapi/api-contract.integration-spec.ts` (there is no separate frontend spec)
+  and it currently skips when the frontend directory is absent — make it fail loudly instead of
+  skipping and name it accurately. Acceptance: checker fails on a missing/renamed frontend field
+  and on empty schemas; negative tests committed; DTO metadata coverage reported; backend tests,
+  typecheck, and lint green.
 - [ ] **7.6 Object-storage image replacement and upgrade drill (Tech Lead decision).** Added
   2026-12-31 after 7.1 found the pinned `minio/minio:RELEASE.2025-09-07T16-13-09Z` image is no
   longer publicly pullable (Docker Hub/Quay/GHCR deny it), while `docker-compose.dev.yml:33` and
@@ -907,7 +941,9 @@ inside the task.
   compose, any healthcheck change, Deployment-Guide/Runbook (image ref, upgrade/rollback, CVE
   note), and align CI with the chosen image. Acceptance: fresh `docker compose pull` succeeds,
   existing-data upgrade verified, branding/logo smoke passes, and no production switch happens
-  without Tech Lead sign-off.
+  without Tech Lead sign-off. Also record the Tech Lead's risk acceptance and a remediation date
+  for running the EOL/CVE-affected image as a time-boxed interim, and note the dappros mirror's
+  provenance trust.
 - [ ] **7.7 Module-boundary coverage for untagged domains.** Added 2026-12-31 from the 7.1 lint
   adjudication: `eslint.config.mjs` tags only 11 domains, so lab, radiology, pharmacy, inventory
   and 23 other top-level `apps/api/src` folders are outside `boundaries/*` enforcement despite
