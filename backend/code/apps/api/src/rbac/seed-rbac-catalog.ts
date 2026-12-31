@@ -774,6 +774,8 @@ const ROLE_PERMISSION_MAPPINGS: RolePermissionMapping[] = [
   { roleName: 'Super Admin', permissionName: 'ssu.manage' },
   { roleName: 'Hospital Admin', permissionName: 'ssu.read' },
   { roleName: 'Hospital Admin', permissionName: 'ssu.manage' },
+  // Billing/Accounts Staff need ssu.read to inspect approved SSU subsidy cases auto-applied to invoices.
+  { roleName: 'Billing/Accounts Staff', permissionName: 'ssu.read' },
   { roleName: 'Super Admin', permissionName: 'vaccination.read' },
   { roleName: 'Super Admin', permissionName: 'vaccination.manage' },
   { roleName: 'Hospital Admin', permissionName: 'vaccination.read' },

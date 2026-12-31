@@ -5,7 +5,57 @@ import { createOutboxDispatchDataSource } from './outbox-dispatch-data-source.js
 import { Tenant } from '../tenants/entities/tenant.entity.js';
 import { OutboxEvent } from '../outbox/entities/outbox-event.entity.js';
 import { ReportingEvent } from '../reporting/entities/reporting-event.entity.js';
-import { AuditRecord } from '../audit/entities/audit-record.entity.js';
+import { AuditRecord, type AuditAction } from '../audit/entities/audit-record.entity.js';
+import type { EntityManager } from 'typeorm';
+
+export interface ReportingOutboxPayload {
+  eventType: string;
+  entityId: string;
+  payload: Record<string, unknown>;
+  correlationId: string | null;
+}
+
+export interface AuditOutboxPayload {
+  tableName: string;
+  recordId: string;
+  action: AuditAction;
+  changedByAccountId: string | null;
+  correlationId: string | null;
+  diff: unknown;
+  occurredAt: string;
+}
+
+export type OutboxHandler = (manager: EntityManager, payload: unknown) => Promise<void>;
+
+export const OUTBOX_HANDLERS: Readonly<Record<string, OutboxHandler>> = {
+  Reporting: async (manager, rawPayload) => {
+    const payload = rawPayload as ReportingOutboxPayload;
+    const repo = manager.getRepository(ReportingEvent);
+    await repo.save(
+      repo.create({
+        eventType: payload.eventType,
+        entityId: payload.entityId,
+        payload: payload.payload,
+        correlationId: payload.correlationId,
+      }),
+    );
+  },
+  Audit: async (manager, rawPayload) => {
+    const payload = rawPayload as AuditOutboxPayload;
+    const repo = manager.getRepository(AuditRecord);
+    await repo.save(
+      repo.create({
+        tableName: payload.tableName,
+        recordId: payload.recordId,
+        action: payload.action,
+        changedByAccountId: payload.changedByAccountId,
+        correlationId: payload.correlationId,
+        diff: payload.diff,
+        occurredAt: new Date(payload.occurredAt),
+      }),
+    );
+  },
+};
 
 const BATCH_SIZE = Number(process.env['OUTBOX_BATCH_SIZE'] ?? 50);
 const MAX_ATTEMPTS = Number(process.env['OUTBOX_MAX_ATTEMPTS'] ?? 5);
@@ -35,47 +85,11 @@ export async function processRow(dataSource: DataSource, row: OutboxEvent): Prom
       return false;
     }
 
-    if (locked.kind === 'Reporting') {
-      const payload = locked.payload as {
-        eventType: string;
-        entityId: string;
-        payload: Record<string, unknown>;
-        correlationId: string | null;
-      };
-      const repo = queryRunner.manager.getRepository(ReportingEvent);
-      await repo.save(
-        repo.create({
-          eventType: payload.eventType,
-          entityId: payload.entityId,
-          payload: payload.payload,
-          correlationId: payload.correlationId,
-        }),
-      );
-    } else if (locked.kind === 'Audit') {
-      const payload = locked.payload as {
-        tableName: string;
-        recordId: string;
-        action: 'create' | 'update' | 'delete';
-        changedByAccountId: string | null;
-        correlationId: string | null;
-        diff: unknown;
-        occurredAt: string;
-      };
-      const repo = queryRunner.manager.getRepository(AuditRecord);
-      await repo.save(
-        repo.create({
-          tableName: payload.tableName,
-          recordId: payload.recordId,
-          action: payload.action,
-          changedByAccountId: payload.changedByAccountId,
-          correlationId: payload.correlationId,
-          diff: payload.diff,
-          occurredAt: new Date(payload.occurredAt),
-        }),
-      );
-    } else {
+    const handler = OUTBOX_HANDLERS[locked.kind];
+    if (!handler) {
       throw new Error(`Unknown outbox event kind: ${locked.kind}`);
     }
+    await handler(queryRunner.manager, locked.payload);
 
     locked.status = 'Processed';
     locked.processedAt = new Date();

@@ -417,4 +417,22 @@ describe('seedRbacCatalog (integration)', () => {
     });
     expect(mapping).not.toBeNull();
   });
+
+  it('maps ssu.read to Billing/Accounts Staff, Hospital Admin, and Super Admin', async () => {
+    await seedRbacCatalog(ctx.dataSource);
+    const permission = await ctx.dataSource
+      .getRepository(Permission)
+      .findOneOrFail({ where: { name: 'ssu.read' } });
+    const mappings = await ctx.dataSource.getRepository(RolePermission).find({
+      where: { permissionId: permission.id },
+    });
+    const roles = await ctx.dataSource.getRepository(Role).find({
+      where: { id: In(mappings.map((m: RolePermission) => m.roleId)) },
+    });
+    expect(roles.map((r: Role) => r.name).sort()).toEqual([
+      'Billing/Accounts Staff',
+      'Hospital Admin',
+      'Super Admin',
+    ]);
+  });
 });

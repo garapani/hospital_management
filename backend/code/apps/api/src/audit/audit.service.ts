@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
-import { AuditRecord } from './entities/audit-record.entity.js';
+import { AuditRecord, type AuditAction } from './entities/audit-record.entity.js';
 import { Between, FindOptionsWhere } from 'typeorm';
 import { paginate, PaginatedResponseDto } from '@hospital/pagination';
 import { SearchAuditRecordsDto } from './dto/search-audit-records.dto.js';
@@ -9,7 +9,7 @@ export interface AuditRecordFilter {
   startDate?: Date;
   endDate?: Date;
   tableName?: string;
-  action?: 'create' | 'update' | 'delete';
+  action?: AuditAction;
   changedByAccountId?: string;
   recordId?: string;
   correlationId?: string;

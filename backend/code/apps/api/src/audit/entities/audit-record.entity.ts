@@ -1,6 +1,8 @@
 import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
 import { AuditExcludeEntity } from '@hospital/audit-emitter';
 
+export type AuditAction = 'create' | 'update' | 'delete' | 'read';
+
 @Entity('audit_records')
 @AuditExcludeEntity()
 export class AuditRecord {
@@ -14,7 +16,7 @@ export class AuditRecord {
   recordId!: string;
 
   @Column({ type: 'varchar', length: 20 })
-  action!: 'create' | 'update' | 'delete';
+  action!: AuditAction;
 
   @Column({ type: 'varchar', nullable: true })
   changedByAccountId!: string | null;

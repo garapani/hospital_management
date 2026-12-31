@@ -1,5 +1,6 @@
 import { IsOptional, IsString, IsEnum, IsInt, Min, Max, IsDateString } from 'class-validator';
 import { Type } from 'class-transformer';
+import type { AuditAction } from '../entities/audit-record.entity.js';
 
 export class SearchAuditRecordsDto {
   @IsOptional()
@@ -15,8 +16,8 @@ export class SearchAuditRecordsDto {
   tableName?: string;
 
   @IsOptional()
-  @IsEnum(['create', 'update', 'delete'])
-  action?: 'create' | 'update' | 'delete';
+  @IsEnum(['create', 'update', 'delete', 'read'])
+  action?: AuditAction;
 
   @IsOptional()
   @IsString()

@@ -86,4 +86,36 @@ describe('DirectoryController (integration)', () => {
 
     expect(response.status).toBe(401);
   });
+
+  it('rejects a patient portal token (accountType/patientId) with 403', async () => {
+    const patientToken = await signTestToken({
+      sub: 'portal-patient-user',
+      hospitalId: ctx.tenantId,
+      accountType: 'patient',
+      patientId,
+      roles: ['Patient'],
+    });
+
+    const response = await request(app.getHttpServer())
+      .post('/directory/resolve')
+      .set('Authorization', `Bearer ${patientToken}`)
+      .send({ patientIds: [patientId] });
+
+    expect(response.status).toBe(403);
+  });
+
+  it('rejects a token carrying the Patient role with 403', async () => {
+    const patientRoleToken = await signTestToken({
+      sub: 'patient-role-user',
+      hospitalId: ctx.tenantId,
+      roles: ['Patient'],
+    });
+
+    const response = await request(app.getHttpServer())
+      .post('/directory/resolve')
+      .set('Authorization', `Bearer ${patientRoleToken}`)
+      .send({ patientIds: [patientId] });
+
+    expect(response.status).toBe(403);
+  });
 });
