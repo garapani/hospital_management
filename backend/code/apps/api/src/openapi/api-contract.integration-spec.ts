@@ -1,0 +1,67 @@
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
+import { INestApplication } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { API_GLOBAL_PREFIX } from '@hospital/tenant-context';
+import { AppModule } from '../app/app.module.js';
+import { buildOpenApiDocument } from './openapi-document.js';
+import { checkApiContract, FrontendApiSource } from './api-contract.js';
+
+const FRONTEND_ROOT = resolve(process.cwd(), '../../../../frontend');
+const HAS_FRONTEND = existsSync(FRONTEND_ROOT);
+const SKIPPED_DIRECTORIES = new Set([
+  'node_modules',
+  'dist',
+  '.git',
+  'out-tsc',
+  '.angular',
+  '.nx',
+  'coverage',
+]);
+
+function findApiServiceFiles(root: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (SKIPPED_DIRECTORIES.has(entry.name)) continue;
+      files.push(...findApiServiceFiles(join(root, entry.name)));
+    } else if (entry.isFile() && entry.name.endsWith('-api.service.ts')) {
+      files.push(join(root, entry.name));
+    }
+  }
+  return files;
+}
+
+(HAS_FRONTEND ? describe : describe.skip)(
+  'OpenAPI contract (NestJS Swagger → frontend API services)',
+  () => {
+    let app: INestApplication;
+
+    beforeAll(async () => {
+      app = await NestFactory.create(AppModule, { logger: false });
+      app.setGlobalPrefix(API_GLOBAL_PREFIX);
+    });
+
+    afterAll(async () => {
+      await app.close();
+    });
+
+    it('every frontend API call matches a live Swagger operation', () => {
+      const document = buildOpenApiDocument(app as any);
+      const sources: FrontendApiSource[] = findApiServiceFiles(
+        FRONTEND_ROOT,
+      ).map((file) => ({
+        sourceFile: relative(FRONTEND_ROOT, file).split(sep).join('/'),
+        source: readFileSync(file, 'utf8'),
+      }));
+
+      const result = checkApiContract(
+        sources,
+        document,
+        `/${API_GLOBAL_PREFIX}`,
+      );
+      expect(result.violations).toEqual([]);
+      expect(result.callsChecked).toBeGreaterThan(0);
+    });
+  },
+);

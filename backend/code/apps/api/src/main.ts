@@ -7,8 +7,9 @@ import { AppModule } from './app/app.module.js';
 import { createApiValidationPipe } from './app/api-validation-pipe.js';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter.js';
 import { createSecurityHeadersMiddleware } from './common/middleware/security-headers.js';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { SwaggerModule } from '@nestjs/swagger';
 import { Logger as PinoLogger } from 'nestjs-pino';
+import { buildOpenApiDocument } from './openapi/openapi-document.js';
 
 // ESM has no ambient __dirname; assets/ is copied next to this compiled file
 // by NxAppWebpackPlugin's `assets: ['./src/assets']` (webpack.config.cjs).
@@ -46,13 +47,7 @@ async function bootstrap() {
 
   const swaggerEnabled = process.env['NODE_ENV'] !== 'production';
   if (swaggerEnabled) {
-    const config = new DocumentBuilder()
-      .setTitle('Vaidya')
-      .setDescription('Vaidya Hospital Management Solution — API reference')
-      .setVersion('1.0')
-      .addBearerAuth()
-      .build();
-    const document = SwaggerModule.createDocument(app as any, config);
+    const document = buildOpenApiDocument(app as any);
     SwaggerModule.setup('api/docs', app as any, document, {
       customSiteTitle: 'Vaidya API Docs',
       customfavIcon: join(__dirname, 'assets', 'favicon.ico'),
