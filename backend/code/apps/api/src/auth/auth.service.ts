@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { BadRequestException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import bcrypt from 'bcryptjs';
@@ -5,11 +6,13 @@ import { TenantContextService } from '@hospital/tenant-context';
 import { AccountsService } from '../accounts/accounts.service.js';
 import { PackagesService } from '../packages/packages.service.js';
 import { TenantsService } from '../tenants/tenants.service.js';
+import { RefreshTokenRevocationService } from './refresh-token-revocation.service.js';
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 const ACCESS_TOKEN_TTL = '15m';
 const REFRESH_TOKEN_TTL = '7d';
+const REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 export interface LoginInput {
   username: string;
@@ -35,6 +38,8 @@ interface RefreshTokenPayload {
   sub: string;
   hospitalId: string;
   type: 'access' | 'refresh';
+  jti?: string;
+  exp?: number;
 }
 
 @Injectable()
@@ -47,6 +52,7 @@ export class AuthService {
     private readonly tenantContext: TenantContextService,
     private readonly packagesService: PackagesService,
     private readonly tenantsService: TenantsService,
+    private readonly revocationService: RefreshTokenRevocationService,
   ) {}
 
   /**
@@ -156,7 +162,7 @@ export class AuthService {
 
     const accessToken = await this.jwtService.signAsync(payload, { expiresIn: ACCESS_TOKEN_TTL });
     const refreshToken = await this.jwtService.signAsync(
-      { sub: account.id, hospitalId, type: 'refresh' as const },
+      { sub: account.id, hospitalId, type: 'refresh' as const, jti: randomUUID() },
       { expiresIn: REFRESH_TOKEN_TTL },
     );
 
@@ -227,6 +233,10 @@ export class AuthService {
       return { invalidToken: true };
     }
 
+    if (payload.jti && (await this.revocationService.isRevoked(payload.jti))) {
+      return { invalidToken: true };
+    }
+
     // A purged tenant's schema/role are dropped (TenantsService.purgeTenant), so resolving the
     // account below fails inside runInTenantSchema's `SET LOCAL ROLE` with a raw "role does not
     // exist" Postgres error for a still-cryptographically-valid refresh token issued before the
@@ -287,15 +297,43 @@ export class AuthService {
     );
 
     const accessToken = await this.jwtService.signAsync(accessPayload, { expiresIn: ACCESS_TOKEN_TTL });
-    // Rotate: issue a new refresh token instead of letting the caller reuse the old one. This is
-    // stateless rotation only — there is no revocation store in this codebase, so the previous
-    // refresh token remains cryptographically valid until its own 7-day expiry rather than being
-    // immediately invalidated (see the design spec for why this is an accepted limitation).
+    // Rotate: revoke the previous refresh token's jti (for its remaining lifetime) and issue a
+    // new refresh token with a fresh jti so a rotated token cannot be replayed.
+    if (payload.jti) {
+      await this.revocationService.revoke(payload.jti, this.remainingTtlSeconds(payload));
+    }
     const newRefreshToken = await this.jwtService.signAsync(
-      { sub: found.account.id, hospitalId: payload.hospitalId, type: 'refresh' as const },
+      { sub: found.account.id, hospitalId: payload.hospitalId, type: 'refresh' as const, jti: randomUUID() },
       { expiresIn: REFRESH_TOKEN_TTL },
     );
     return { accessToken, refreshToken: newRefreshToken };
+  }
+
+  /**
+   * Idempotently revokes the supplied refresh token's `jti` for its remaining lifetime.
+   * Invalid, expired, or non-refresh tokens are silently accepted so logout never leaks token
+   * validity details or fails on repeated calls.
+   */
+  async logout(input: RefreshInput): Promise<void> {
+    let payload: RefreshTokenPayload;
+    try {
+      payload = await this.jwtService.verifyAsync<RefreshTokenPayload>(input.refreshToken);
+    } catch {
+      return;
+    }
+
+    if (payload.type !== 'refresh' || !payload.jti) {
+      return;
+    }
+
+    await this.revocationService.revoke(payload.jti, this.remainingTtlSeconds(payload));
+  }
+
+  private remainingTtlSeconds(payload: RefreshTokenPayload): number {
+    if (typeof payload.exp !== 'number') {
+      return REFRESH_TOKEN_TTL_SECONDS;
+    }
+    return Math.max(0, payload.exp - Math.floor(Date.now() / 1000));
   }
 
   private buildAccessPayload(

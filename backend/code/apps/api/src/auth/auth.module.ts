@@ -6,6 +6,7 @@ import { PackagesModule } from '../packages/packages.module.js';
 import { TenantsModule } from '../tenants/tenants.module.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
+import { RefreshTokenRevocationService } from './refresh-token-revocation.service.js';
 import { resolveJwtSecret } from './jwt-secret.js';
 
 @Module({
@@ -20,7 +21,7 @@ import { resolveJwtSecret } from './jwt-secret.js';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService],
-  exports: [AuthService],
+  providers: [AuthService, RefreshTokenRevocationService],
+  exports: [AuthService, RefreshTokenRevocationService],
 })
 export class AuthModule {}

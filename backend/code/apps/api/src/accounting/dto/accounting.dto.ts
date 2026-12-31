@@ -3,6 +3,7 @@ import {
   IsArray,
   IsDateString,
   IsIn,
+  IsISO8601,
   IsNumber,
   IsOptional,
   IsString,
@@ -87,4 +88,20 @@ export class ListJournalsQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsString()
   to?: string;
+}
+
+export class DateRangeQueryDto {
+  @IsOptional()
+  @IsISO8601()
+  from?: string;
+
+  @IsOptional()
+  @IsISO8601()
+  to?: string;
+}
+
+export class AsOfQueryDto {
+  @IsOptional()
+  @IsISO8601()
+  asOf?: string;
 }

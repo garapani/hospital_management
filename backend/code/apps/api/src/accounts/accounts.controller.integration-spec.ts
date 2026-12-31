@@ -224,6 +224,46 @@ describe('AccountsController (integration)', () => {
     expect(response.body.items.some((a: { username: string }) => a.username === 'ctrl.create.user')).toBe(true);
   });
 
+  it('rejects malformed limit/offset query params on GET /accounts with 400 and accepts valid values', async () => {
+    const badLimit = await request(app.getHttpServer())
+      .get('/accounts')
+      .query({ limit: 'abc' })
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(badLimit.status).toBe(400);
+
+    const badOffset = await request(app.getHttpServer())
+      .get('/accounts')
+      .query({ offset: 'xyz' })
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(badOffset.status).toBe(400);
+
+    const zeroLimit = await request(app.getHttpServer())
+      .get('/accounts')
+      .query({ limit: 0 })
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(zeroLimit.status).toBe(400);
+
+    const overMaxLimit = await request(app.getHttpServer())
+      .get('/accounts')
+      .query({ limit: 101 })
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(overMaxLimit.status).toBe(400);
+
+    const negativeOffset = await request(app.getHttpServer())
+      .get('/accounts')
+      .query({ offset: -1 })
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(negativeOffset.status).toBe(400);
+
+    const valid = await request(app.getHttpServer())
+      .get('/accounts')
+      .query({ limit: 2, offset: 0 })
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(valid.status).toBe(200);
+    expect(valid.body.items.length).toBeLessThanOrEqual(2);
+    expect(typeof valid.body.total).toBe('number');
+  });
+
   describe('GET /accounts/directory', () => {
     let directoryToken: string;
 

@@ -82,4 +82,12 @@ export class AuthController {
     res.status(HttpStatus.UNAUTHORIZED);
     return { message: 'Invalid or expired refresh token' };
   }
+
+  @Post('logout')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: AUTH_RATE_LIMIT, ttl: 60_000 } })
+  async logout(@Body() body: RefreshTokenDto) {
+    await this.authService.logout(body);
+    return { success: true };
+  }
 }

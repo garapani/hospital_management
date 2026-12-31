@@ -22,6 +22,7 @@ import { signTestToken } from '../testing/test-jwt.js';
 import { resolveJwtSecret } from '../auth/jwt-secret.js';
 import { PLATFORM_TENANT_ID } from '../tenants/platform-tenant.js';
 import { AuthService } from '../auth/auth.service.js';
+import { RefreshTokenRevocationService } from '../auth/refresh-token-revocation.service.js';
 import { PACKAGE_CATALOG, permissionAllowed } from './package-catalog.js';
 
 describe('SaaS packages (integration)', () => {
@@ -324,7 +325,14 @@ describe('SaaS packages (integration)', () => {
       );
 
       const jwtService = new JwtService({ secret: resolveJwtSecret() });
-      const authService = new AuthService(ctx.accountsService, jwtService, ctx.tenantContext, packagesService, tenantsService);
+      const authService = new AuthService(
+        ctx.accountsService,
+        jwtService,
+        ctx.tenantContext,
+        packagesService,
+        tenantsService,
+        new RefreshTokenRevocationService(),
+      );
 
       const loginBasic = await ctx.tenantContext.run({ tenantId: hospitalId, correlationId: 'pkg-login' }, () =>
         authService.login({ username: 'pkg.admin', password: 'pkg-password-123' }),

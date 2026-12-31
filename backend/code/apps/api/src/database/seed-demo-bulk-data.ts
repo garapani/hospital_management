@@ -332,7 +332,7 @@ async function runBulkSeed(app: INestApplicationContext): Promise<void> {
   // run or survived from an earlier interrupted one.
   for (let i = 0; i < visitInvoices.length; i++) {
     const invoice = visitInvoices[i];
-    if (invoice.status !== 'Unpaid' || invoice.paidAmount > 0) {
+    if (invoice.status !== 'Unpaid' || Number(invoice.paidAmount) > 0) {
       continue; // Already has a state applied (from this run or an earlier one) — don't reapply.
     }
     if (i < 3) {
@@ -340,26 +340,26 @@ async function runBulkSeed(app: INestApplicationContext): Promise<void> {
     } else if (i < 6) {
       // PartiallyPaid — half the total.
       await invoicesService.recordPayment(invoice.id, {
-        amount: Math.round((invoice.totalAmount / 2) * 100) / 100,
+        amount: Math.round((Number(invoice.totalAmount) / 2) * 100) / 100,
         paymentMode: 'Cash',
         receivedBy: DOCTOR_ID,
       });
     } else if (i < 8) {
       // Paid in full.
       await invoicesService.recordPayment(invoice.id, {
-        amount: invoice.totalAmount,
+        amount: Number(invoice.totalAmount),
         paymentMode: 'Card',
         receivedBy: DOCTOR_ID,
       });
     } else if (i === 8) {
       // Paid in full, then a partial return (credit note) — exercises the returns workflow.
       await invoicesService.recordPayment(invoice.id, {
-        amount: invoice.totalAmount,
+        amount: Number(invoice.totalAmount),
         paymentMode: 'UPI',
         receivedBy: DOCTOR_ID,
       });
       await invoicesService.createReturn(invoice.id, {
-        amount: Math.round(invoice.totalAmount * 0.2 * 100) / 100,
+        amount: Math.round(Number(invoice.totalAmount) * 0.2 * 100) / 100,
         reason: 'Overcharge correction (demo return)',
         returnedBy: DOCTOR_ID,
       });

@@ -168,8 +168,6 @@ export class PharmacyDispensingService {
       );
     }
 
-    const dispensingNumber = await this.dispensingNumberGenerator.generateNextDispensingNumber();
-
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       // Unlike an order-routed dispensing (naturally deduplicated by
       // UQ_pharmacy_dispensings_active_order_item on orderItemId), a walk-in sale has no order to
@@ -202,6 +200,8 @@ export class PharmacyDispensingService {
       if (recentDuplicate?.dispensedAt && Date.now() - recentDuplicate.dispensedAt.getTime() < 10_000) {
         return recentDuplicate;
       }
+
+      const dispensingNumber = await this.dispensingNumberGenerator.generateNextDispensingNumber('RX', manager);
 
       const dispensing = await dispensingRepository.save(
         dispensingRepository.create({

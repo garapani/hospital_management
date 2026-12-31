@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { EntityManager } from 'typeorm';
 import { TenantConnectionService } from './tenant-connection.service.js';
 
 const SAFE_TABLE_NAME = /^[a-z_]+$/;
@@ -13,14 +14,14 @@ const SAFE_TABLE_NAME = /^[a-z_]+$/;
 export class SequenceNumberGeneratorService {
   constructor(private readonly tenantConnection: TenantConnectionService) {}
 
-  async generateNext(sequenceTable: string, prefix: string): Promise<string> {
+  async generateNext(sequenceTable: string, prefix: string, manager?: EntityManager): Promise<string> {
     if (!SAFE_TABLE_NAME.test(sequenceTable)) {
       throw new Error(`Refusing to use unsafe sequence table name: ${sequenceTable}`);
     }
     const currentYear = new Date().getFullYear();
 
-    return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const result = await manager.query(
+    const runWithManager = async (mgr: EntityManager): Promise<string> => {
+      const result = await mgr.query(
         `
         INSERT INTO "${sequenceTable}" (prefix, year, "lastSequence")
         VALUES ($1, $2, 1)
@@ -34,6 +35,12 @@ export class SequenceNumberGeneratorService {
       const nextSeq = result[0].lastSequence as number;
       const paddedSeq = String(nextSeq).padStart(5, '0');
       return `${prefix}-${currentYear}-${paddedSeq}`;
-    });
+    };
+
+    if (manager) {
+      return runWithManager(manager);
+    }
+
+    return this.tenantConnection.runInTenantSchema(runWithManager);
   }
 }

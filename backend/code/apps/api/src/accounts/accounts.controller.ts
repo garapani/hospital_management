@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -19,6 +18,7 @@ import { AccountsService } from './accounts.service.js';
 import { CreateAccountDto, ChangeOwnPasswordDto, ResetPasswordDto } from './dto/create-account.dto.js';
 import { AssignRoleDto } from './dto/assign-role.dto.js';
 import { SetWardDto } from './dto/set-ward.dto.js';
+import { DirectoryQueryDto, ListAccountsQueryDto } from './dto/accounts-query.dto.js';
 
 const REQUIRED_PERMISSION = 'identity.accounts.manage';
 const DIRECTORY_PERMISSION = 'identity.accounts.directory';
@@ -72,18 +72,15 @@ export class AccountsController {
    */
   @Get('directory')
   @RequirePermission(DIRECTORY_PERMISSION)
-  async listDirectory(@Query('role') role?: string) {
-    if (!role) {
-      throw new BadRequestException('role query parameter is required');
-    }
-    return this.accountsService.listDirectory(role);
+  async listDirectory(@Query() query: DirectoryQueryDto) {
+    return this.accountsService.listDirectory(query.role);
   }
 
   @Get()
   @RequirePermission(REQUIRED_PERMISSION)
-  async list(@Query('limit') limit?: string, @Query('offset') offset?: string) {
-    const parsedLimit = limit && !isNaN(Number(limit)) ? Math.max(1, Math.min(100, Number(limit))) : 50;
-    const parsedOffset = offset && !isNaN(Number(offset)) ? Math.max(0, Number(offset)) : 0;
+  async list(@Query() query: ListAccountsQueryDto) {
+    const parsedLimit = query.limit ?? 50;
+    const parsedOffset = query.offset ?? 0;
     // { items, total } so the frontend can paginate server-side — a hospital with >100 staff
     // previously had no way to see past the first (uncapped-at-100) page (MVP module pass,
     // 2026-08-30; same shape as the reporting list endpoints).

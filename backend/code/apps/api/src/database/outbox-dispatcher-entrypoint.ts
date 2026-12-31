@@ -17,10 +17,13 @@ const POLL_INTERVAL_MS = Number(process.env['OUTBOX_POLL_INTERVAL_MS'] ?? 5000);
  * Pending-but-already-materialized (which would double-write on the next pass) or
  * Processed-but-never-materialized.
  */
-export async function processRow(dataSource: DataSource, row: OutboxEvent): Promise<void> {
+export async function processRow(dataSource: DataSource, row: OutboxEvent): Promise<boolean> {
   const queryRunner = dataSource.createQueryRunner();
   await queryRunner.connect();
   await queryRunner.startTransaction();
+  let failed = false;
+  let failedError: unknown;
+  let processed = false;
   try {
     // Re-read under a row lock: a second dispatcher instance (not how this ships today — one
     // `outbox-dispatcher` container — but cheap insurance) must never process the same row twice.
@@ -29,8 +32,7 @@ export async function processRow(dataSource: DataSource, row: OutboxEvent): Prom
       .findOne({ where: { id: row.id }, lock: { mode: 'pessimistic_write' } });
     if (!locked || locked.status !== 'Pending') {
       await queryRunner.rollbackTransaction();
-      await queryRunner.release();
-      return;
+      return false;
     }
 
     if (locked.kind === 'Reporting') {
@@ -79,51 +81,115 @@ export async function processRow(dataSource: DataSource, row: OutboxEvent): Prom
     locked.processedAt = new Date();
     await queryRunner.manager.getRepository(OutboxEvent).save(locked);
     await queryRunner.commitTransaction();
+    processed = true;
   } catch (error) {
-    await queryRunner.rollbackTransaction();
+    failed = true;
+    failedError = error;
+    try {
+      await queryRunner.rollbackTransaction();
+    } catch (rollbackError) {
+      console.error(
+        `outbox-dispatcher: rollback failed for row ${row.id}: ${
+          rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+        }`,
+      );
+    }
+  } finally {
     await queryRunner.release();
+  }
+
+  if (failed) {
     // Attempt/failure bookkeeping happens on the main pool, after this queryRunner's own
     // connection is released back to it — reusing a connection for a second query before its
     // first one has fully finished releasing is what the "client is already executing a query"
     // warning flags, not just a cosmetic issue: it risks the two queries interleaving on state
     // that isn't actually safe to share.
-    const attempts = row.attempts + 1;
-    const lastError = error instanceof Error ? error.message : String(error);
-    await dataSource.getRepository(OutboxEvent).update(row.id, {
-      attempts,
-      lastError,
-      status: attempts >= MAX_ATTEMPTS ? 'Failed' : 'Pending',
-    });
+    const lastError = failedError instanceof Error ? failedError.message : String(failedError);
+    const [updatedRows] = (await dataSource.query(
+      `UPDATE outbox_events
+       SET attempts = attempts + 1,
+           "lastError" = $2,
+           status = CASE WHEN attempts + 1 >= $3 THEN 'Failed' ELSE 'Pending' END
+       WHERE id = $1
+       RETURNING attempts`,
+      [row.id, lastError, MAX_ATTEMPTS],
+    )) as [Array<{ attempts: number }>, number];
+    const attempts = updatedRows[0]?.attempts ?? row.attempts + 1;
     console.error(`outbox-dispatcher: row ${row.id} (${row.kind}) failed (attempt ${attempts}): ${lastError}`);
+    return false;
+  }
+
+  return processed;
+}
+
+const tenantDataSources = new Map<string, DataSource>();
+
+async function getOrCreateTenantDataSource(schemaName: string): Promise<DataSource> {
+  const existing = tenantDataSources.get(schemaName);
+  if (existing?.isInitialized) {
+    return existing;
+  }
+  if (existing) {
+    tenantDataSources.delete(schemaName);
+  }
+  const dataSource = createOutboxDispatchDataSource(schemaName);
+  await dataSource.initialize();
+  tenantDataSources.set(schemaName, dataSource);
+  return dataSource;
+}
+
+export async function evictTenantDataSource(schemaName: string): Promise<void> {
+  const existing = tenantDataSources.get(schemaName);
+  if (!existing) {
     return;
   }
-  await queryRunner.release();
+  tenantDataSources.delete(schemaName);
+  if (existing.isInitialized) {
+    await existing.destroy();
+  }
+}
+
+export async function destroyAllTenantDataSources(): Promise<void> {
+  const entries = Array.from(tenantDataSources.entries());
+  tenantDataSources.clear();
+  for (const [schemaName, dataSource] of entries) {
+    try {
+      if (dataSource.isInitialized) {
+        await dataSource.destroy();
+      }
+    } catch (error) {
+      console.error(
+        `outbox-dispatcher: failed to destroy DataSource for ${schemaName}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
 }
 
 /** Exported for tests: drains one tenant schema's pending outbox rows synchronously, so a spec
  *  can assert on the materialized reporting_events/audit_records row instead of polling. */
 export async function dispatchTenant(schemaName: string): Promise<number> {
-  const dataSource = createOutboxDispatchDataSource(schemaName);
-  await dataSource.initialize();
-  try {
-    const [{ current_schema: currentSchema }]: { current_schema: string | null }[] =
-      await dataSource.query('SELECT current_schema()');
-    if (currentSchema !== schemaName) {
-      return 0; // Purged/dropped since the registry snapshot — nothing to do.
-    }
-
-    const pending = await dataSource.getRepository(OutboxEvent).find({
-      where: { status: 'Pending' },
-      order: { createdAt: 'ASC' },
-      take: BATCH_SIZE,
-    });
-    for (const row of pending) {
-      await processRow(dataSource, row);
-    }
-    return pending.length;
-  } finally {
-    await dataSource.destroy();
+  const dataSource = await getOrCreateTenantDataSource(schemaName);
+  const [{ current_schema: currentSchema }]: { current_schema: string | null }[] =
+    await dataSource.query('SELECT current_schema()');
+  if (currentSchema !== schemaName) {
+    await evictTenantDataSource(schemaName);
+    return 0; // Purged/dropped since the registry snapshot — nothing to do.
   }
+
+  const pending = await dataSource.getRepository(OutboxEvent).find({
+    where: { status: 'Pending' },
+    order: { createdAt: 'ASC' },
+    take: BATCH_SIZE,
+  });
+  let processedCount = 0;
+  for (const row of pending) {
+    if (await processRow(dataSource, row)) {
+      processedCount += 1;
+    }
+  }
+  return processedCount;
 }
 
 export async function dispatchOnce(): Promise<void> {
@@ -141,14 +207,23 @@ export async function dispatchOnce(): Promise<void> {
     await registryDataSource.destroy();
   }
 
+  const activeSchemas = new Set<string>();
   let totalProcessed = 0;
   for (const tenant of tenants) {
     const schemaName = `tenant_${tenant.hospitalId}`;
     if (tenant.status === 'purged' || !existingSchemas.has(schemaName)) {
       continue;
     }
+    activeSchemas.add(schemaName);
     totalProcessed += await dispatchTenant(schemaName);
   }
+
+  for (const cachedSchema of Array.from(tenantDataSources.keys())) {
+    if (!activeSchemas.has(cachedSchema)) {
+      await evictTenantDataSource(cachedSchema);
+    }
+  }
+
   if (totalProcessed > 0) {
     console.log(`outbox-dispatcher: processed ${totalProcessed} outbox row(s) across ${tenants.length} tenant(s).`);
   }
@@ -156,17 +231,51 @@ export async function dispatchOnce(): Promise<void> {
 
 async function main(): Promise<void> {
   console.log(`outbox-dispatcher started. Polling every ${POLL_INTERVAL_MS}ms, batch size ${BATCH_SIZE}, max ${MAX_ATTEMPTS} attempts.`);
-  // Runs forever (this is the container's whole process) — a failure in one poll cycle (e.g. a
-  // transient DB connectivity blip while enumerating tenants) is logged and retried next cycle,
-  // never crashes the container, matching backup-cron-entrypoint.sh's precedent for a long-running
-  // scheduled service.
-  for (;;) {
-    try {
-      await dispatchOnce();
-    } catch (error) {
-      console.error(`outbox-dispatcher: poll cycle failed: ${error instanceof Error ? error.message : String(error)}`);
+  let running = true;
+  let sleepResolve: (() => void) | null = null;
+  let sleepTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const stop = (signal: string) => {
+    if (!running) {
+      return;
     }
-    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+    running = false;
+    console.log(`outbox-dispatcher received ${signal}; shutting down gracefully.`);
+    if (sleepTimer) {
+      clearTimeout(sleepTimer);
+      sleepTimer = null;
+    }
+    sleepResolve?.();
+  };
+
+  process.on('SIGINT', () => stop('SIGINT'));
+  process.on('SIGTERM', () => stop('SIGTERM'));
+
+  try {
+    // Runs forever (this is the container's whole process) — a failure in one poll cycle (e.g. a
+    // transient DB connectivity blip while enumerating tenants) is logged and retried next cycle,
+    // never crashes the container, matching backup-cron-entrypoint.sh's precedent for a long-running
+    // scheduled service.
+    while (running) {
+      try {
+        await dispatchOnce();
+      } catch (error) {
+        console.error(`outbox-dispatcher: poll cycle failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (!running) {
+        break;
+      }
+      await new Promise<void>((resolve) => {
+        sleepResolve = resolve;
+        sleepTimer = setTimeout(() => {
+          sleepResolve = null;
+          sleepTimer = null;
+          resolve();
+        }, POLL_INTERVAL_MS);
+      });
+    }
+  } finally {
+    await destroyAllTenantDataSources();
   }
 }
 

@@ -1,6 +1,7 @@
 import { JwtService } from '@nestjs/jwt';
 import { ObjectStorageService } from '@hospital/object-storage';
 import { AuthService } from './auth.service.js';
+import { RefreshTokenRevocationService } from './refresh-token-revocation.service.js';
 import { PackagesService } from '../packages/packages.service.js';
 import { TenantsService } from '../tenants/tenants.service.js';
 import { TenantProvisioningService } from '../database/tenant-provisioning.service.js';
@@ -34,6 +35,7 @@ describe('AuthService (integration)', () => {
       ctx.tenantContext,
       packagesService,
       tenantsService,
+      new RefreshTokenRevocationService(),
     );
 
     await ctx.dataSource.query(`DELETE FROM tenants WHERE "hospitalId" = 'test_auth_purge_refresh'`);

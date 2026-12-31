@@ -1,10 +1,11 @@
-import { Controller, Get, Post, Put, Body, Param, Query, HttpCode, HttpStatus, UseGuards, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Put, Body, Param, Query, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
 import { RequirePermission, PermissionGuard } from '@hospital/auth-guards';
 import { AppointmentsService } from './appointments.service.js';
 import { CreateAppointmentDto } from './dto/create-appointment.dto.js';
 import { UpdateAppointmentDto } from './dto/update-appointment.dto.js';
 import { SearchAppointmentsDto } from './dto/search-appointments.dto.js';
 import { CancelAppointmentDto } from './dto/cancel-appointment.dto.js';
+import { ScheduleQueryDto } from './dto/schedule-query.dto.js';
 
 @Controller('appointments')
 @UseGuards(PermissionGuard)
@@ -65,19 +66,13 @@ export class AppointmentsController {
 
   @Get('doctors/:doctorId/schedule')
   @RequirePermission('appointment.read')
-  async getDoctorSchedule(@Param('doctorId') doctorId: string, @Query('date') date: string) {
-    if (!date) {
-      throw new BadRequestException('date query parameter is required');
-    }
-    return this.appointmentsService.getDoctorSchedule(doctorId, date);
+  async getDoctorSchedule(@Param('doctorId') doctorId: string, @Query() query: ScheduleQueryDto) {
+    return this.appointmentsService.getDoctorSchedule(doctorId, query.date);
   }
 
   @Get('departments/:departmentId/schedule')
   @RequirePermission('appointment.read')
-  async getDepartmentSchedule(@Param('departmentId') departmentId: string, @Query('date') date: string) {
-    if (!date) {
-      throw new BadRequestException('date query parameter is required');
-    }
-    return this.appointmentsService.getDepartmentSchedule(departmentId, date);
+  async getDepartmentSchedule(@Param('departmentId') departmentId: string, @Query() query: ScheduleQueryDto) {
+    return this.appointmentsService.getDepartmentSchedule(departmentId, query.date);
   }
 }

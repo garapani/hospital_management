@@ -446,4 +446,56 @@ describe('AppointmentsController (e2e)', () => {
     expect(res.body.id).toBeDefined();
     expect((res.body as Record<string, unknown>).extraFieldThatShouldBeStripped).toBeUndefined();
   });
+
+  describe('schedule query DTO validation', () => {
+    const doctorId = '11111111-1111-1111-1111-111111111111';
+    const departmentId = '22222222-2222-2222-2222-222222222222';
+
+    it('returns 400 when date query param is missing on doctor schedule', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/appointments/doctors/${doctorId}/schedule`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('x-tenant-id', ctx.tenantId);
+
+      expect(res.status).toBe(HttpStatus.BAD_REQUEST);
+    });
+
+    it('returns 400 when date query param is malformed on doctor schedule', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/appointments/doctors/${doctorId}/schedule`)
+        .query({ date: 'not-a-date' })
+        .set('Authorization', `Bearer ${token}`)
+        .set('x-tenant-id', ctx.tenantId);
+
+      expect(res.status).toBe(HttpStatus.BAD_REQUEST);
+    });
+
+    it('returns 200 for a valid ISO date on doctor schedule', async () => {
+      const res = await request(app.getHttpServer())
+        .get(`/appointments/doctors/${doctorId}/schedule`)
+        .query({ date: '2026-08-20' })
+        .set('Authorization', `Bearer ${token}`)
+        .set('x-tenant-id', ctx.tenantId);
+
+      expect(res.status).toBe(HttpStatus.OK);
+      expect(res.body).toHaveProperty('available');
+      expect(res.body).toHaveProperty('bookedSlots');
+      expect(res.body).toHaveProperty('totalSlots');
+    });
+
+    it('returns 400 when date query param is missing or malformed on department schedule', async () => {
+      const missing = await request(app.getHttpServer())
+        .get(`/appointments/departments/${departmentId}/schedule`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('x-tenant-id', ctx.tenantId);
+      expect(missing.status).toBe(HttpStatus.BAD_REQUEST);
+
+      const malformed = await request(app.getHttpServer())
+        .get(`/appointments/departments/${departmentId}/schedule`)
+        .query({ date: '2026-99-99' })
+        .set('Authorization', `Bearer ${token}`)
+        .set('x-tenant-id', ctx.tenantId);
+      expect(malformed.status).toBe(HttpStatus.BAD_REQUEST);
+    });
+  });
 });
