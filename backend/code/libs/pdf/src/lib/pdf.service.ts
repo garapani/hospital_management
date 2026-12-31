@@ -1,6 +1,3 @@
-// Pull the local pdfmake ambient declarations (pdfmake.d.ts) into this program — the package
-// ships no types and nothing else references the shim file directly.
-/// <reference path="./pdfmake.d.ts" />
 import { Injectable } from '@nestjs/common';
 import type { TDocumentDefinitions } from 'pdfmake/interfaces';
 import pdfMake from 'pdfmake/build/pdfmake.js';
