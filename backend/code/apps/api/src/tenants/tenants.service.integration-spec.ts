@@ -28,7 +28,9 @@ describe('TenantsService (integration)', () => {
         // ignore drop errors during test cleanup
       }
     }
-    await ctx.dataSource.query(`DELETE FROM tenants WHERE "hospitalId" LIKE 'test_tenant_svc_%'`);
+    await ctx.dataSource.query(
+      `DELETE FROM tenants WHERE "hospitalId" LIKE 'test_tenant_svc_%'`,
+    );
   }
 
   beforeAll(async () => {
@@ -70,19 +72,27 @@ describe('TenantsService (integration)', () => {
     });
 
     await expect(
-      tenantsService.provisionTenant({ hospitalId: 'test_tenant_svc_dup', hospitalName: 'Dup Hospital Again' }),
+      tenantsService.provisionTenant({
+        hospitalId: 'test_tenant_svc_dup',
+        hospitalName: 'Dup Hospital Again',
+      }),
     ).rejects.toThrow(ConflictException);
   });
 
   it('rejects an unsafe hospitalId format', async () => {
     await expect(
-      tenantsService.provisionTenant({ hospitalId: 'Not Safe!', hospitalName: 'Bad Id Hospital' }),
+      tenantsService.provisionTenant({
+        hospitalId: 'Not Safe!',
+        hospitalName: 'Bad Id Hospital',
+      }),
     ).rejects.toThrow();
   });
 
   it('2.23: a provisioning failure partway through leaves no orphaned registry row, and retry succeeds', async () => {
     const hospitalId = 'test_tenant_svc_provision_fail';
-    const [nurseRole] = await ctx.dataSource.query(`SELECT id FROM roles WHERE name = 'Nurse'`);
+    const [nurseRole] = await ctx.dataSource.query(
+      `SELECT id FROM roles WHERE name = 'Nurse'`,
+    );
 
     // Enabling only "Nurse" (never "Hospital Admin") forces createBootstrapAdmin's unconditional
     // "Hospital Admin" role assignment to fail its role-membership check — reliably failing
@@ -111,7 +121,7 @@ describe('TenantsService (integration)', () => {
     expect(retried.status).toBe('active');
   });
 
-  it('a losing concurrent provisioning race does not delete the winner\'s tenant', async () => {
+  it("a losing concurrent provisioning race does not delete the winner's tenant", async () => {
     // Regression test for the P1 in code-review-findings-2026-08-25.md: the existence check above
     // is a plain SELECT, not a lock, so two concurrent provisionTenant() calls for the same
     // hospitalId can both pass it before either commits its insert — simulated here
@@ -137,10 +147,15 @@ describe('TenantsService (integration)', () => {
       }),
     );
 
-    const findOneSpy = jest.spyOn(repository, 'findOne').mockResolvedValueOnce(null);
+    const findOneSpy = jest
+      .spyOn(repository, 'findOne')
+      .mockResolvedValueOnce(null);
     try {
       await expect(
-        tenantsService.provisionTenant({ hospitalId, hospitalName: 'Loser Hospital' }),
+        tenantsService.provisionTenant({
+          hospitalId,
+          hospitalName: 'Loser Hospital',
+        }),
       ).rejects.toThrow(ConflictException);
     } finally {
       findOneSpy.mockRestore();
@@ -157,11 +172,18 @@ describe('TenantsService (integration)', () => {
       hospitalName: 'List Hospital',
     });
 
-    // limit: 100, not the default 20 — this spec file provisions many tenants across its own
-    // `it()` blocks in the same shared DB, ordered createdAt ASC, so the default page 1 can miss
-    // a tenant created late in the run.
-    const tenants = (await tenantsService.listTenants({ limit: 100 })).data;
-    expect(tenants.some((t) => t.hospitalId === 'test_tenant_svc_list')).toBe(true);
+    // The full suite shares this platform DB with other spec files, and listTenants orders by
+    // createdAt ASC with the page size capped at 100 — so a just-created tenant can sit beyond
+    // page 1 once concurrent runs push the total past 100. Walk from the last page backwards:
+    // new test tenants append at the end.
+    const firstPage = await tenantsService.listTenants({ limit: 100 });
+    let found = false;
+    for (let page = firstPage.meta.totalPages; page >= 1 && !found; page -= 1) {
+      const tenants = (await tenantsService.listTenants({ limit: 100, page }))
+        .data;
+      found = tenants.some((t) => t.hospitalId === 'test_tenant_svc_list');
+    }
+    expect(found).toBe(true);
   });
 
   it('gets a single tenant by hospitalId, or null if unknown', async () => {
@@ -173,7 +195,9 @@ describe('TenantsService (integration)', () => {
     const found = await tenantsService.getTenant('test_tenant_svc_get');
     expect(found?.hospitalName).toBe('Get Hospital');
 
-    const missing = await tenantsService.getTenant('test_tenant_svc_nonexistent');
+    const missing = await tenantsService.getTenant(
+      'test_tenant_svc_nonexistent',
+    );
     expect(missing).toBeNull();
   });
 
@@ -183,7 +207,9 @@ describe('TenantsService (integration)', () => {
       hospitalName: 'Suspend Hospital',
     });
 
-    const suspended = await tenantsService.suspendTenant('test_tenant_svc_suspend');
+    const suspended = await tenantsService.suspendTenant(
+      'test_tenant_svc_suspend',
+    );
     expect(suspended.status).toBe('suspended');
     expect(suspended.suspendedAt).not.toBeNull();
   });
@@ -195,7 +221,9 @@ describe('TenantsService (integration)', () => {
     });
     await tenantsService.suspendTenant('test_tenant_svc_suspend_twice');
 
-    const secondSuspend = await tenantsService.suspendTenant('test_tenant_svc_suspend_twice');
+    const secondSuspend = await tenantsService.suspendTenant(
+      'test_tenant_svc_suspend_twice',
+    );
     expect(secondSuspend.status).toBe('suspended');
   });
 
@@ -206,18 +234,20 @@ describe('TenantsService (integration)', () => {
     });
     await tenantsService.suspendTenant('test_tenant_svc_reactivate');
 
-    const reactivated = await tenantsService.reactivateTenant('test_tenant_svc_reactivate');
+    const reactivated = await tenantsService.reactivateTenant(
+      'test_tenant_svc_reactivate',
+    );
     expect(reactivated.status).toBe('active');
     expect(reactivated.activatedAt).not.toBeNull();
   });
 
   it('suspend/reactivate on an unknown hospitalId throws NotFoundException', async () => {
-    await expect(tenantsService.suspendTenant('test_tenant_svc_nonexistent')).rejects.toThrow(
-      NotFoundException,
-    );
-    await expect(tenantsService.reactivateTenant('test_tenant_svc_nonexistent')).rejects.toThrow(
-      NotFoundException,
-    );
+    await expect(
+      tenantsService.suspendTenant('test_tenant_svc_nonexistent'),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      tenantsService.reactivateTenant('test_tenant_svc_nonexistent'),
+    ).rejects.toThrow(NotFoundException);
   });
 
   describe('actor fields derive from the authenticated principal, never the caller-supplied value', () => {
@@ -228,7 +258,11 @@ describe('TenantsService (integration)', () => {
 
     function withActor<T>(work: () => Promise<T>): Promise<T> {
       return ctx.tenantContext.run(
-        { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'actor-test' },
+        {
+          tenantId: ctx.tenantId,
+          accountId: AUTHENTICATED_ACCOUNT,
+          correlationId: 'actor-test',
+        },
         work,
       );
     }
@@ -250,28 +284,44 @@ describe('TenantsService (integration)', () => {
   describe('assertValidHospitalTenant', () => {
     it('rejects the platform tenant', async () => {
       // Import PLATFORM_TENANT_ID at the top of the file
-      await expect(tenantsService.assertValidHospitalTenant('__platform')).rejects.toThrow(/reserved system tenant/);
+      await expect(
+        tenantsService.assertValidHospitalTenant('__platform'),
+      ).rejects.toThrow(/reserved system tenant/);
     });
 
     it('rejects an unknown tenant with a 404', async () => {
-      await expect(tenantsService.assertValidHospitalTenant('test_tenant_svc_unknown')).rejects.toThrow(NotFoundException);
+      await expect(
+        tenantsService.assertValidHospitalTenant('test_tenant_svc_unknown'),
+      ).rejects.toThrow(NotFoundException);
     });
 
     it('rejects a tenant whose status is not in the allowed list', async () => {
-      await tenantsService.provisionTenant({ hospitalId: 'test_tenant_svc_status_fail', hospitalName: 'Fail Hospital' });
+      await tenantsService.provisionTenant({
+        hospitalId: 'test_tenant_svc_status_fail',
+        hospitalName: 'Fail Hospital',
+      });
       await tenantsService.archiveTenant('test_tenant_svc_status_fail');
 
       await expect(
-        tenantsService.assertValidHospitalTenant('test_tenant_svc_status_fail', ['active', 'suspended'])
+        tenantsService.assertValidHospitalTenant(
+          'test_tenant_svc_status_fail',
+          ['active', 'suspended'],
+        ),
       ).rejects.toThrow(/must have status active, suspended/);
     });
 
     it('allows a tenant with a valid status', async () => {
       const hospitalId = 'test_tenant_svc_status_ok';
-      await tenantsService.provisionTenant({ hospitalId, hospitalName: 'Ok Hospital' });
+      await tenantsService.provisionTenant({
+        hospitalId,
+        hospitalName: 'Ok Hospital',
+      });
       const suspended = await tenantsService.suspendTenant(hospitalId);
 
-      const resolved = await tenantsService.assertValidHospitalTenant(hospitalId, ['active', 'suspended']);
+      const resolved = await tenantsService.assertValidHospitalTenant(
+        hospitalId,
+        ['active', 'suspended'],
+      );
       expect(resolved.hospitalId).toEqual(suspended.hospitalId);
     });
   });
@@ -293,7 +343,10 @@ describe('TenantsService (integration)', () => {
 
     it('drops the schema/role and registry row, but preserves subscription billing history (migration 0055)', async () => {
       const hospitalId = 'test_tenant_svc_purge_ok';
-      await tenantsService.provisionTenant({ hospitalId, hospitalName: 'Purge Ok Hospital' });
+      await tenantsService.provisionTenant({
+        hospitalId,
+        hospitalName: 'Purge Ok Hospital',
+      });
       await tenantsService.archiveTenant(hospitalId);
 
       // Simulates a subscription/subscription_invoice row this tenant accrued while active —
@@ -334,7 +387,10 @@ describe('TenantsService (integration)', () => {
 
     it('soft-removes the tenant_branding row so a purged tenant stops appearing in public branding lookups', async () => {
       const hospitalId = 'test_tenant_svc_purge_branding';
-      await tenantsService.provisionTenant({ hospitalId, hospitalName: 'Purge Branding Hospital' });
+      await tenantsService.provisionTenant({
+        hospitalId,
+        hospitalName: 'Purge Branding Hospital',
+      });
       await tenantsService.archiveTenant(hospitalId);
 
       await ctx.dataSource.query(
@@ -350,7 +406,9 @@ describe('TenantsService (integration)', () => {
       // PlatformBrandingService.getPublicBranding relies on. Asserted directly against the
       // repository here (not via PlatformBrandingService, which this spec doesn't wire up) to
       // prove the row is genuinely excluded from a normal query, not just marked in some other way.
-      const found = await ctx.dataSource.getRepository(TenantBranding).findOne({ where: { tenantId: hospitalId } });
+      const found = await ctx.dataSource
+        .getRepository(TenantBranding)
+        .findOne({ where: { tenantId: hospitalId } });
       expect(found).toBeNull();
 
       const [rawRow] = await ctx.dataSource.query(
@@ -362,7 +420,10 @@ describe('TenantsService (integration)', () => {
 
     it('2.28: blocks reprovisioning a purged hospitalId outright, and billing history stays attributed to it', async () => {
       const hospitalId = 'test_tenant_svc_purge_reuse';
-      await tenantsService.provisionTenant({ hospitalId, hospitalName: 'Purge Reuse Hospital' });
+      await tenantsService.provisionTenant({
+        hospitalId,
+        hospitalName: 'Purge Reuse Hospital',
+      });
       await ctx.dataSource.query(
         `INSERT INTO subscriptions ("tenantId", "packageCode", "billingCycle", "pricePerCycle",
                                      "currentPeriodStart", "currentPeriodEnd")
@@ -377,7 +438,10 @@ describe('TenantsService (integration)', () => {
       // outright), so a subsequent tenant can never inherit or get its billing views polluted by
       // the previous, purged tenant's history under the same id.
       await expect(
-        tenantsService.provisionTenant({ hospitalId, hospitalName: 'Reused Id Hospital' }),
+        tenantsService.provisionTenant({
+          hospitalId,
+          hospitalName: 'Reused Id Hospital',
+        }),
       ).rejects.toThrow(/already exists/);
 
       const [survivingSubscription] = await ctx.dataSource.query(
@@ -390,15 +454,22 @@ describe('TenantsService (integration)', () => {
     it('a DROP ROLE failure no longer rolls back the purge (the role drops post-commit, best-effort)', async () => {
       const hospitalId = 'test_tenant_svc_purge_fail';
       const roleName = `tenant_${hospitalId}`;
-      await tenantsService.provisionTenant({ hospitalId, hospitalName: 'Purge Fail Hospital' });
+      await tenantsService.provisionTenant({
+        hospitalId,
+        hospitalName: 'Purge Fail Hospital',
+      });
       await tenantsService.archiveTenant(hospitalId);
 
       // Forces a real DROP ROLE failure (role owns an object outside its own schema, so Postgres
       // refuses to drop it). With the fix, DROP ROLE runs AFTER the purge transaction commits,
       // best-effort — a lingering session or ownership block must never roll back the whole purge
       // (that was the P3: every retry hit the same block with the purge making no progress).
-      await ctx.dataSource.query(`CREATE TABLE public.purge_fail_dummy (id int)`);
-      await ctx.dataSource.query(`ALTER TABLE public.purge_fail_dummy OWNER TO "${roleName}"`);
+      await ctx.dataSource.query(
+        `CREATE TABLE public.purge_fail_dummy (id int)`,
+      );
+      await ctx.dataSource.query(
+        `ALTER TABLE public.purge_fail_dummy OWNER TO "${roleName}"`,
+      );
 
       try {
         // The purge itself succeeds — schema dropped, registry row purged — despite the blocked
@@ -419,8 +490,12 @@ describe('TenantsService (integration)', () => {
         expect(schemaRow).toBeUndefined();
       } finally {
         // Releasing the dummy table's ownership lets the leftover role be dropped too.
-        await ctx.dataSource.query(`DROP TABLE IF EXISTS public.purge_fail_dummy`);
-        await ctx.dataSource.query(`DROP ROLE IF EXISTS "${roleName}"`).catch(() => undefined);
+        await ctx.dataSource.query(
+          `DROP TABLE IF EXISTS public.purge_fail_dummy`,
+        );
+        await ctx.dataSource
+          .query(`DROP ROLE IF EXISTS "${roleName}"`)
+          .catch(() => undefined);
       }
     });
   });
