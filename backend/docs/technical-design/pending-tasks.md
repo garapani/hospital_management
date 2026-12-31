@@ -811,7 +811,10 @@ Work the steps in order; each entry's acceptance criteria are the handoff contra
 turns out to need a product decision, stop and escalate to the Tech Lead rather than deciding it
 inside the task.
 
-- [ ] **7.1 Green baseline (gate).** No new features until every check below passes on `main`.
+- [x] **7.1 Green baseline (gate).** **Resolved (2026-12-31):** every check below passes on
+  local/fresh-install equivalents (critic-audited); **caveat:** no GitHub Actions run has observed
+  them yet because the commits are unpushed — confirm both workflows' first green runs after
+  push. No new features until this gate is green.
   Known red signals at definition time: the backend `platform-branding` suite is MinIO-dependent
   while backend CI has no MinIO service; frontend Nx typecheck is blocked by stale project
   references (`nx sync`); existing lint failures; and the recent frontend patient-detail markup
@@ -821,7 +824,7 @@ inside the task.
   from the repo root, so backend CI has not been running at all; and frontend CI failed at
   `actions/setup-node` because it used `npm ci` against a pnpm-only repo, so no frontend check
   had run in CI since at least 2026-09-03. Both workflows are part of this gate.
-  - [ ] **Backend CI MinIO service + workflow discovery.** Put the backend workflow at the
+  - [x] **Backend CI MinIO service + workflow discovery.** **Done (2026-12-31).** Put the backend workflow at the
         repository root (`.github/workflows/backend-ci.yml`, this repo's root) with
         `working-directory: backend/code` and the correct `package_json_file` /
         `cache-dependency-path` inputs, and start MinIO with the matching `OBJECT_STORAGE_*` env
@@ -833,24 +836,41 @@ inside the task.
         `dappros/minio` mirror of the same release (`RELEASE.2025-09-07T16-13-09Z`) started via a
         plain `docker run` step (`server /data --console-address :9001`, port 9000) rather than
         `services.*.command`, whose runner support is flag-gated. Dev/prod image replacement is
-        tracked separately in 7.6.
-  - [ ] **Frontend CI workflow repair.** Replace the broken `npm ci`/Nx Cloud workflow with a
+        tracked separately in 7.6. Commits: `3c08d2f` (root workflow + MinIO) and `ec40926`
+        (corrected flag-gating comment). Local evidence: `platform-branding` 17/17 with the
+        CI-equivalent MinIO env (2 tests fail when storage is unreachable, so the dependency is
+        real); full `api:test` 145 passed/1 skipped suites, 1249 passed/1 skipped tests;
+        typecheck/lint/format/`api:openapi-contract` green. **Caveat:** remote Actions run not
+        yet observed (unpushed).
+  - [x] **Frontend CI workflow repair.** **Done (`b17a1ef`).** Replace the broken `npm ci`/Nx Cloud workflow with a
         pnpm workflow (`pnpm/action-setup`, pnpm cache/lockfile, `pnpm install --frozen-lockfile`,
         `pnpm exec nx`) that runs sync check, format check, lint, tests, typecheck, and
         `staff-console:build`; drop Nx Cloud `start-ci-run`/`record`/`fix-ci` (not connected) and
         document why e2e and the deferred patient-portal build are not in the gate. Acceptance:
         workflow YAML is valid and the equivalent local commands pass.
-  - [ ] **Frontend Nx sync + typecheck.** Remove the stale `libs/auth` / `libs/api-client`
+        Fresh-clone real `pnpm install --frozen-lockfile` reproduction of every CI step passed
+        (sync check, format, lint, 115 suites/984 tests, typecheck, staff-console build).
+  - [x] **Frontend Nx sync + typecheck.** **Done (`cd0319a`, `220e3c8`).** Remove the stale `libs/auth` / `libs/api-client`
         references from both `apps/patient-portal/tsconfig.app.json` and
         `apps/staff-console/tsconfig.app.json`, commit the resulting tsconfig changes, and get
         `staff-console:typecheck` (and the workspace `typecheck`) green. The root `tsconfig.json`
         does not add references to the non-composite app projects. Acceptance: `nx sync --check`
         and `typecheck` both exit 0 **from a fresh clone** (a warmed `.nx` workspace can hide a
-        stale tsconfig).
-  - [ ] **Existing lint failures.** Fix the lint failures currently present in both repos
+        stale tsconfig). `apps/staff-console/tsconfig.app.json` additionally uses Nx's
+        `nx.sync.ignoredDependencies: ["auth", "api-client"]` so generated references stay empty
+        while the project graph edges remain; the libs are compiled via direct `include`.
+        Fresh-clone (real pnpm install) `nx sync --check`/`nx sync` are idempotent and typecheck
+        is green; the symlink-node_modules setup also passes with `220e3c8`.
+  - [x] **Existing lint failures.** **Done (`168c6a6`, `c5fb887`, `1bcc910`; frontend `118ae1b`).** Fix the lint failures currently present in both repos
         (backend `api:lint`, frontend `staff-console:lint`/workspace `lint`) without suppressions
         that hide new violations. Acceptance: lint green in both repos.
-  - [ ] **Restore patient-detail accessibility.** In
+        Evidence: 12 boundary edges adjudicated (the `accounts ↔ tenants` cycle broken by moving
+        the platform-tenant helper to `database/platform-tenant.ts`; genuine edges allow-listed;
+        test-fixture wiring migrated to `ctx.accountsService`; two file-scoped test-only edges);
+        redundant pdf triple-slash removed; backend 0 errors/160 pre-existing warnings + pdf 0
+        errors/1 warning; frontend 0 errors; no new suppressions. Residual untagged-domain
+        coverage gap tracked as 7.7.
+  - [x] **Restore patient-detail accessibility.** **Done (`42d7cfd`, `92385c4`, `71b9f17`).** In
         `frontend/apps/staff-console/src/app/patients/patient-detail.html`, restore
         `aria-hidden="true"` on decorative icons, `role="status"` + `aria-label` on loading
         indicators, and the `[for]`/`[inputId]`/`[id]` associations for the order-item Type,
@@ -859,14 +879,21 @@ inside the task.
         so the correct restore is a full revert of that commit. Cover the regression with a test
         (real rendered-DOM assertions) so it cannot silently recur. Acceptance: diff restores the
         attributes (including `role="alert"`), and the new/updated frontend test fails if an
-        attribute is removed.
-  - [ ] **Full baseline verification.** Record the actual commands and results in this item when
+        attribute is removed. Evidence: full revert of `9699d0d` (byte-identical to pre-`9699d0d`
+        incl. `role="alert"`), 8 real DOM tests mutation-tested, Prettier formatting of touched
+        files in a separate commit, staff-console 115 suites/984 tests green.
+  - [x] **Full baseline verification.** **Done (2026-12-31).** Record the actual commands and results in this item when
         done: backend `api:test`, `api:typecheck`, `api:lint`, format check, `api:openapi-contract`;
         frontend `staff-console:test`, `staff-console:typecheck`, `staff-console:lint`,
         `staff-console:build`, format check. Acceptance: all pass on `main`, with no known red
         signal left. Any new failure is fixed here, not deferred. A remote GitHub Actions run can
         only be claimed after the commits are pushed; until then record the workflow-correct
-        local equivalents and state that caveat explicitly.
+        local equivalents and state that caveat explicitly. Evidence: backend full suite 145
+        passed/1 skipped suites (1249 passed/1 skipped tests), typecheck, lint, format, and
+        `api:openapi-contract` ("200 frontend API calls across 39 API services match 396 Swagger
+        operations"); frontend fresh-install sync/format/lint/test/typecheck/build all green.
+        **Caveat:** remote GitHub Actions run pending push; on push to main, the
+        `--base=remotes/origin/main` format check is vacuous when HEAD==origin/main (it gates PRs).
 - [ ] **7.2 Migration and seed safety.** `0105`–`0107` are tenant migrations only (the platform
   `api:migrate` path does not apply them); apply them to every existing tenant schema via
   `api:migrate-tenants`. They are create-table-only — there is no row backfill, so record that
