@@ -816,20 +816,37 @@ inside the task.
   while backend CI has no MinIO service; frontend Nx typecheck is blocked by stale project
   references (`nx sync`); existing lint failures; and the recent frontend patient-detail markup
   change (`chore: update patient detail template markup`, frontend commit `9699d0d`) removed
-  accessibility attributes and label associations.
-  - [ ] **Backend CI MinIO service.** Add a MinIO service (and the matching
-        `OBJECT_STORAGE_*` env for the API test run) to `backend/code/.github/workflows/ci.yml`
+  accessibility attributes and label associations. **Discovered 2026-12-31 by the critic:** the
+  backend workflow sat at `backend/code/.github/workflows/ci.yml`, which GitHub never discovers
+  from the repo root, so backend CI has not been running at all; and frontend CI failed at
+  `actions/setup-node` because it used `npm ci` against a pnpm-only repo, so no frontend check
+  had run in CI since at least 2026-09-03. Both workflows are part of this gate.
+  - [ ] **Backend CI MinIO service + workflow discovery.** Put the backend workflow at the
+        repository root (`.github/workflows/backend-ci.yml`, this repo's root) with
+        `working-directory: backend/code` and the correct `package_json_file` /
+        `cache-dependency-path` inputs, and start MinIO with the matching `OBJECT_STORAGE_*` env
         so `platform-branding.integration-spec.ts` passes in CI, not only on a dev machine with
-        MinIO running. Acceptance: the branding suite passes in an environment provisioned only
-        by the CI workflow; full backend suite green. **Image decision (2026-12-31):** the upstream
+        MinIO running. Acceptance: the workflow is discoverable at the repo root; its equivalent
+        commands pass locally; the branding suite passes in an environment provisioned from the
+        workflow definition; full backend suite green. **Image decision (2026-12-31):** the upstream
         `minio/minio` image is no longer publicly pullable, so CI uses the digest-pinned
-        `dappros/minio` mirror of the same release (`RELEASE.2025-09-07T16-13-09Z`) with an
-        explicit `server /data` command and the `OBJECT_STORAGE_*` env. Dev/prod image replacement
-        is tracked separately in 7.6.
-  - [ ] **Frontend Nx sync + typecheck.** Run `nx sync` to regenerate missing/stale TypeScript
-        project references (`apps/patient-portal`, `apps/staff-console`), commit the resulting
-        tsconfig changes, and get `staff-console:typecheck` (and the workspace `typecheck`) green.
-        Acceptance: `nx sync --check` and `typecheck` both exit 0.
+        `dappros/minio` mirror of the same release (`RELEASE.2025-09-07T16-13-09Z`) started via a
+        plain `docker run` step (`server /data --console-address :9001`, port 9000) rather than
+        `services.*.command`, whose runner support is flag-gated. Dev/prod image replacement is
+        tracked separately in 7.6.
+  - [ ] **Frontend CI workflow repair.** Replace the broken `npm ci`/Nx Cloud workflow with a
+        pnpm workflow (`pnpm/action-setup`, pnpm cache/lockfile, `pnpm install --frozen-lockfile`,
+        `pnpm exec nx`) that runs sync check, format check, lint, tests, typecheck, and
+        `staff-console:build`; drop Nx Cloud `start-ci-run`/`record`/`fix-ci` (not connected) and
+        document why e2e and the deferred patient-portal build are not in the gate. Acceptance:
+        workflow YAML is valid and the equivalent local commands pass.
+  - [ ] **Frontend Nx sync + typecheck.** Remove the stale `libs/auth` / `libs/api-client`
+        references from both `apps/patient-portal/tsconfig.app.json` and
+        `apps/staff-console/tsconfig.app.json`, commit the resulting tsconfig changes, and get
+        `staff-console:typecheck` (and the workspace `typecheck`) green. The root `tsconfig.json`
+        does not add references to the non-composite app projects. Acceptance: `nx sync --check`
+        and `typecheck` both exit 0 **from a fresh clone** (a warmed `.nx` workspace can hide a
+        stale tsconfig).
   - [ ] **Existing lint failures.** Fix the lint failures currently present in both repos
         (backend `api:lint`, frontend `staff-console:lint`/workspace `lint`) without suppressions
         that hide new violations. Acceptance: lint green in both repos.
@@ -844,7 +861,9 @@ inside the task.
         done: backend `api:test`, `api:typecheck`, `api:lint`, format check, `api:openapi-contract`;
         frontend `staff-console:test`, `staff-console:typecheck`, `staff-console:lint`,
         `staff-console:build`, format check. Acceptance: all pass on `main`, with no known red
-        signal left. Any new failure is fixed here, not deferred.
+        signal left. Any new failure is fixed here, not deferred. A remote GitHub Actions run can
+        only be claimed after the commits are pushed; until then record the workflow-correct
+        local equivalents and state that caveat explicitly.
 - [ ] **7.2 Migration and seed safety.** Apply migrations `0105`–`0107` to every existing tenant
   schema via `api:migrate-tenants` (and via `api:migrate` for the platform schema as applicable);
   verify the fresh-provisioning path (a new tenant gets the new tables), and verify backfill and
