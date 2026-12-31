@@ -82,7 +82,8 @@ Then: controller → service → TypeORM (schema-scoped connection) → response
 through TypeORM lifecycle hooks that feed **audit** (§7) and, for business-critical operations,
 the **reporting event archiver** (§7). Validation is global via the `ValidationPipe` + an
 API validation pipe (`apps/api/src/app/api-validation-pipe.ts`); Swagger UI is served at
-`/api/docs`.
+`/api/docs` from `apps/api/src/openapi/openapi-document.ts` (the same builder feeds the
+`api:openapi-contract` frontend path/method check — see Development-Standards §145).
 
 ## 4. Tenant isolation
 

@@ -170,6 +170,11 @@ The event archiver exists as capture-only. Add later:
 
 ### 14. India compliance roadmap
 
+> **Progress (2026-12-31):** the roadmap's #1 gap is partially implemented — DPDP consent
+> capture for Registration/Treatment/Marketing via `patient_consents` and the patient UI.
+> Remaining: data-sharing consent, notice-version storage, marketing-send enforcement, and
+> patient self-service. See `india-compliance-roadmap.md` #1.
+
 Billing has GST-oriented behavior, but the broader adapter roadmap is still open. Add product specs for:
 
 - GST invoice compliance finalization.

@@ -5387,3 +5387,49 @@ The same pass corrected the reporting dashboard's event list to consume the shar
 shape), and added `InvoiceReturned` to the event-type filter. Keep new aggregate fields on the
 overview response vertical: if the UI needs another KPI, derive it from the one server-side
 overview rather than adding another client-side re-aggregation path.
+
+## 144. DPDP consent is current-state per purpose, captured with the patient transaction, and never deleted
+
+The India compliance roadmap's #1 gap (consent capture) landed as `patient_consents`, migration
+`0107`, and `GET`/`PUT /patients/:id/consents`. The model is one row per `(patientId, consentType)`
+— `Registration`, `Treatment`, `Marketing` — with `granted`, `grantedAt`, and `withdrawnAt`.
+It extends `AuditableEntity` (not `SoftDeletableEntity`): withdrawing flips `granted` and records
+`withdrawnAt`; deleting the row would erase the evidence consent was ever given. The generic audit
+trail remains the immutable history. A database check prevents a granted row without `grantedAt`
+or with `withdrawnAt` still set. No purpose is granted by default, and the UI sends explicit
+`false` decisions for every purpose the patient declined.
+
+`POST /patients` accepts an optional `consents` array and stores it on the same
+`runInTenantSchema()` transaction as the patient insert, so a validation/DB failure cannot leave a
+patient with only half the captured decisions. The registration dialog starts every checkbox
+unchecked; the patient-list shield action opens the management dialog for existing patients.
+`PUT /patients/:id/consents` is gated by `patients.update` (reads by `patients.read`, no new
+permission), rejects duplicate purpose entries with a 400, and treats re-granting as a new
+`grantedAt` rather than preserving an old consent timestamp. On a GET failure the management modal
+closes rather than showing all-unchecked defaults that staff could accidentally save as
+withdrawals.
+
+**Deliberately not covered in this slice:** DPDP data-sharing consent, storing the exact privacy-
+notice text/version shown, enforcement at a marketing-send boundary (there is no outbound campaign
+sender in this codebase), and patient-portal self-service/withdrawal. The compliance roadmap #1
+row records these remaining pieces rather than implying the whole obligation is met.
+
+## 145. The OpenAPI contract check compares live Nest Swagger operations with the frontend's literal API calls
+
+`apps/api/src/openapi/openapi-document.ts` is the one document builder used by `main.ts`'s Swagger
+UI, `api:openapi` (writes the ignored `backend/code/swagger.json`), and the contract check. Keeping
+the UI and check on the same builder avoids the common drift where a hand-maintained `swagger.json`
+is "the contract" while the served document has changed. `api:openapi-contract` depends on
+`api:openapi`, then scans every `*-api.service.ts` under the sibling `frontend/` workspace for
+literal `this.apiClient.<method>('...')` calls. `getBlob` maps to `GET`; template placeholders
+and Express path placeholders normalize to the same shape; the `/api` global prefix is stripped
+because `API_BASE_URL` adds it on the frontend. Non-literal path arguments count as unresolved
+violations instead of being silently skipped, so a new indirect wrapper cannot bypass the check.
+
+The scope is deliberately operation-level (method + path), not a deep schema comparison: most
+existing Nest DTOs carry no `@ApiProperty()` decorators, so Swagger currently emits empty property
+maps for them. A future change that adds Swagger metadata (or the Nest CLI Swagger plugin) should
+extend this check to request/response fields; do not claim the current check proves type-field
+compatibility. `api-contract.spec.ts` pins the pure scanner, and
+`api-contract.integration-spec.ts` runs the real AppModule Swagger document against the local
+frontend when that sibling checkout exists (it is skipped in a backend-only CI checkout).

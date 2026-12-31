@@ -488,6 +488,25 @@ scope, not merely lower priority.
       period advanced → cancel). See `Development-Standards.md` §48. **Not done:** a self-serve
       upgrade/payment path (product chose platform-admin-only, manual invoicing — same ruling as
       package changes), and seeding a demo subscription in `seed-demo-data.ts`.
+16. [x] **DPDP Act 2023 consent capture (registration/treatment/marketing)** — **done
+    (2026-12-31):** tenant-scoped `patient_consents` table (migration `0107`, one never-deleted
+    current-state row per patient + purpose, `granted`/`grantedAt`/`withdrawnAt`, audit columns,
+    DB check constraints, unique patient+purpose index). `POST /patients` accepts an optional
+    `consents` array stored in the same transaction as the patient; `GET /patients/:id/consents`
+    (`patients.read`) and `PUT /patients/:id/consents` (`patients.update`) read/update existing
+    decisions. Registration dialog has three explicit opt-in checkboxes (nothing pre-granted);
+    patient-list shield action opens a consent-management dialog with recorded timestamps. See
+    `Development-Standards.md` §144. **Not done deliberately:** data-sharing consent, exact
+    notice-text/version storage, marketing-send enforcement (no outbound sender exists), and
+    patient-portal self-service. See `india-compliance-roadmap.md` #1.
+17. [x] **OpenAPI contract check between NestJS Swagger and frontend API services** — **done
+    (2026-12-31):** shared `openapi-document.ts` now feeds `main.ts`, `api:openapi` (writes
+    `swagger.json`), and `api:openapi-contract`; the checker scans all frontend
+    `*-api.service.ts` literal `apiClient` calls and fails on missing method/path operations or
+    non-literal paths. Pure scanner specs + live AppModule integration spec
+    (`api-contract.integration-spec.ts`, local-combined-workspace only). Deliberately
+    operation-level, not schema-field-level — Swagger DTO schemas are currently empty without
+    `@ApiProperty()` decorators. See `Development-Standards.md` §145.
 
 ## Phase 6 — Product module backlog
 

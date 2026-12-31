@@ -126,6 +126,18 @@ npx nx seed-all api
 npx nx seed-demo-data api
 ```
 
+### OpenAPI contract check
+
+`api:openapi` generates `swagger.json` from the live NestJS Swagger document, and
+`api:openapi-contract` also checks every literal `apiClient` call in the sibling `frontend/`
+`*-api.service.ts` files against that document (run with the same DB environment as the API):
+
+```bash
+npx nx run api:openapi-contract
+```
+
+The check is method+path level; see `backend/docs/technical-design/Development-Standards.md` §145.
+
 ### Default Credentials
 
 The seed script creates **two** accounts:
@@ -221,4 +233,3 @@ The system comes pre-configured with 14 roles:
 - IT Support
 
 For more details, see [SETUP.md](/workspace/new/code/apps/api/SETUP.md)
-

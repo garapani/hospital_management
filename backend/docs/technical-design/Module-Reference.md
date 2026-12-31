@@ -92,10 +92,11 @@ All libs live under `libs/`, are `"type": "module"`, and are workspace packages 
 | `pagination` | `PaginationQueryDto` (page/limit), `PaginatedResponseDto<T>` `{data, meta:{total,page,limit,totalPages}}`, `paginate()`/`paginateRaw()` over TypeORM query builders (clamps page ≥ 1, limit 1–100, default 20), `requireParam` util. | List endpoints across modules (`audit`, `reporting`, `patients`, etc. — every module DTO extending `PaginationQueryDto`). |
 
 - `backend/code/packages/` — empty in this workspace (no top-level packages dir content).
-- `backend/code/scripts/` — `backup-db.sh` (DB backup helper).
+- `backend/code/scripts/` — `backup-db.sh` (DB backup helper), `backup-cron-entrypoint.sh`, `load-test.js`.
 - `backend/code/data/` — local dev runtime volumes (`minio`, `postgres`, `redis`, plus a broken
   leftover `postgres.broken-*`); the DB volume holds the `hospital_db` data files.
-- `backend/code/swagger.json` — exported OpenAPI document snapshot at the repo root.
+- `backend/code/swagger.json` — generated OpenAPI snapshot from `api:openapi` (ignored; the live
+  Swagger UI and the contract checker use the same `openapi/openapi-document.ts` builder).
 
 ---
 
@@ -127,7 +128,7 @@ Groups below are organizational only. "Spec" links point to verified files under
 
 | Module | Level | Route prefix(es) | Key files | Depends on | Notable |
 |---|---|---|---|---|---|
-| **patients** | tenant | `patients` | `apps/api/src/patients/patients.controller.ts`, `patients.service.ts`, `patient-number-generator.service.ts`, `patient-id-label-document.ts`, `entities/{patient,patient-address,patient-kin,patient-sequence}.entity.ts` | Database, Accounts, @hospital/pdf | MPI: register (`POST /patients`, `POST /patients/check-duplicates`), list/get, update, deactivate (`DELETE`), `POST /patients/:id/portal-invite`, and `GET /patients/:id/id-label.pdf` (PDF ID label via `@hospital/pdf`). Patient number via per-year sequence (`patient-sequence`). Permissions `patients.read/create/update/manage/portal-invite`. Spec: `2026-07-31-patient-management-design.md`. |
+| **patients** | tenant | `patients` | `apps/api/src/patients/patients.controller.ts`, `patients.service.ts`, `patient-number-generator.service.ts`, `patient-id-label-document.ts`, `entities/{patient,patient-address,patient-kin,patient-sequence,patient-consent}.entity.ts` | Database, Accounts, @hospital/pdf | MPI: register (`POST /patients`, `POST /patients/check-duplicates`), list/get, update, deactivate (`DELETE`), `POST /patients/:id/portal-invite`, and `GET /patients/:id/id-label.pdf` (PDF ID label via `@hospital/pdf`). Patient number via per-year sequence (`patient-sequence`). **DPDP consent (migration `0107`):** `patient_consents` holds one never-deleted current-state row per patient+purpose (`Registration`/`Treatment`/`Marketing`) with `granted`/`grantedAt`/`withdrawnAt`; `POST /patients` accepts an optional `consents` array in the patient transaction; `GET /patients/:id/consents` (`patients.read`) and `PUT /patients/:id/consents` (`patients.update`) read/update decisions. No purpose is granted by default. Permissions `patients.read/create/update/manage/portal-invite`. Spec: `2026-07-31-patient-management-design.md`; Dev Standards §144. |
 | **patient-portal** | tenant | `patient-portal` | `apps/api/src/patient-portal/patient-portal.controller.ts`, `patient-portal.service.ts` | Database | Patient self-service read API. Every endpoint is behind `@UseGuards(PatientAuthGuard)` (JWT `accountType: 'patient'` only) and returns `Cache-Control: no-store` PHI: `GET /patient-portal/{me,appointments,invoices,prescriptions,results}`. Spec: `2026-08-23-patient-portal-design.md`. |
 | **directory** | tenant | `directory` | `apps/api/src/directory/directory.controller.ts`, `directory.service.ts`, `dto/resolve-directory.dto.ts` | TenantContext, Database | BFF/aggregation entity resolver: `POST /directory/resolve` bulk-resolves raw ids → display names for patients, doctors, wards, beds, items, orderItems, tests, imagingItems, invoices, employees, departments (see `DirectoryResolveResult`). No `@RequirePermission` (id-in/name-out only; caller already holds the ids). |
 
@@ -257,6 +258,13 @@ All seed entrypoints are nx targets on the `api` project (defined in `apps/api/p
 | `api:seed-demo-bulk-data` (`database/seed-demo-bulk-data.ts`) | Extra QA volume layered on top of the above, for the same `demo` tenant: 20 more patients (phone range `9811001001`-`9811001020`, reserved for this seeder), 20 appointments, 10 full visits/invoices with a deliberate spread of billing states (3 Unpaid, 3 PartiallyPaid, 2 Paid, 1 Paid-then-partially-Returned, 1 Cancelled — so accounts-role QA has real payment/return/cancel work to do, not just a read-only view), and 5 admissions (2 discharged). Idempotent per record (keyed on phone number / invoice existence / admission existence), not gated on "has any data" — safe to re-run repeatedly against a QA tenant that's already been used for manual testing, including recovering cleanly from an interrupted prior run (the billing-state application step re-checks each invoice's actual status before touching it, rather than only acting on invoices it just created). |
 | `api:seed-all` | Chains `migrate` then the catalog/demo seeds (see the target command in `apps/api/package.json`). |
 | docker-compose `seed-rbac`, `seed-initial-setup`, `seed-all` services | Same targets run inside compose (`profiles: ['seed']`). |
+
+OpenAPI targets on `api` (not seeds): `api:openapi` builds the live NestJS Swagger document from
+`openapi/openapi-document.ts` and writes the ignored `backend/code/swagger.json`;
+`api:openapi-contract` depends on it, scans every `*-api.service.ts` under the sibling
+`frontend/` workspace for literal `apiClient` calls, and fails on a missing method+path operation
+or a non-literal path. It is an operation-level check, not a schema-field diff (Swagger DTO
+schemas are currently empty without `@ApiProperty()` metadata). See Dev Standards §145.
 
 Demo/dev accounts (defaults in code, overridable): `superadmin` / `demoadmin` and per-role demo
 accounts with passwords such as `DemoAdmin@123!`, `SuperAdmin@123!`, `Doctoruser@123!`,
