@@ -1044,6 +1044,17 @@ inside the task.
   firing/resolution drill. Acceptance: rules are provisioned, fire in a drill, and the route to
   the operator is documented in the Runbook.
 
+**Final Phase 7 verification (2026-12-31):** backend `nx run-many -t test typecheck lint` =
+149 passed / 1 skipped suites, 1266 passed / 1 skipped tests across 9 projects;
+`nx format:check --base=remotes/origin/main` green; `api:smoke` 2/2;
+`api:openapi-contract` OK (200 frontend calls across 39 services, 398 Swagger operations, 346
+request fields across 72 requests, 191 response fields across 8 responses, 160 non-empty schemas;
+171 typed responses still lack response schemas → 7.8). Frontend: `nx sync --check`, format,
+lint/test/typecheck (121 suites / 1042 tests) and `staff-console:build` green. Two shared-DB/
+pagination test-robustness fixes landed during the final run (`0027481`, `72706d1`). Remote GitHub
+Actions runs remain unobserved until both repos are pushed; 7.6, 7.8, and 7.9 are the open
+follow-ups.
+
 ## Dependencies worth calling out explicitly
 
 - **Phase 3, item 9** (load test) should follow items 6–7, not precede them.
