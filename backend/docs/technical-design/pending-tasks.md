@@ -811,10 +811,10 @@ Work the steps in order; each entry's acceptance criteria are the handoff contra
 turns out to need a product decision, stop and escalate to the Tech Lead rather than deciding it
 inside the task.
 
-- [x] **7.1 Green baseline (gate).** **Resolved (2026-12-31):** every check below passes on
-  local/fresh-install equivalents (critic-audited); **caveat:** no GitHub Actions run has observed
-  them yet because the commits are unpushed — confirm both workflows' first green runs after
-  push. No new features until this gate is green.
+- [x] **7.1 Green baseline (gate).** **Resolved (2026-12-31):** every check below passes; the
+  local/fresh-install equivalents were critic-audited, then the first remote runs were observed
+  green after pushing — backend run `53003380750` (`fa85973`) and frontend run `53000658656`
+  (`02c502b`). No new features until this gate is green.
   Known red signals at definition time: the backend `platform-branding` suite is MinIO-dependent
   while backend CI has no MinIO service; frontend Nx typecheck is blocked by stale project
   references (`nx sync`); existing lint failures; and the recent frontend patient-detail markup
@@ -1074,8 +1074,11 @@ responses, 160 non-empty schemas; 171 typed responses still lack response schema
 `this.api` services / 124 calls are outside the scanner → 7.10). Frontend: `nx sync --check`, format,
 lint/test/typecheck (121 suites / 1042 tests) and `staff-console:build` green. Two shared-DB/
 pagination test-robustness fixes landed during the final run (`0027481`, `72706d1`). Remote GitHub
-Actions runs remain unobserved until both repos are pushed; 7.6, 7.7, 7.8, 7.9, and 7.10 are the
-open follow-ups.
+Actions: backend run `53003380750` (`fa85973`) and frontend run `53000658656` (`02c502b`) both
+passed. Those first real CI runs surfaced and fixed three environment gaps: pnpm 11 needs Node
+≥22.13 (workflow uses Node 24), a fresh CI database needs `api:migrate` before tests, and the
+smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7, 7.8, 7.9, and
+7.10 are the open follow-ups.
 
 ## Dependencies worth calling out explicitly
 
