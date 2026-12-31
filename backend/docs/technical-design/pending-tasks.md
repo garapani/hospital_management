@@ -882,7 +882,10 @@ inside the task.
   the result in the Runbook; check health endpoints, worker/outbox processing, logging, and
   alerts; produce production builds for both apps (`api:build`, `staff-console:build`).
   Acceptance: drill results, health/worker/logging/alert checks, and both build results recorded
-  in this item and the Runbook, with any defect found fixed or filed as its own task.
+  in this item and the Runbook, with any defect found fixed or filed as its own task. **Dev-only
+  interim (allowed):** repoint `docker-compose.dev.yml`'s MinIO image at the digest-pinned
+  `dappros` mirror used by CI so fresh dev onboarding works; do not touch
+  `docker-compose.prod.yml` (production image replacement is 7.6, Tech Lead decision).
 - [ ] **7.5 Contract hardening.** Add Swagger DTO field metadata (`@ApiProperty` / field-level
   decorators on request and response DTOs) and extend the OpenAPI contract check
   (`api:openapi-contract`) from operation-level to request/response field-level, now that the
@@ -905,6 +908,19 @@ inside the task.
   note), and align CI with the chosen image. Acceptance: fresh `docker compose pull` succeeds,
   existing-data upgrade verified, branding/logo smoke passes, and no production switch happens
   without Tech Lead sign-off.
+- [ ] **7.7 Module-boundary coverage for untagged domains.** Added 2026-12-31 from the 7.1 lint
+  adjudication: `eslint.config.mjs` tags only 11 domains, so lab, radiology, pharmacy, inventory
+  and 23 other top-level `apps/api/src` folders are outside `boundaries/*` enforcement despite
+  Development-Standards §23 saying the four were tagged. Measuring the four missing tags plus
+  §23's sanctioned edges yields 53 errors across 20 unique edges, including three production
+  dependencies that need a design decision — pharmacy→billing (walk-in pharmacy-sale charge
+  capture via `InvoicesService`), inventory→master-data (department lookup), and lab→patients
+  (report-patient lookup) — plus 17 spec/fixture edges. Add the missing domain tags (or document
+  exclusions), adjudicate the three production edges (allow-list with rationale or refactor),
+  route fixtures through `scope:platform` helpers where appropriate, and keep new code covered.
+  Acceptance: every top-level domain folder has a boundary tag or documented exclusion, lint has
+  no boundary errors or hidden suppressions, and the standards table matches the config. This is
+  a follow-up, not part of the 7.1 gate.
 
 ## Dependencies worth calling out explicitly
 
