@@ -511,3 +511,79 @@ appointed Data Protection Officer (DPO) / Grievance Officer contacts.**
 - **Incident Commander / On-call Lead:** _(placeholder — assign before prod onboarding)_
 - **DPO / Grievance Officer:** _(placeholder — assign before prod onboarding)_
 - **Legal Counsel:** _(placeholder — assign before prod onboarding)_
+
+## 9. Core Workflow Smoke Gate (pre-release / post-restore)
+
+`api:smoke` is the named pre-release smoke gate: it boots the real `AppModule` and drives the core
+product workflow end to end over HTTP — registration → appointment → admission → order →
+inventory/stock → lab/radiology/pharmacy → invoice & payment → ledger → HR/payroll →
+notifications → reporting — asserting persisted state at every stage (not just 2xx responses).
+The suite is `backend/code/apps/api/src/app/mvp-workflow.integration-spec.ts` (real `AppModule`,
+no mocks, no `overrideProvider`, no `.skip`); it provisions and drops its own tenant schema
+(`tenant_mvp_workflow_1`). It covers `pending-tasks.md` Phase 7.3.
+
+### When to run
+- **Every CI run** — the spec is part of `api:test`, so `.github/workflows/backend-ci.yml`'s
+  `pnpm exec nx run-many -t test typecheck lint` already runs it with the CI DB/Redis/MinIO env.
+  There is deliberately no duplicate CI step for `api:smoke`.
+- **Pre-release gate** — run the targeted command below before tagging/cutting a release or
+  deploying to a pre-release/staging environment.
+- **After restore or migration recovery** — after a restore drill (§5) or a tenant-migration
+  rollout (§1), run it against the recovered environment as an end-to-end integrity check.
+
+### Command (local dev stack)
+```bash
+cd backend/code
+DB_HOST=localhost DB_PORT=5435 DB_USERNAME=hospital_db_user DB_PASSWORD=hospital_db_password \
+DB_DATABASE=hospital_db REDIS_HOST=localhost REDIS_PORT=6380 \
+OBJECT_STORAGE_ENDPOINT=localhost OBJECT_STORAGE_PORT=9002 \
+OBJECT_STORAGE_ACCESS_KEY=hospital_dev OBJECT_STORAGE_SECRET_KEY=hospital_dev_password \
+pnpm exec nx run api:smoke
+```
+Use the target environment's own `DB_*`/`REDIS_*` values when running against a staging/pre-release
+environment. MinIO is not touched by this walk; the `OBJECT_STORAGE_*` vars are included for
+consistency with the other API targets.
+
+Expected result: exit 0 with `Test Suites: 1 passed, 1 total` and `Tests: 2 passed, 2 total`
+(~8–10 s locally; `api:smoke` is a non-cached Nx target, so it always executes). A regression
+exits non-zero with the failing stage's assertion.
+
+### What it asserts
+- **Appointment**: `Scheduled` → `CheckedIn` → `Completed` read back from
+  `GET /appointments/:id`, linked to the registered patient and the staff doctor.
+- **Admission / bed**: admission is `Admitted`, linked to the checked-in appointment; the bed
+  flips `Available` → `Occupied` in `GET /beds/:id` and the ward bed list; the active-admission
+  worklist shows the patient.
+- **Clinical work**: the three order items reach `Completed`; lab/radiology requisitions
+  `Verified`; pharmacy dispensing `Dispensed`.
+- **Stock**: after a 100-unit goods receipt, dispensing 10 leaves exactly 90 in the item's stock
+  balance (`GET /inventory/purchase-orders/stock-balances`).
+- **Billing**: exactly one auto-created invoice with three itemized lines (CBC 300, X-ray 450,
+  paracetamol 2 × 10 = 20), exact line quantities/totals and invoice totals (770), a 770 payment
+  recorded against the invoice (`Paid`, `paidAmount` 770, one payment row), and the
+  charge-capture recovery re-run is a safe no-op.
+- **Ledger**: four auto-posted `Posted` double-entry journals (3 `InvoiceItem` revenue journals +
+  1 `Payment` settlement) with exact accounts/amounts, balanced per journal.
+- **HR/payroll**: the payslip snapshot (basic/gross/net 25000, `Draft`, processed by the actor).
+- **Notifications**: exactly 2 unread (appointment + admission) addressed to the doctor.
+- **Reporting**: the transactional outbox is drained deterministically with
+  `dispatchTenant('tenant_<id>')` looped until empty (no sleeps; the dispatcher process does not
+  need to be running for tests). Asserts zero non-`Processed` outbox rows, one `audit_records` row
+  per drained Audit outbox row, and exact reporting counts — `OrderPlaced`, `PatientAdmitted`,
+  `BedTransferred`, `InvoiceCreated`, `PaymentRecorded`, one each (5 events) — through
+  `event-counts`, `dashboard/overview` (collected revenue 770) and `events` payloads.
+
+### Interpreting failures
+- **Reporting counts / dashboard aggregates wrong**: inspect `outbox_events` status in the tenant
+  schema and re-run; if rows are `Failed`, see §2 for dispatcher handling. The test loops the
+  dispatcher's batch (50 rows/pass) until empty and fails if anything is left unprocessed; a count
+  mismatch usually means a subscriber's emitted event set changed — check intent before loosening
+  the assertion.
+- **Stock/bed/ledger assertions**: these read actual persisted state through the public read
+  endpoints or the tenant schema; a failure means the originating write path (bed occupancy
+  update, FEFO stock decrement, billing auto-journal, charge capture) regressed — not a flaky
+  wait.
+- **Concurrent runs**: the suite uses the fixed tenant prefix `mvp_workflow`, so do not run
+  `api:smoke` and a full `api:test` (or two smoke runs) against the same database at the same
+  time — they would drop/recreate the same tenant schema. Retry after the other run finishes; on a
+  shared dev box use a separate `DB_DATABASE` if isolation is needed.

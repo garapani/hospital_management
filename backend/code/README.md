@@ -138,6 +138,35 @@ npx nx run api:openapi-contract
 
 The check is method+path level; see `backend/docs/technical-design/Development-Standards.md` §145.
 
+### Core workflow smoke gate (`api:smoke`)
+
+`api:smoke` boots the real `AppModule` (no mocks, no `overrideProvider`) and walks the core
+hospital workflow end to end over HTTP — registration → appointment → admission → order →
+inventory/stock → lab/radiology/pharmacy → invoice & payment → ledger → HR/payroll →
+notifications → reporting — asserting the persisted state at each stage (appointment status
+transitions, bed occupied, stock decremented by the dispensed quantity, invoice lines/totals,
+payment and auto-posted ledger rows, and exact reporting-event counts after a deterministic
+outbox flush). The suite is `apps/api/src/app/mvp-workflow.integration-spec.ts`; the Nx target is
+non-cached so every run actually executes the walk:
+
+```bash
+DB_HOST=localhost DB_PORT=5435 DB_USERNAME=hospital_db_user DB_PASSWORD=hospital_db_password \
+DB_DATABASE=hospital_db REDIS_HOST=localhost REDIS_PORT=6380 \
+OBJECT_STORAGE_ENDPOINT=localhost OBJECT_STORAGE_PORT=9002 \
+OBJECT_STORAGE_ACCESS_KEY=hospital_dev OBJECT_STORAGE_SECRET_KEY=hospital_dev_password \
+pnpm exec nx run api:smoke
+```
+
+(The MinIO/object-storage variables are not used by this walk; keep them for consistency with the
+other API targets. Against another environment use that environment's `DB_*`/`REDIS_*` values.)
+
+**When it runs:** on every CI run via `api:test` — the spec is part of the normal Jest suite, so
+the root `.github/workflows/backend-ci.yml` (`pnpm exec nx run-many -t test typecheck lint`) already
+executes it with the CI DB/Redis/MinIO env. Run the targeted `api:smoke` command as the named
+pre-release smoke gate before a release cut or deploy, and after any restore/migration-recovery
+drill. See `backend/docs/technical-design/Runbook.md` §9 for the smoke-gate procedure and
+`Development-Standards.md` §147 for the assertion pattern.
+
 ### Default Credentials
 
 The seed script creates **two** accounts:
@@ -162,19 +191,19 @@ data only:
 
 The demo-data seed also creates these tenant-scoped staff accounts:
 
-| Role | Username |
-| --- | --- |
-| Nurse | `nurseuser` |
-| Doctor | `doctoruser` |
+| Role                      | Username       |
+| ------------------------- | -------------- |
+| Nurse                     | `nurseuser`    |
+| Doctor                    | `doctoruser`   |
 | Receptionist / Front Desk | `receptionist` |
-| Billing/Accounts Staff | `accountuser` |
+| Billing/Accounts Staff    | `accountuser`  |
 
 In local dev, the tenant is taken from the subdomain:
 
-| URL | Tenant | Log in as |
-| --- | --- | --- |
-| `http://admin.localhost:4200` | `__platform` | `superadmin` |
-| `http://demo.localhost:4200` | `demo` | `demoadmin` |
+| URL                                  | Tenant        | Log in as                 |
+| ------------------------------------ | ------------- | ------------------------- |
+| `http://admin.localhost:4200`        | `__platform`  | `superadmin`              |
+| `http://demo.localhost:4200`         | `demo`        | `demoadmin`               |
 | `http://<hospitalId>.localhost:4200` | that hospital | one of its staff accounts |
 
 All major browsers resolve `*.localhost` to `127.0.0.1` with no hosts-file entry required.
@@ -217,6 +246,7 @@ npx nx seed-initial-setup api
 ### Available Roles
 
 The system comes pre-configured with 14 roles:
+
 - Super Admin
 - Hospital Admin
 - Receptionist

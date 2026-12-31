@@ -5550,3 +5550,76 @@ overwritten. All three helpers are exported and covered by
 `seed-demo-coverage.integration-spec.ts` (twice-run idempotency plus the fallback path). Verified
 against the dev demo tenant: first run → 6 schedules, 2 leaves, 4 rates, 9 consent rows; second
 run → unchanged.
+
+## 147. The core-workflow smoke gate asserts per-stage persisted state and drains the outbox synchronously (Phase 7.3)
+
+`apps/api/src/app/mvp-workflow.integration-spec.ts` is the reusable core-workflow E2E suite and the
+named pre-release smoke gate (`pnpm exec nx run api:smoke`, a non-cached `nx:run-commands` target in
+`apps/api/package.json` running that one spec with `--runInBand`). It boots the real `AppModule`
+(no mocks, no `overrideProvider`, no `.skip`) and walks registration → appointment → admission →
+order/inventory → lab/radiology/pharmacy → invoice/payment/ledger → HR/payroll → notifications →
+reporting over HTTP. It also runs in CI because it is an ordinary `api:test` spec; the smoke target
+is the targeted pre-release/post-restore invocation, not a second CI step.
+
+**Every stage asserts persisted state, not a status code or "an id exists".** The previous walk
+asserted only 2xx responses plus `expect(appointmentRes.body.patientId).toBeDefined()` — which
+passes for `null`, and the appointment was indeed unlinked from the patient (no `patientId` in the
+request). The strengthened walk:
+- links the appointment to the patient and a real doctor, then reads the state machine back
+  through `GET /appointments/:id` (`Scheduled` → `CheckedIn` → `Completed`);
+- links the admission to the appointment (`sourceAppointmentId`), asserts the bed flips
+  `Available` → `Occupied` in both `GET /beds/:id` and the ward bed list, and checks the active
+  admission worklist;
+- asserts lab/radiology requisitions `Verified`, pharmacy dispensing `Dispensed`, and all order
+  items `Completed` via `GET /orders/:id`;
+- reads the stock balance before (100) and after (90) dispensing **through the public
+  `GET /inventory/purchase-orders/stock-balances` endpoint**, asserting the exact dispensed
+  quantity was decremented;
+- reads the invoice detail and asserts all three line items (description, quantity, unit price,
+  total, zero tax), line totals sum to the invoice total (770), exact invoice totals/paidAmount,
+  one payment row (mode, amount, `receivedBy`), and `Unpaid` → `Paid`;
+- asserts the auto-posted ledger rows and exact notification/payslip state.
+
+**Use the public read endpoint when the walk actor can read it; read the tenant schema directly
+when the read model is outside the actor's package or is an internal materialization.** The walk
+actor is scoped to Basic-package permissions, so accounting journals are asserted with SQL against
+`journal_entries`/`journal_lines` (the three `InvoiceItem` revenue journals match each invoice
+line's total; the one `Payment` journal debits Cash and credits Patient AR; all four are `Posted`
+and balance per journal; the no-op charge-capture re-run adds none). Outbox and audit materialization
+are likewise read from `outbox_events`/`audit_records` in the tenant schema. Literal system ledger
+account ids are mirrored into the spec with a comment instead of importing accounting code into the
+platform-scoped walk.
+
+**Outbox-derived reporting is drained deterministically — never with a sleep.** Production
+reporting events are materialized by the separate `outbox-dispatcher` process; the spec calls the
+exported `dispatchTenant('tenant_<id>')` from `database/outbox-dispatcher-entrypoint.ts` in a loop
+until a pass returns 0 (the dispatcher caps one pass at 50 rows and this walk emits 100+ Audit rows
+in addition to the Reporting rows), then asserts:
+- every `outbox_events` row is `Processed` (nothing `Pending`/`Failed`), a second
+  `dispatchTenant` call returns 0, and the total processed count equals the total outbox row count;
+- `audit_records` count equals the drained Audit outbox count (materialization is 1:1);
+- reporting counts are exact for this fresh tenant: **5** events — `OrderPlaced`, `PatientAdmitted`,
+  `BedTransferred`, `InvoiceCreated`, `PaymentRecorded`, one each — via
+  `GET /reporting/dashboard/event-counts` and `dashboard/overview` (collected revenue 770), plus
+  each event's `entityId`/payload cross-checked through `GET /reporting/events`.
+- `evictTenantDataSource('tenant_<id>')` runs in `afterAll` before teardown drops the schema, so
+  the dispatcher's cached DataSource does not outlive the test.
+
+Two things the first run of this tightened spec caught immediately (both are real semantics worth
+remembering):
+- **Count the actual mapped events, not the number of business actions.** Admission writes its
+  initial `bed_transfers` row, which `ReportingSubscriber` maps to `BedTransferred`; the walk
+  therefore materializes 5 reporting rows (the first assertion expecting 4 failed loudly with
+  "Expected 4, Received 5" — the intended regression behaviour).
+- **`InvoiceCreated` fires at `afterInsert` before charge capture appends lines**, so its payload
+  carries the creation-time state (`totalAmount: 0`); assert the final invoice totals on the
+  invoice read model, and only the stable creation-time fields (`invoiceId`, `patientId`,
+  `invoiceNumber`) on the event. The appointment notification likewise only fires when the
+  appointment carries a `doctorId` — passing it is what makes the "exactly 2 unread notifications"
+  assertion meaningful.
+
+Do not run `api:smoke` concurrently with a full `api:test` run against the same database: the spec
+uses the fixed tenant prefix `mvp_workflow` (same convention as every other integration spec), so
+two simultaneous runs would drop/recreate the same `tenant_mvp_workflow_1` schema. Runbook §9
+documents the command, expected output, when to run it (CI via `api:test`, pre-release, post-restore),
+and how to interpret failures.

@@ -85,6 +85,14 @@
           "passWithNoTests": true
         }
       },
+      "smoke": {
+        "executor": "nx:run-commands",
+        "cache": false,
+        "options": {
+          "command": "jest --config jest.config.cts src/app/mvp-workflow.integration-spec.ts --runInBand",
+          "cwd": "apps/api"
+        }
+      },
       "migrate": {
         "executor": "nx:run-commands",
         "options": {
