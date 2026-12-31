@@ -15,6 +15,10 @@ table just never got updated to match. `pending-tasks.md` is 100% checked off as
 **Targeted patch (2026-09-03):** the `pharmacy` row's "Future" column still listed walk-in/OTC
 sale after it shipped that day (pending-tasks.md Phase 6) — corrected in place. Not a full
 re-audit; the rest of this file's 2026-09-02 refresh is otherwise trusted as-is.
+**Targeted patch (docs sync):** corrected the stale `accounting` and `fixed-assets` rows to
+reflect shipped frontend pages (`frontend/apps/staff-console/src/app/accounting/`,
+`frontend/apps/staff-console/src/app/fixed-assets/`), Billing auto-posting (`Development-Standards.md`
+§63), and fixed-assets depreciation accrual schedules (`Development-Standards.md` §65).
 
 Audit target: `new/code/apps/api/src/*` against `PRD.md` §5 (module descriptions) and §8 (phase
 table). `pending-tasks.md` only tracks work from PRD Phase 2 onward; Phase 0/1 modules were built
@@ -45,8 +49,8 @@ earlier and never got checklist entries — the table below is the authoritative
 | `pharmacy` | Phase 2 | Yes | Done | Order-routed dispensing, FEFO stock decrement, charge capture; walk-in/OTC sale (2026-09-03: no doctor's order required, bills in one atomic call). Future: pharmacy-specific drug catalog, POS-style checkout UI, controlled-substance log |
 | `ward-supply` | Phase 2 | Yes | Done | Ward sub-store stock ledger (receive/consume, per-department+item balances) |
 | `insurance` | Phase 3 | Yes | Done (MVP scope) | Payers/policies/claims lifecycle + coverage check; frontend page (2026-08-22). Future: external referrals, PM-JAY formats, payer settlement |
-| `accounting` | Phase 3 | Yes | Done (MVP scope) | CoA, double-entry journals, trial balance/income statement/balance sheet; no frontend page. Future: **auto-posting from Billing** (`claude-code-tasks.md` 2.8), reversals, fiscal-year close |
-| `fixed-assets` | Phase 3 | Yes | Done (MVP scope) | Register + read-time straight-line depreciation. Future: accrual schedules, disposal, transfers (2.9) |
+| `accounting` | Phase 3 | Yes | Done (MVP scope) | CoA, double-entry journals, trial balance/income statement/balance sheet; frontend page exists (`frontend/apps/staff-console/src/app/accounting/`); **auto-posting from Billing** shipped 2026-08-25 (`claude-code-tasks.md` 2.8, `Development-Standards.md` §63 — note §65 cross-references it as §64). Future: reversals, fiscal-year close |
+| `fixed-assets` | Phase 3 | Yes | Done (MVP scope) | Register + read-time straight-line depreciation + depreciation accrual schedules (`asset_depreciation_entries`, shipped 2026-08-25, `claude-code-tasks.md` 2.9, `Development-Standards.md` §65); frontend page exists (`frontend/apps/staff-console/src/app/fixed-assets/`). Future: disposal/write-off, transfers, maintenance/AMC |
 | `verification` | Phase 3 | No | **Not started** | Overlaps insurance `checkCoverage`; needs scoping decision |
 | `nursing` | Phase 4 | Yes | Done | Tasks + MAR |
 | `ot` | Phase 4 | Yes | Done | Surgery scheduling |

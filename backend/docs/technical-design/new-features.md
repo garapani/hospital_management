@@ -2,9 +2,16 @@
 
 This list is based on the current technical design review plus the PRD open questions. It separates implementation gaps from future product modules.
 
+> **Status note:** Items marked `[Resolved]` below have already shipped; their original
+> descriptions are kept intact for history. Cross-check `mvp-status.md`, `review-comments.md`, and
+> `claude-code-tasks.md` for current implementation details.
+
 ## Must Add Before Production
 
-### 1. JWT-backed request authentication and authorization
+### 1. [Resolved] JWT-backed request authentication and authorization
+
+> **Resolved:** `AuthContextMiddleware` verifies `Authorization: Bearer <token>` on protected
+> routes; see `review-comments.md`.
 
 Current protected routes still trust headers such as `x-tenant-id` and `x-permissions`. Add a real JWT guard that:
 
@@ -15,7 +22,10 @@ Current protected routes still trust headers such as `x-tenant-id` and `x-permis
 
 Related review comments: `review-comments.md` authorization finding.
 
-### 2. Database-enforced tenant isolation
+### 2. [Resolved] Database-enforced tenant isolation
+
+> **Resolved:** Per-tenant `NOLOGIN` Postgres roles + schema grants with `SET LOCAL ROLE` are
+> implemented; see `review-comments.md`.
 
 The docs promise Postgres-level tenant isolation, but the current code uses one DB user and `SET search_path`. Add one of these enforcement models:
 
@@ -28,7 +38,11 @@ Required additions:
 - Migrations must preserve grants for each tenant schema.
 - Integration tests must prove one tenant cannot read another tenant's schema even if the application sets the wrong tenant context.
 
-### 3. Nx module-boundary enforcement
+### 3. [Resolved] Nx module-boundary enforcement
+
+> **Resolved:** `@nx/enforce-module-boundaries` and `eslint-plugin-boundaries` are configured in
+> `backend/code/eslint.config.mjs` and run in CI (`pnpm exec nx run-many -t test typecheck lint`);
+> see `review-comments.md`.
 
 The architecture depends on logical bounded contexts, but lint enforcement is not wired yet. Add:
 
@@ -38,7 +52,10 @@ The architecture depends on logical bounded contexts, but lint enforcement is no
 - CI `lint` target.
 - At least one negative test or documented example showing forbidden cross-domain imports.
 
-### 4. Production deployment path
+### 4. [Resolved] Production deployment path
+
+> **Resolved:** `backend/code/Dockerfile`, `backend/code/docker-compose.prod.yml`, and
+> `Deployment-Guide.md` now match the repo's env vars and build output; see `review-comments.md`.
 
 The deployment guide is ahead of the implementation. Add or fix:
 
@@ -48,7 +65,10 @@ The deployment guide is ahead of the implementation. Add or fix:
 - Production Dockerfile and production `docker-compose.yml`.
 - A secret handling pattern for production.
 
-### 5. Shared integration-test tenant helper
+### 5. [Resolved] Shared integration-test tenant helper
+
+> **Resolved:** Shared `inTenant()` helper exists at
+> `backend/code/apps/api/src/testing/tenant-test-context.ts`; see `review-comments.md`.
 
 The docs describe a shared `inTenant()` helper, but tests currently define local helpers. Add a real test utility that:
 
@@ -109,7 +129,10 @@ The PRD names OpenTelemetry, Prometheus, Grafana, and Loki. Add:
 
 ## Platform Features Still Needed
 
-### 11. Redis integration
+### 11. [Resolved] Redis integration
+
+> **Resolved:** Redis is integrated (`ioredis` + `@nest-lab/throttler-storage-redis` in
+> `backend/code/package.json`, `redis:7` service in CI).
 
 The PRD lists Redis for sessions, rate limiting, master-data cache, and permission cache invalidation. Add:
 
@@ -118,7 +141,9 @@ The PRD lists Redis for sessions, rate limiting, master-data cache, and permissi
 - Permission cache with invalidation on role/permission changes.
 - Master-data read-through cache, if still desired.
 
-### 12. MinIO/object storage integration
+### 12. [Resolved] MinIO/object storage integration
+
+> **Resolved:** `@hospital/object-storage` exists at `backend/code/libs/object-storage/`.
 
 The PRD lists MinIO for DICOM, PDF reports, Excel exports, and documents. Add:
 
@@ -127,7 +152,10 @@ The PRD lists MinIO for DICOM, PDF reports, Excel exports, and documents. Add:
 - Upload/download APIs.
 - Backup policy for object data.
 
-### 13. Reporting dashboard read APIs
+### 13. [Resolved] Reporting dashboard read APIs
+
+> **Resolved:** Read APIs and CSV/PDF/Excel exports exist in
+> `backend/code/apps/api/src/reporting/` (`reporting-query.service.ts`, `reporting.controller.ts`).
 
 The event archiver exists as capture-only. Add later:
 
@@ -183,7 +211,7 @@ idea the case exists. Applying it means touching the invoice money math and the 
 Related review comments: code-review-findings-2026-08-25.md, ssu module, P2
 (`ssu.service.ts:72`).
 
-### 20. Full India GST model: IGST, place of supply, HSN/SAC-driven tax
+### 20. [Partially Resolved — IGST/place-of-supply slice] Full India GST model: IGST, place of supply, HSN/SAC-driven tax
 
 **Place-of-supply/IGST slice resolved (2026-09-03)** — see pending-tasks.md Phase 4's "GST
 IGST / place-of-supply split" entry for what shipped and what's still explicitly out of scope
@@ -294,7 +322,10 @@ Some docs describe intended architecture while the implementation is still catch
 - Known temporary shortcuts.
 - Production blockers.
 
-### 16. Fix moved-path references
+### 16. [Resolved] Fix moved-path references
+
+> **Resolved:** Already resolved in `review-comments.md` (note: some older docs still use
+> `new/docs/...` historical paths).
 
 After moving docs into `new/docs/technical-design/`, update internal references such as:
 
