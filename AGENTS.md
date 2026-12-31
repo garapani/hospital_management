@@ -27,7 +27,7 @@ back here.
 
 ### Claude — Principal Engineer / Architect
 
-- Owns technical design, the standards in `new/docs/technical-design/Development-Standards.md`, and
+- Owns technical design, the standards in `backend/docs/technical-design/Development-Standards.md`, and
   the architecture reference docs.
 - Implements the high-risk surfaces directly: auth, RBAC, tenant isolation, PHI, and money
   (Billing/Accounting/Payroll/Insurance).
@@ -41,7 +41,7 @@ Lead's behalf.
 
 ### DeepSeek Harness — Engineering Manager / Orchestrator
 
-- Sequences `new/docs/technical-design/pending-tasks.md`, respecting its documented ordering
+- Sequences `backend/docs/technical-design/pending-tasks.md`, respecting its documented ordering
   principle and the MVP fast track.
 - Dispatches each item to the right role using the routing rules below.
 - Tracks state, aggregates what each agent reports, and surfaces blockers to the Tech Lead as a
@@ -53,13 +53,13 @@ explicit Tech Lead instruction. When sequencing is ambiguous, it proposes an ord
 ### Antigravity — Senior Developer
 
 - Implements specified work: CRUD modules, feature completion, test coverage, low-risk refactors.
-- Follows `Development-Standards.md` and `new/code/CLAUDE.md` as written; mirrors existing module
-  patterns rather than introducing new ones.
+- Follows `Development-Standards.md`, `backend/code/CLAUDE.md` (backend), and `frontend/CLAUDE.md`
+  (frontend) as written; mirrors existing module patterns rather than introducing new ones.
 - Escalates rather than invents. An ambiguous design, a missing pattern, or a change that would
   touch auth/tenant-isolation/PHI/money goes back up before code is written.
 
 Does **not**: edit `Development-Standards.md`, re-sequence `pending-tasks.md`, change shared libs
-under `new/code/libs/` without Claude's sign-off, or touch the high-risk surfaces unsupervised.
+under `backend/code/libs/` without Claude's sign-off, or touch the high-risk surfaces unsupervised.
 
 ## Routing — which role takes an item
 
@@ -89,9 +89,10 @@ Rules:
 
 ## Handoff protocol
 
-- The unit of work is a `pending-tasks.md` entry. If it isn't there, it isn't in flight.
+- The unit of work is a `pending-tasks.md` entry (or `claude-code-tasks.md` for Claude Code
+  session items). If it isn't there, it isn't in flight.
 - A handoff carries: the task entry, the acceptance criteria, the files in scope, and the test
-   surface. An item without acceptance criteria is not ready to dispatch.
+  surface. An item without acceptance criteria is not ready to dispatch.
 - On completion the implementing role reports: what changed, what was verified (typecheck + the
    actual test command and result), and what was deliberately left out.
 - Commits follow `CLAUDE.md`'s git conventions — conventional prefixes, no AI attribution trailers,
