@@ -821,7 +821,11 @@ inside the task.
         `OBJECT_STORAGE_*` env for the API test run) to `backend/code/.github/workflows/ci.yml`
         so `platform-branding.integration-spec.ts` passes in CI, not only on a dev machine with
         MinIO running. Acceptance: the branding suite passes in an environment provisioned only
-        by the CI workflow; full backend suite green.
+        by the CI workflow; full backend suite green. **Image decision (2026-12-31):** the upstream
+        `minio/minio` image is no longer publicly pullable, so CI uses the digest-pinned
+        `dappros/minio` mirror of the same release (`RELEASE.2025-09-07T16-13-09Z`) with an
+        explicit `server /data` command and the `OBJECT_STORAGE_*` env. Dev/prod image replacement
+        is tracked separately in 7.6.
   - [ ] **Frontend Nx sync + typecheck.** Run `nx sync` to regenerate missing/stale TypeScript
         project references (`apps/patient-portal`, `apps/staff-console`), commit the resulting
         tsconfig changes, and get `staff-console:typecheck` (and the workspace `typecheck`) green.
@@ -865,6 +869,23 @@ inside the task.
   (`api:openapi-contract`) from operation-level to request/response field-level, now that the
   baseline is stable. Acceptance: the checker fails on a missing/renamed field, and backend tests
   plus the frontend contract spec stay green.
+- [ ] **7.6 Object-storage image replacement and upgrade drill (Tech Lead decision).** Added
+  2026-12-31 after 7.1 found the pinned `minio/minio:RELEASE.2025-09-07T16-13-09Z` image is no
+  longer publicly pullable (Docker Hub/Quay/GHCR deny it), while `docker-compose.dev.yml:33` and
+  `docker-compose.prod.yml:69` still reference it — fresh dev/prod pulls fail (existing hosts
+  with a cached image keep running). That pinned release is EOL and affected by CVE-2025-62506
+  (service-account/STS privilege escalation; fixed in a release upstream did not publish as a
+  community image); the app uses root credentials only, which limits exposure but does not fix
+  the component. CI (7.1) uses the digest-pinned `dappros` mirror of the same release. **Tech
+  Lead must choose the dev/prod target** — a short-term mirror of the same release, a maintained
+  fork (Chainguard MinIO: nonroot, no curl, newer version; or pgsty/silo), or vendor-supported /
+  other S3-compatible storage — and set a remediation timeline for the CVE. Then: pin the chosen
+  image by digest; in scratch, start it against a copy of a prod-like `/data` volume and verify
+  existing objects stay readable, upload/presign/delete work, and rollback works; update dev/prod
+  compose, any healthcheck change, Deployment-Guide/Runbook (image ref, upgrade/rollback, CVE
+  note), and align CI with the chosen image. Acceptance: fresh `docker compose pull` succeeds,
+  existing-data upgrade verified, branding/logo smoke passes, and no production switch happens
+  without Tech Lead sign-off.
 
 ## Dependencies worth calling out explicitly
 
