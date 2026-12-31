@@ -692,7 +692,7 @@ Follow the PRD's own phase ordering as-is:
   salary (the payroll base), searchable/paginated list, soft-delete. Permissions
   `employee.read`/`employee.manage` → HR/Payroll Admin, Hospital Admin, Super Admin. Migration
   `0041`; 8 tests.
-- Phase 6: Document and Print, full Reporting/Dashboard — **first slice done (2026-09-02):**
+- [x] Phase 6: Document and Print, full Reporting/Dashboard — **first slice done (2026-09-02):**
   patient ID label printing — `GET /patients/:id/id-label.pdf` (a 4in x 2in wristband/file-folder
   label: name, patient number, gender/DOB, blood group, QR-encoded patientId), `patients.read`-
   gated, via the existing `@hospital/pdf` lib (no new dependency — pdfmake's built-in QR support,
@@ -713,9 +713,14 @@ Follow the PRD's own phase ordering as-is:
   requisition detail screens (Verified-status only, matching the backend's own gate), and
   CSV/PDF/Excel export buttons on the Reporting Dashboard's Events/Revenue panels. Excel export
   shipped as a new `@hospital/excel` platform lib (exceljs-backed, mirrors `@hospital/pdf`'s
-  thin-wrapper shape) — also used for a third export format on the accounting reports below. The
-  full Reporting/Dashboard aggregation UI (charts/summaries beyond the existing event-counts and
-  revenue panels) remains open, not blocked on anything. **Helpdesk**, **Marketing
+  thin-wrapper shape) — also used for a third export format on the accounting reports below.
+  **Full Reporting/Dashboard aggregation UI done (2026-12-31):** new
+  `GET /reporting/dashboard/overview` returns one date-filtered archive read model (event totals
+  by type/day, net-revenue summary, daily net revenue); the frontend Overview now has a date-range
+  filter applied to the list and exports too, KPI cards, net-revenue and event-mix charts, and
+  breakdown tables. The event list now consumes the shared `{ data, meta }` pagination contract;
+  `InvoiceReturned` is filterable; date-only `to` filters include the whole day. See
+  `Development-Standards.md` §143. **Helpdesk**, **Marketing
   & Referral**, and **Social Service Unit are done (2026-08-20)**.
   - **Marketing & Referral:** referral-source catalog (typed, soft-delete) + patient referral
     records (source must be active, optional referring doctor, actor-derived recordedBy).

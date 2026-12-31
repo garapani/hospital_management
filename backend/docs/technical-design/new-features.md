@@ -156,6 +156,10 @@ The PRD lists MinIO for DICOM, PDF reports, Excel exports, and documents. Add:
 
 > **Resolved:** Read APIs and CSV/PDF/Excel exports exist in
 > `backend/code/apps/api/src/reporting/` (`reporting-query.service.ts`, `reporting.controller.ts`).
+> The Phase 6 aggregation/UI follow-through is complete (2026-12-31):
+> `GET /reporting/dashboard/overview` supplies one date-filtered aggregate read model, and the
+> staff-console overview renders KPIs, net-revenue/event-mix charts, breakdowns, and date-range-
+> filtered event/export flows. See `pending-tasks.md` Phase 6 and `Development-Standards.md` §143.
 
 The event archiver exists as capture-only. Add later:
 

@@ -39,7 +39,7 @@ earlier and never got checklist entries — the table below is the authoritative
 | `admissions` | Phase 1 | Yes | Done | Create/list/get/transfer/discharge + discharge summaries (migration 0030). **F1 confirmed fixed** (routes ordered correctly); **2026-08-30:** admissions + discharge-summary DTOs now @IsUUID on all id fields + @IsDateString on follow-up date (§107 gap) |
 | `billing` | Phase 1 | Yes | Done | Invoices/deposits/returns/record-payment + **automatic charge-capture** from Lab/Radiology/Pharmacy (2026-08-20, `ChargeCaptureSubscriber`). Settlement deliberately deferred to Insurance & Claims (per original Billing spec). **2026-08-30:** invoice DTO — @IsUUID on patient/source ids, @Min(0) on unitPrice; payment/deposit amounts and paymentMode were already service-guarded. **2026-09-03:** GST IGST/place-of-supply split (was CGST+SGST-only regardless of state; new-features.md #20's IGST slice, HSN/SAC rate lookup and GSTR reporting still not done) |
 | `orders` | Phase 1 | Yes | Done | Central order placement, routes to Lab/Radiology/Pharmacy, completion routing via `completeItemInTransaction`. **2026-08-30:** CreateOrderDto @IsUUID on patient/source ids (§107 gap) |
-| `reporting` | Phase 1 (archiver) + Phase 6 | Yes | Done (ahead) | Event archiver + read APIs + CSV/PDF/Excel export; frontend dashboard page has export buttons wired for all three (2026-09-02). Full aggregation UI is partial (frontend reporting page ships what exists). **2026-08-30 module pass:** clean — shared DateRangeQueryDto, NaN-hardened pagination. **2026-09-03:** writes now go through a transactional outbox first (same fix/tradeoff as `audit` above) — dashboard reads lag the business write by up to 5s default, not real-time |
+| `reporting` | Phase 1 (archiver) + Phase 6 | Yes | Done | Event archiver + read APIs + CSV/PDF/Excel export; frontend dashboard page has export buttons wired for all three (2026-09-02). **2026-12-31:** full Phase 6 aggregation/UI closed out — date-filtered `dashboard/overview` read model, KPI cards, net-revenue/event-mix charts, filtered event list/export flows, and fixed `{ data, meta }` consumption. **2026-08-30 module pass:** clean — shared DateRangeQueryDto, NaN-hardened pagination. **2026-09-03:** writes now go through a transactional outbox first (same fix/tradeoff as `audit` above) — dashboard reads lag the business write by up to 5s default, not real-time |
 | `clinical/vitals` | Phase 4 | Yes | Done | Full CRUD |
 | `clinical/encounters` | Phase 4 | Yes | Done | Notes/diagnoses/prescriptions (create + patient-scoped list) |
 | `clinical/triage` | Phase 4 | Yes | Done | Create/list/get/update/link-patient; covers PRD's Emergency module (ER intake/triage) |
@@ -86,9 +86,10 @@ before the current pending-task pipeline existed — that's why they appear in n
 not because they were skipped. Same explanation covers appointments' F5 validation gap and
 admissions' F1 route collision (oldest modules, least hardening).
 
-### Reporting shipped ahead of its PRD phase slot (unchanged)
-Read APIs + exports + dashboard page exist; the PRD's "full aggregation/UI" Phase 6 wording is
-partially already satisfied. Don't re-schedule done work.
+### Reporting shipped ahead of its PRD phase slot — now complete
+Read APIs + exports + dashboard page exist; the PRD's "full aggregation/UI" Phase 6 wording was
+partially satisfied until 2026-12-31, when the overview aggregation endpoint and dashboard UI
+landed. Don't re-schedule done work.
 
 ### Automatic charge-capture — RESOLVED (was a surprise in the 2026-08-09 audit)
 The original audit's "no automatic charge-capture from clinical modules into Billing" is fixed

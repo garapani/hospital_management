@@ -5363,3 +5363,27 @@ investigated further given the evidence pointed at environment-specific accumula
 reproducible code — but it's the reason `migrate-tenants.ts`'s own "verify the columns actually
 landed, don't just trust the migrations table" instinct (see the `migration-safety-check` skill)
 is worth following literally after any real backfill, not treated as boilerplate caution.
+
+## 143. A reporting dashboard should aggregate on the server and treat a date-only end filter as the whole day
+
+Closing PRD Phase 6's reporting gap (`pending-tasks.md` Phase 6) added
+`GET /reporting/dashboard/overview`. It returns one archive read model for the selected range:
+`totalEvents`, event counts by type and by day, a net-revenue summary (payments collected,
+refunds issued, payment/return counts), and daily net revenue. The existing event-counts/revenue
+endpoints remain for narrower consumers, but the dashboard should consume the overview rather
+than re-deriving KPIs from multiple endpoints and keeping their date filters in sync. Revenue is
+still net money collected (`PaymentRecorded` − `InvoiceReturned`), not deposits or invoice totals.
+
+The date-range boundary is part of the contract. The dashboard's date picker sends date-only
+values (`YYYY-MM-DD`), and Postgres casts those to midnight — so `to=2026-01-31` previously
+excluded every event later that day. `ReportingQueryService.applyDateRange()` now expands a
+date-only `from` to the start of that UTC day and a date-only `to` to `23:59:59.999Z`; full ISO
+instants are left untouched. The frontend formats picker values from local date parts rather than
+`toISOString()`, so an IST user's chosen date is not shifted back one day. The inclusive-end
+behavior is pinned by `reporting-overview.integration-spec.ts`.
+
+The same pass corrected the reporting dashboard's event list to consume the shared paginated
+`{ data, meta }` envelope (its frontend model still expected the pre-pagination `{ items, total }`
+shape), and added `InvoiceReturned` to the event-type filter. Keep new aggregate fields on the
+overview response vertical: if the UI needs another KPI, derive it from the one server-side
+overview rather than adding another client-side re-aggregation path.
