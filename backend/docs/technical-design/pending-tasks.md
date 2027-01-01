@@ -1110,6 +1110,12 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   rates remain preserved as overrides.
 - **A granted Marketing consent remains valid across consent notice versions**; no
   re-consent-on-notice-change is required (Tech Lead decision, 2027-01-01).
+- **Manual invoice lines with a supplied HSN/SAC code use `defaultTaxPercent` when no catalog rate
+  matches**, consistent with auto-capture; a manual line with no code still uses 0 unless
+  `taxPercent` is supplied (Tech Lead decision, 2027-01-01).
+- **`GET /billing/settings` is readable with `billing.read`** while edits remain
+  `master-data.manage`; Billing/Accounts Staff can open the billing-settings screen read-only
+  (Tech Lead decision, 2027-01-01).
 
 - [x] **8.1 GST rate governance (backend).** **Resolved (2027-01-01):** Build a platform-global HSN/SAC catalog editable by
   Super Admin, with effective-dated rate versions and history, plus optional per-tenant overrides.
@@ -1131,7 +1137,7 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   stripped from customer JWTs. Rollout requires `api:seed-rbac` (docs updated); isolated critic
   audit PASS (153 suites / 1288 tests green in isolation). Commits `5750121`, `1eea435`,
   `89011a2`.
-- [ ] **8.2 HSN/SAC-driven auto-capture and billing settings (backend).** Depends on 8.1. Add a
+- [x] **8.2 HSN/SAC-driven auto-capture and billing settings (backend).** **Resolved (2027-01-01):** Depends on 8.1. Add a
   nullable HSN/SAC code to billable lab tests, radiology imaging items, and inventory/pharmacy
   items with API support to set it; at charge-capture resolve the per-item code against the
   effective catalog for the invoice date (tenant override → global → `defaultTaxPercent` fallback
@@ -1140,7 +1146,19 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   snapshots immutable. Acceptance: mapped items get the effective rate; effective-date boundary,
   override precedence, and fallback tests; auto-captured invoice lines carry the resolved
   taxPercent; manual lookup and auto-capture agree; existing invoice snapshots unchanged; catalog-
-  item tests/OpenAPI metadata updated.
+  item tests/OpenAPI metadata updated. **Implementation:** migration 0112 adds nullable
+  `hsnSacCode` to lab tests, radiology items, and inventory/pharmacy items (create/update DTOs,
+  trim/uppercase, clear, max 20; no backfill); auto-capture resolves the per-item code at the
+  invoice's IST date (override → global) and falls back to `defaultTaxPercent` only when no
+  code/rate matches; manual lookup uses the same resolver and now the same default fallback for
+  an unmatched code (no-code manual lines stay 0 unless explicit); invoice-line snapshots are
+  immutable; billing-settings API exposes `defaultTaxPercent` and GET is readable with
+  `billing.read` (PATCH remains `master-data.manage`). Critic audit PASS; full local suite 157
+  passed/1 skipped suites, 1334 tests; CI green on `aac8bd8` after the public-schema migration
+  race was fixed (`b8a5740`/`aac8bd8`). Commits `702edd3`, `b8a5740`, `aac8bd8`, `5bddb8e`,
+  `0952b5f`. Notes: existing catalog items stay uncoded and therefore use defaultTaxPercent until
+  an admin assigns codes; the 8.7 route-guard follow-up lets billing.read users view the page
+  read-only. Docs §152/§153.
 - [x] **8.3 GST outward-supply reporting exports (backend).** **Resolved (2027-01-01):** Extend the internal GST summary
   (`/billing/reports/gst-summary` and the UI in 8.7) to produce HSN/SAC-wise outward-supply totals
   by tax rate with CGST/SGST/IGST split, taxable value, total tax, and invoice totals for a date

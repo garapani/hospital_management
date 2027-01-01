@@ -6000,11 +6000,14 @@ resolved `hsnSacCode`, `taxPercent`, and CGST/SGST/IGST amounts; the code is ret
 even when the default-rate fallback applies. A newly created invoice uses today's business date;
 a line appended to an existing open invoice uses that invoice's date. Existing lines are never
 rewritten. Manual invoice lookup uses the same resolver and explicit `taxPercent` still wins; a
-manual no-match keeps the legacy 0 fallback (the defaultTaxPercent fallback is for auto-captured
-lines only).
+manual line with a supplied code but no matching catalog rate falls back to
+`billing_settings.defaultTaxPercent`, consistent with auto-capture (Tech Lead decision,
+2027-01-01). A manual line with no HSN/SAC code still has no catalog lookup and keeps 0 unless the
+user supplies an explicit taxPercent.
 
-The billing-settings API now explicitly returns `defaultTaxPercent` (GET/PATCH); the settings UI
-and catalog-item HSN/SAC fields are 8.7. Migration `0112` is nullable-only and its `down()` drops
+The billing-settings API explicitly returns `defaultTaxPercent` (GET/PATCH); GET requires
+`billing.read` (read-only), PATCH remains `master-data.manage`, and the settings UI and
+catalog-item HSN/SAC fields are 8.7. Migration `0112` is nullable-only and its `down()` drops
 the columns (losing assigned codes); there is no backfill of existing item codes. Tests cover
 lab/radiology/pharmacy-order/walk-in capture, global rates, tenant-override precedence, default
 fallback (no code and unmatched code, with the code retained), future-version and invoice-date
