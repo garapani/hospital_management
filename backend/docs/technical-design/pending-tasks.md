@@ -1036,10 +1036,10 @@ inside the task.
   no boundary errors or hidden suppressions, and the standards table matches the config. This is
   a follow-up, not part of the 7.1 gate.
 - [ ] **7.8 Response DTO metadata coverage for the rest of the API.** Added 2026-12-31 from the
-  7.5 coverage report: request fields are enforced for 72 detected typed request bodies across
-  24 of the 39 frontend services; the other 15 services use `this.api` and are outside the
-  scanner (7.10). 171 of the 179 typed frontend responses still have no Swagger response schema
-  (only the patients slice — 8 responses — is checked). Add explicit response DTOs and
+  7.5 coverage report. As of the 8.7 audit the checker sees 24 of 40 frontend services (76 typed
+  request bodies / 368 request fields); 16 services / 136 calls use `this.api` and are outside
+  the scanner (7.10). 175 typed frontend responses still have no Swagger response schema (only
+  the patients slice — 8 responses / 195 response fields — is checked). Add explicit response DTOs and
   `@ApiOkResponse`/`@ApiCreatedResponse` metadata domain by domain, re-running
   `api:openapi-contract` and tracking the checked/missing counts here. Acceptance: every typed
   frontend response either has a non-empty response schema checked by the field contract or is
@@ -1052,7 +1052,7 @@ inside the task.
   the operator is documented in the Runbook.
 - [ ] **7.10 Contract scanner coverage for `this.api` services.** Added 2026-12-31 from the final
   7.5 critic audit: both scanners only match `this.apiClient.*`, but 15 of the 39 frontend
-  `*-api.service.ts` files inject ApiClientService as `api` and call `this.api.*` (124 calls:
+  `*-api.service.ts` files at that time injected ApiClientService as `api` and called `this.api.*` (124 calls:
   41 GET, 40 POST, 37 PATCH, 1 PUT, 5 DELETE; 78 with bodies). Those calls are outside the
   operation and field checks. A temporary-copy probe that generalized the matcher added 124
   calls / 47 requests / 212 request fields and surfaced **31 real request-field mismatches**:
@@ -1061,8 +1061,12 @@ inside the task.
   schema, which requires accountCode/name/type — a possible route/DTO conflict needing an
   architect decision), and vitals 1 (PATCH `/vitals/:id` `appointmentId`). Extend both scanners
   to recognize any property initialized from `inject(ApiClientService)` (at least `apiClient`
-  and `api`), triage/fix the 31 mismatches, and update the coverage counts and guards.
-  Acceptance: all 39 services (not 24) are scanned for operations and fields, every literal call
+  and `api`), triage/fix the 31 mismatches, and update the coverage counts and guards. **8.7
+  update (2027-01-01):** the frontend now has 40 API services; 16 of them (136 calls, including
+  all new platform-gst, billing-settings, and inventory calls) use `this.api`, so the blind spot
+  has grown. The 8.7 critic manually verified the new 8.7 routes/DTO fields against Swagger and
+  found no current mismatch, but they are not protected by CI. Acceptance: all frontend API
+  services (currently 40) are scanned for operations and fields, every literal call
   has a matched operation, every declared body is field-checked, mismatches are fixed or
   documented with rationale, and the coverage guard pins the expanded counts. Until this lands,
   do not read 7.5's coverage guarantee as covering the unscanned 15 services.
@@ -1194,13 +1198,21 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   API and UI are not built (8.8/operator versions); re-consent-on-notice-change is deliberately
   not required (Tech Lead decision; guard checks current granted state only); unit test for the
   404 no-notice path is desirable but not a blocker.
-- [ ] **8.5 DPDP data-subject rights and grievance intake (backend).** Add tenant-scoped records
+- [x] **8.5 DPDP data-subject rights and grievance intake (backend).** **Resolved (2027-01-01):** Add tenant-scoped records
   linked to a patient for access/correction requests and grievances, with status/resolution,
   requester/actor and timestamps, audit trail, and permission-gated create/list/get/update APIs
   (staff-mediated). Include a DPDP-request marker/link for correction requests without changing
   ordinary patient CRUD semantics; no per-patient erasure/anonymisation or portal surface this
   round. Acceptance: lifecycle and validation tests, patient linkage, tenant isolation,
   permission checks and RBAC seed updates, audit trail; no deletion of clinical/billing records.
+  **Implementation:** new `privacy` module, migration 0113 with never-deleted
+  `data_subject_requests` (Access|Correction; Open → InProgress → Completed|Rejected) and
+  `grievances` (Open → InProgress → Resolved|Rejected), patient FK RESTRICT, validated lifecycle,
+  terminal-state immutability, same-transaction correction marker audit on the patient (Completed
+  only), `privacy.read`/`privacy.manage` (Hospital Admin + Super Admin manage; Auditor read) and
+  the `privacy` prefix always-on in package filtering. Commits `12bb758`, `c9fccc5`, `8fbb342`,
+  `6639e13`; CI green on `d66cb0f`; full privacy targeted suites green; critic audit requested.
+  UI is 8.8; erasure/portal remain out of scope.
 - [ ] **8.6 DPDP retention configuration and named breach contacts (backend).** Add tenant-level
   retention-policy configuration by data category with a safe evaluation/dry-run/flagging path;
   do not enable automatic irreversible deletion of PHI, clinical, or billing records this round,
@@ -1210,7 +1222,7 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   Acceptance: configuration APIs and validation, dry-run candidate evaluation without deletions,
   contact storage/audit tests, docs accurate; any category/duration policy left to a documented
   admin setting rather than invented.
-- [ ] **8.7 GST frontend.** Build the Super Admin UI for the global HSN/SAC catalog (list,
+- [x] **8.7 GST frontend.** **Resolved (2027-01-01):** Build the Super Admin UI for the global HSN/SAC catalog (list,
   effective-dated add/edit, history) and optional tenant overrides; expose `defaultTaxPercent` in
   billing settings; add HSN/SAC fields to the lab, radiology, and inventory/pharmacy item forms;
   add CSV/XLSX export controls to the GST summary UI. Honor the permission model (hospital admins
@@ -1218,7 +1230,16 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   frontend lint/typecheck/test/build green. Billing/Accounts Staff without
   `billing.gst-override.manage` must not see Add/Edit/deactivate controls; Super Admin gets the
   global-catalog UI only, and that UI must let Super Admin populate the initially empty catalog.
-  Depends on 8.1–8.3.
+  Depends on 8.1–8.3. **Implementation:** commits `189eb00` (Super Admin catalog route under
+  PlatformShell + `billing.gst-catalog.manage`, effective-dated versions/history, empty-catalog
+  prompt; tenant override version/history UI gated on `billing.gst-override.manage`;
+  `defaultTaxPercent` in settings; HSN/SAC fields and add/edit dialogs on lab, radiology, and
+  inventory/pharmacy item forms; GST summary invoice totals + CSV/XLSX exports) and `fe9c399`
+  (billing.read can open `/admin/billing-settings` read-only; writes stay permission-gated).
+  Critic audit PASS; frontend CI green on `189eb00` and `fe9c399`; staff-console 120 suites /
+  1027 tests green. The contract checker still passes (204 calls / 40 services, 368 request
+  fields / 76 requests, 195 response fields / 8 responses), but the new `this.api` calls are
+  outside it — see 7.10; 175 typed responses still lack response schemas — see 7.8.
 - [ ] **8.8 DPDP frontend.** UI for DataSharing consent and versioned notice on registration and
   the consent-management dialog; staff UI for access/correction requests and grievance intake;
   retention-policy and breach-contact configuration screens. Keep the portal staff-mediated (no

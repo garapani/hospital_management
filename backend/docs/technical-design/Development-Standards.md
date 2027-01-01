@@ -6096,3 +6096,28 @@ foreign keys. Rollout: `api:migrate-tenants` (or fresh provisioning).
 self-service/withdrawal, deletion of clinical/billing records, any automatic patient-record
 mutation from a request, and the 8.8 frontend UI. `privacy` is not a new shared library and does
 not add a new RBAC role.
+
+## 155. GST frontend permission model and contract-checker blind spot (Phase 8.7)
+
+`/platform/gst-catalog` is nested under PlatformShell (platform-tenant guard) and additionally
+requires `billing.gst-catalog.manage` (Super Admin only). It is the only UI for the
+platform-global HSN/SAC catalog: the catalog starts empty and Super Admin adds entries,
+effective-dated versions, and views history/audit. Tenant users never call the platform
+endpoints.
+
+`/admin/billing-settings` is reachable with `master-data.manage` **or** `billing.read`. General
+settings edits and Save require `master-data.manage`; Add/Edit/New Version/History/Deactivate on
+tenant rates require `billing.gst-override.manage`; the component's write methods also
+early-return without the permission, so hiding buttons is not the only gate. Billing/Accounts
+Staff see the page read-only (no Save/Add/Edit controls). Backend `GET /billing/settings`
+requires `billing.read`; `PATCH /billing/settings` remains `master-data.manage`. Super Admin
+edits the global catalog only; tenant overrides remain Hospital Admin's. Route and menu behavior
+is pinned by `app.routes.spec.ts`, `app-shell.spec.ts`, and `billing-settings.spec.ts`.
+
+**Contract-checker blind spot:** both OpenAPI scanners still recognize only `this.apiClient.*`.
+As of 8.7, 16 of the 40 frontend `*-api.service.ts` files (136 calls — including all new
+platform-gst, billing-settings, and inventory calls) use `this.api.*` and are not scanned. The
+8.7 critic manually verified the new routes and DTO fields against Swagger and found no current
+mismatch, but a path/field drift in those services would not be caught by CI. This is tracked as
+pending-tasks 7.10; a green `api:openapi-contract` is not proof of coverage for `this.api`
+services. (175 typed frontend responses still lack Swagger response schemas — 7.8.)
