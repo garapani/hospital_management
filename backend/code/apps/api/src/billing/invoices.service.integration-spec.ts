@@ -276,12 +276,17 @@ describe('InvoicesService (integration)', () => {
       );
       const unknownCode = `${GST_CODE_PREFIX}-UNKNOWN`;
       const patient = await makePatient(ctx, '5550000203');
-      const priorDefault = await ctx.inTenant(async () => {
-        const existing = await billingSettingsService.get();
-        return Number(existing?.defaultTaxPercent ?? 0);
-      });
+      const priorSettings = await ctx.inTenant(() =>
+        billingSettingsService.get(),
+      );
       await ctx.inTenant(() =>
-        billingSettingsService.update({ defaultTaxPercent: 18 }),
+        billingSettingsService.update({
+          gstin: priorSettings?.gstin ?? '27AAAAA0000A1Z5',
+          stateCode: priorSettings?.stateCode ?? '27',
+          hospitalLegalName:
+            priorSettings?.hospitalLegalName ?? 'Test Hospital',
+          defaultTaxPercent: 18,
+        }),
       );
 
       const invoice = await ctx.inTenant(() =>
@@ -323,9 +328,24 @@ describe('InvoicesService (integration)', () => {
       )!;
       expect(unknownLine.taxPercent).toBe(18);
       expect(unknownLine.hsnSacCode).toBe(unknownCode);
-      await ctx.inTenant(() =>
-        billingSettingsService.update({ defaultTaxPercent: priorDefault }),
-      );
+      if (priorSettings) {
+        await ctx.inTenant(() =>
+          billingSettingsService.update({
+            gstin: priorSettings.gstin,
+            stateCode: priorSettings.stateCode,
+            hospitalLegalName: priorSettings.hospitalLegalName,
+            defaultTaxPercent: Number(priorSettings.defaultTaxPercent ?? 0),
+          }),
+        );
+      } else {
+        await ctx.inTenant(() =>
+          ctx.tenantConnection.runInTenantSchema((manager) =>
+            manager.query(`DELETE FROM billing_settings WHERE id = $1`, [
+              'default',
+            ]),
+          ),
+        );
+      }
     });
 
     it('keeps historical invoice line tax snapshots unchanged when the catalog rate changes', async () => {
