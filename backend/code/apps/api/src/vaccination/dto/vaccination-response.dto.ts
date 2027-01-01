@@ -16,13 +16,13 @@ export class VaccinationVaccinationListResultResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   administeredDate!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   batchNumber!: string;
 
   @ApiProperty({ type: String })
   administeredBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 }
 
@@ -68,12 +68,12 @@ export class VaccinationVaccinationRecordResponseDto {
   @ApiProperty({ type: String })
   administeredDate!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   batchNumber!: string;
 
   @ApiProperty({ type: String })
   administeredBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 }

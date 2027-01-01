@@ -10,10 +10,10 @@ export class AdmissionsAdmissionResponseDto {
   @ApiProperty({ type: String })
   admissionSource!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sourceAppointmentId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sourceTriageEntryId!: string;
 
   @ApiProperty({ type: String })
@@ -31,19 +31,19 @@ export class AdmissionsAdmissionResponseDto {
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargeDate!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargeType!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargeCondition!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargeSummary!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargedBy!: string;
 
   @ApiProperty({ type: String })
@@ -63,10 +63,10 @@ export class AdmissionsAdmissionListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   admissionSource!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sourceAppointmentId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sourceTriageEntryId!: string;
 
   @ApiProperty({ type: String })
@@ -84,19 +84,19 @@ export class AdmissionsAdmissionListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargeDate!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargeType!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargeCondition!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargeSummary!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargedBy!: string;
 
   @ApiProperty({ type: String })
@@ -144,10 +144,10 @@ export class AdmissionsActiveAdmissionResponseDto {
   @ApiProperty({ type: String })
   admissionSource!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sourceAppointmentId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sourceTriageEntryId!: string;
 
   @ApiProperty({ type: String })
@@ -165,19 +165,19 @@ export class AdmissionsActiveAdmissionResponseDto {
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargeDate!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargeType!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargeCondition!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargeSummary!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargedBy!: string;
 
   @ApiProperty({ type: String })
@@ -197,7 +197,7 @@ export class AdmissionsDischargeSummaryResponseDto {
   @ApiProperty({ type: String })
   patientId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   primaryDiagnosis!: string;
 
   @ApiProperty({ type: [String] })
@@ -206,40 +206,40 @@ export class AdmissionsDischargeSummaryResponseDto {
   @ApiProperty({ type: [String] })
   proceduresPerformed!: string[];
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   hospitalCourse!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dischargeMedications!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   followUpInstructions!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   warningSigns!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   activityRestrictions!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   followUpAppointmentDate!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   followUpDoctorId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dietRecommendations!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   additionalNotes!: string;
 
   @ApiProperty({ type: String })
   preparedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reviewedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reviewedAt!: string;
 
   @ApiProperty({ type: String })

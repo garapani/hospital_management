@@ -4,7 +4,7 @@ export class AppointmentsAppointmentResponseDto {
   @ApiProperty({ type: String })
   id!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   patientId!: string;
 
   @ApiProperty({ type: String })
@@ -22,10 +22,10 @@ export class AppointmentsAppointmentResponseDto {
   @ApiProperty({ type: String })
   appointmentTime!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   doctorId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   departmentId!: string;
 
   @ApiProperty({ type: String })
@@ -34,10 +34,10 @@ export class AppointmentsAppointmentResponseDto {
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reason!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelledRemarks!: string;
 
   @ApiProperty({ type: String })
@@ -51,7 +51,7 @@ export class AppointmentsAppointmentListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   id!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   patientId!: string;
 
   @ApiProperty({ type: String })
@@ -69,10 +69,10 @@ export class AppointmentsAppointmentListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   appointmentTime!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   doctorId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   departmentId!: string;
 
   @ApiProperty({ type: String })
@@ -81,10 +81,10 @@ export class AppointmentsAppointmentListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reason!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelledRemarks!: string;
 
   @ApiProperty({ type: String })
@@ -136,7 +136,7 @@ export class AppointmentsDoctorScheduleResponseDto {
 }
 
 export class AppointmentsDepartmentScheduleResponseDto {
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   maxCapacity!: number;
 
   @ApiProperty({ type: Number })
@@ -190,13 +190,13 @@ export class AppointmentsDoctorLeaveResponseDto {
   @ApiProperty({ type: String })
   leaveDate!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   startTime!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   endTime!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reason!: string;
 
   @ApiProperty({ type: String })

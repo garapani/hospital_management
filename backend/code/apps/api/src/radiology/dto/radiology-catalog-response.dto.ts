@@ -7,7 +7,7 @@ export class RadiologyCatalogRadiologyImagingTypeResponseDto {
   @ApiProperty({ type: String })
   name!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   procedureCoding!: string;
 
   @ApiProperty({ type: Number })
@@ -30,16 +30,16 @@ export class RadiologyCatalogRadiologyImagingItemResponseDto {
   @ApiProperty({ type: String })
   name!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   procedureCode!: string;
 
   @ApiProperty({ type: Number })
   displaySequence!: number;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   price!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   hsnSacCode!: string;
 
   @ApiProperty({ type: Boolean })

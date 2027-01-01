@@ -10,13 +10,13 @@ export class InsuranceInsurancePayerResponseDto {
   @ApiProperty({ enum: ['Government', 'Private'] })
   type!: 'Government' | 'Private';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   contactPerson!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   phone!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   address!: string;
 
   @ApiProperty({ type: Boolean })
@@ -42,10 +42,10 @@ export class InsurancePatientPolicyListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   policyNumber!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   insuredName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   relationshipToInsured!: string;
 
   @ApiProperty({ type: String })
@@ -107,10 +107,10 @@ export class InsurancePatientPolicyResponseDto {
   @ApiProperty({ type: String })
   policyNumber!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   insuredName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   relationshipToInsured!: string;
 
   @ApiProperty({ type: String })
@@ -180,25 +180,25 @@ export class InsuranceInsuranceClaimListResponseDtoDataItemDto {
   @ApiProperty({ type: Number })
   amountClaimed!: number;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   amountApproved!: number;
 
   @ApiProperty({ enum: ['Draft', 'Paid', 'Submitted', 'Approved', 'Rejected'] })
   status!: 'Draft' | 'Paid' | 'Submitted' | 'Approved' | 'Rejected';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   remarks!: string;
 
   @ApiProperty({ type: String })
   submittedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   processedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   submittedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   processedAt!: string;
 
   @ApiProperty({ type: String })
@@ -251,25 +251,25 @@ export class InsuranceInsuranceClaimResponseDto {
   @ApiProperty({ type: Number })
   amountClaimed!: number;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   amountApproved!: number;
 
   @ApiProperty({ enum: ['Draft', 'Paid', 'Submitted', 'Approved', 'Rejected'] })
   status!: 'Draft' | 'Paid' | 'Submitted' | 'Approved' | 'Rejected';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   remarks!: string;
 
   @ApiProperty({ type: String })
   submittedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   processedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   submittedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   processedAt!: string;
 
   @ApiProperty({ type: String })

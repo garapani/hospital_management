@@ -13,7 +13,7 @@ export class SsuCaseListResultResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   caseType!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   eligibilityNotes!: string;
 
   @ApiProperty({ type: Number })
@@ -25,13 +25,13 @@ export class SsuCaseListResultResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   appliedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   approvedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   approvedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   decisionNotes!: string;
 
   @ApiProperty({ type: String, required: false })
@@ -76,7 +76,7 @@ export class SsuSsuCaseResponseDto {
   @ApiProperty({ type: String })
   caseType!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   eligibilityNotes!: string;
 
   @ApiProperty({ type: Number })
@@ -88,13 +88,13 @@ export class SsuSsuCaseResponseDto {
   @ApiProperty({ type: String })
   appliedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   approvedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   approvedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   decisionNotes!: string;
 
   @ApiProperty({ type: String, required: false })

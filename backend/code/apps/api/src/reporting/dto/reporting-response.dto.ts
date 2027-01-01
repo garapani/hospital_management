@@ -104,7 +104,7 @@ export class ReportingReportingEventsResultResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   occurredAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   correlationId!: string;
 
   @ApiProperty({ type: String })

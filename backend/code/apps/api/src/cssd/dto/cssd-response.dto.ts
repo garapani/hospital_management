@@ -10,7 +10,7 @@ export class CssdCssdInstrumentResponseDto {
   @ApiProperty({ type: String })
   name!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   category!: string;
 
   @ApiProperty({ type: Number })
@@ -30,22 +30,22 @@ export class CssdCssdSterilizationCycleListResponseDtoDataItemDto {
   @ApiProperty({ enum: ['Steam', 'ETO', 'Chemical'] })
   method!: 'Steam' | 'ETO' | 'Chemical';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   startedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedAt!: string;
 
   @ApiProperty({ enum: ['InProgress', 'Completed', 'Failed'] })
   status!: 'InProgress' | 'Completed' | 'Failed';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sterileExpiryAt!: string;
 
   @ApiProperty({ type: String })
   operatedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   failureReason!: string;
 }
 
@@ -83,21 +83,21 @@ export class CssdCssdSterilizationCycleResponseDto {
   @ApiProperty({ enum: ['Steam', 'ETO', 'Chemical'] })
   method!: 'Steam' | 'ETO' | 'Chemical';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   startedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedAt!: string;
 
   @ApiProperty({ enum: ['InProgress', 'Completed', 'Failed'] })
   status!: 'InProgress' | 'Completed' | 'Failed';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sterileExpiryAt!: string;
 
   @ApiProperty({ type: String })
   operatedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   failureReason!: string;
 }

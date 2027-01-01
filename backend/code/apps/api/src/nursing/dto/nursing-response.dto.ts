@@ -13,19 +13,19 @@ export class NursingNursingTaskListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   description!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dueAt!: string;
 
   @ApiProperty({ enum: ['Cancelled', 'InProgress', 'Completed', 'Pending'] })
   status!: 'Cancelled' | 'InProgress' | 'Completed' | 'Pending';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   assignedTo!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedAt!: string;
 }
 
@@ -64,19 +64,19 @@ export class NursingNursingTaskResponseDto {
   @ApiProperty({ type: String })
   description!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dueAt!: string;
 
   @ApiProperty({ enum: ['Cancelled', 'InProgress', 'Completed', 'Pending'] })
   status!: 'Cancelled' | 'InProgress' | 'Completed' | 'Pending';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   assignedTo!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedAt!: string;
 }
 
@@ -93,22 +93,22 @@ export class NursingMedicationAdministrationListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   dose!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   route!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   scheduledAt!: string;
 
   @ApiProperty({ enum: ['Scheduled', 'Administered', 'Skipped'] })
   status!: 'Scheduled' | 'Administered' | 'Skipped';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   administeredBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   administeredAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 }
 
@@ -151,22 +151,22 @@ export class NursingMedicationAdministrationResponseDto {
   @ApiProperty({ type: String })
   dose!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   route!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   scheduledAt!: string;
 
   @ApiProperty({ enum: ['Scheduled', 'Administered', 'Skipped'] })
   status!: 'Scheduled' | 'Administered' | 'Skipped';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   administeredBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   administeredAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 }
 
@@ -177,7 +177,7 @@ export class NursingShiftHandoffNoteListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   admissionId!: string;
 
-  @ApiProperty({ enum: ['Day', 'Evening', 'Night'] })
+  @ApiProperty({ enum: ['Day', 'Evening', 'Night'], nullable: true })
   shift!: 'Day' | 'Evening' | 'Night';
 
   @ApiProperty({ type: String })
@@ -186,10 +186,10 @@ export class NursingShiftHandoffNoteListResponseDtoDataItemDto {
   @ApiProperty({ type: Boolean })
   acknowledged!: boolean;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   acknowledgedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   acknowledgedAt!: string;
 
   @ApiProperty({ type: String })
@@ -230,7 +230,7 @@ export class NursingShiftHandoffNoteResponseDto {
   @ApiProperty({ type: String })
   admissionId!: string;
 
-  @ApiProperty({ enum: ['Day', 'Evening', 'Night'] })
+  @ApiProperty({ enum: ['Day', 'Evening', 'Night'], nullable: true })
   shift!: 'Day' | 'Evening' | 'Night';
 
   @ApiProperty({ type: String })
@@ -239,10 +239,10 @@ export class NursingShiftHandoffNoteResponseDto {
   @ApiProperty({ type: Boolean })
   acknowledged!: boolean;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   acknowledgedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   acknowledgedAt!: string;
 
   @ApiProperty({ type: String })

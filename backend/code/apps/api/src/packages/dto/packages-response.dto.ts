@@ -7,7 +7,7 @@ export class PackagesPackageResponseDto {
   @ApiProperty({ type: String })
   name!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   description!: string;
 
   @ApiProperty({ type: [String] })

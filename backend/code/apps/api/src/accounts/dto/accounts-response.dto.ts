@@ -25,13 +25,13 @@ export class AccountsListResponseDtoItemsItemDto {
   @ApiProperty({ type: Number })
   failedLoginAttempts!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   lockedUntil!: string;
 
   @ApiProperty({ type: String })
   createdAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   wardId!: string;
 }
 
@@ -68,13 +68,13 @@ export class AccountsUserWithRolesResponseDtoAccountDto {
   @ApiProperty({ type: Number })
   failedLoginAttempts!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   lockedUntil!: string;
 
   @ApiProperty({ type: String })
   createdAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   wardId!: string;
 }
 
@@ -130,13 +130,13 @@ export class AccountsCreateUserResultResponseDto {
   @ApiProperty({ type: Number })
   failedLoginAttempts!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   lockedUntil!: string;
 
   @ApiProperty({ type: String })
   createdAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   wardId!: string;
 
   @ApiProperty({ type: String, required: false })
@@ -168,13 +168,13 @@ export class AccountsUserResponseDto {
   @ApiProperty({ type: Number })
   failedLoginAttempts!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   lockedUntil!: string;
 
   @ApiProperty({ type: String })
   createdAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   wardId!: string;
 }
 
@@ -193,10 +193,10 @@ export class AccountsUserRoleResponseDto {
   @ApiProperty({ type: String })
   roleId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   startDate!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   endDate!: string;
 
   @ApiProperty({ type: Boolean })
@@ -218,7 +218,7 @@ export class AccountsDirectoryEntryResponseDto {
   @ApiProperty({ type: String })
   displayName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   username!: string;
 }
 

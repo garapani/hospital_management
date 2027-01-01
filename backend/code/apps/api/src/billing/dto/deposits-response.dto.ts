@@ -19,13 +19,13 @@ export class DepositsDepositResponseDto {
   @ApiProperty({ type: String })
   receivedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   refundedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   refundedAt!: string;
 }
 
@@ -48,13 +48,13 @@ export class DepositsDepositListResultResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   receivedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   refundedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   refundedAt!: string;
 }
 

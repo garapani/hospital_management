@@ -13,7 +13,7 @@ export class HelpdeskTicketListResultResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   description!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   category!: string;
 
   @ApiProperty({ enum: ['Low', 'Medium', 'High', 'Urgent'] })
@@ -25,22 +25,22 @@ export class HelpdeskTicketListResultResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   requesterAccountId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   requesterName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   assigneeAccountId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   assigneeName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   resolvedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   resolvedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   closedAt!: string;
 }
 
@@ -65,7 +65,7 @@ export class HelpdeskHelpdeskTicketResponseDto {
   @ApiProperty({ type: String })
   description!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   category!: string;
 
   @ApiProperty({ enum: ['Low', 'Medium', 'High', 'Urgent'] })
@@ -77,21 +77,21 @@ export class HelpdeskHelpdeskTicketResponseDto {
   @ApiProperty({ type: String })
   requesterAccountId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   requesterName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   assigneeAccountId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   assigneeName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   resolvedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   resolvedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   closedAt!: string;
 }

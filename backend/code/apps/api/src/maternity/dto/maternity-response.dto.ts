@@ -16,28 +16,31 @@ export class MaternityMaternityListResultResponseDtoDataItemDto {
   @ApiProperty({ type: Number })
   para!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   lmp!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   edd!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   deliveryDate!: string;
 
-  @ApiProperty({ enum: ['Normal', 'C-Section', 'Instrumental'] })
+  @ApiProperty({
+    enum: ['Normal', 'C-Section', 'Instrumental'],
+    nullable: true,
+  })
   deliveryType!: 'Normal' | 'C-Section' | 'Instrumental';
 
   @ApiProperty({ type: Number })
   babyCount!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   complications!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   deliveredBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 }
 
@@ -81,27 +84,30 @@ export class MaternityMaternityRecordResponseDto {
   @ApiProperty({ type: Number })
   para!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   lmp!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   edd!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   deliveryDate!: string;
 
-  @ApiProperty({ enum: ['Normal', 'C-Section', 'Instrumental'] })
+  @ApiProperty({
+    enum: ['Normal', 'C-Section', 'Instrumental'],
+    nullable: true,
+  })
   deliveryType!: 'Normal' | 'C-Section' | 'Instrumental';
 
   @ApiProperty({ type: Number })
   babyCount!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   complications!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   deliveredBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 }

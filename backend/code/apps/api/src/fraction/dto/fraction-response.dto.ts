@@ -7,7 +7,7 @@ export class FractionFractionRuleListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   doctorId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   departmentId!: string;
 
   @ApiProperty({ type: Number })
@@ -32,7 +32,7 @@ export class FractionFractionRuleResponseDto {
   @ApiProperty({ type: String })
   doctorId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   departmentId!: string;
 
   @ApiProperty({ type: Number })

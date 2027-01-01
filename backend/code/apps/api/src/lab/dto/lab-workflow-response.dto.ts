@@ -7,7 +7,7 @@ export class LabWorkflowLabRequisitionListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   orderItemId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   patientId!: string;
 
   @ApiProperty({ type: String })
@@ -31,19 +31,19 @@ export class LabWorkflowLabRequisitionListResponseDtoDataItemDto {
   status!:
     'Cancelled' | 'Pending' | 'SampleCollected' | 'ResultsEntered' | 'Verified';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sampleCollectedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sampleCollectedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   verifiedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   verifiedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })
@@ -84,7 +84,7 @@ export class LabWorkflowLabRequisitionResponseDto {
   @ApiProperty({ type: String })
   orderItemId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   patientId!: string;
 
   @ApiProperty({ type: String })
@@ -108,19 +108,19 @@ export class LabWorkflowLabRequisitionResponseDto {
   status!:
     'Cancelled' | 'Pending' | 'SampleCollected' | 'ResultsEntered' | 'Verified';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sampleCollectedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sampleCollectedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   verifiedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   verifiedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })

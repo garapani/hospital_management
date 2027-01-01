@@ -6321,13 +6321,22 @@ schema, when that response schema is empty, or when frontend and schema fields d
 empty-object schema was added.
 
 Response DTOs live next to the controller (`<domain>/dto/<controller>-response.dto.ts`) and mirror
-the staff-console response model field-for-field, including nested objects and arrays;
-`required: false` / `nullable: true` mirror optional/nullable frontend fields. They are metadata
-only — there is no runtime serialization layer and controllers still return entities/service
-results. Server-internal columns the console does not consume (for example `passwordHash` and
-tenant internals) are not exposed, and these DTOs do not claim to enumerate every server-side
-column. DTO class names are domain-prefixed so Swagger's class-name-keyed schemas stay unique
-(§157).
+the staff-console response model field-for-field, including nested objects and arrays.
+`required: false` mirrors optional frontend fields, and `nullable: true` marks the 444 unique
+fields whose frontend model permits null (required flags are kept); a strict-null comparison of
+the 47 new DTOs leaves 0 such fields non-nullable. They are metadata only — there is no runtime
+serialization layer and controllers still return entities/service results. Server-internal
+columns the console does not consume (for example `passwordHash` and tenant internals) are not
+exposed, and these DTOs do not claim to enumerate every server-side column. DTO class names are
+domain-prefixed so Swagger's class-name-keyed schemas stay unique (§157).
+
+**What the checker actually compares:** field names only. It checks that every frontend field
+exists in the schema and that schema-required fields exist on the frontend type; it does not
+compare primitive types, nullability, or the direction from a frontend-optional field to a
+schema-required field. `required: false` and `nullable: true` are therefore documentation, not
+enforced constraints. Pre-existing response DTOs outside the 47 added by 7.8 were deliberately
+left unchanged; the remaining pre-existing required/nullability mismatches reported by the 7.8
+audit are separate follow-ups.
 
 **Coverage before → after (2027-01-01):** 34 → 336 responses field-checked and 548 → 4194
 response fields; 203 → 481 non-empty component schemas; 305 → 0 typed frontend responses without
@@ -6339,7 +6348,7 @@ needed. Explicit limitation: three calls type their frontend generic as `void`
 (`Notification`, `{ success }`, `{ revoked }`) and the checker still requires a non-empty schema
 for them, but they contribute 0 field-checked responses because the frontend type exposes no
 fields; that is not a current mismatch, just an untestable-by-field-name surface. The check
-compares field names, not primitive types or optionality.
+compares field names only (see above).
 
 When adding a new typed frontend call, add the response DTO and decorator in the same change; the
 contract check now rejects an undocumented response rather than merely counting it.

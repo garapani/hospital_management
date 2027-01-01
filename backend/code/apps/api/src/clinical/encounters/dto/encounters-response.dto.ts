@@ -7,22 +7,22 @@ export class EncountersClinicalNoteResponseDto {
   @ApiProperty({ type: String })
   patientId!: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   appointmentId?: string;
 
   @ApiProperty({ type: String })
   doctorId!: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   chiefComplaint?: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   historyOfPresentingIllness?: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   physicalExamination?: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   plan?: string;
 
   @ApiProperty({ type: String })
@@ -42,22 +42,22 @@ export class EncountersClinicalNoteListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   patientId!: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   appointmentId?: string;
 
   @ApiProperty({ type: String })
   doctorId!: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   chiefComplaint?: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   historyOfPresentingIllness?: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   physicalExamination?: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   plan?: string;
 
   @ApiProperty({ type: String })
@@ -101,13 +101,13 @@ export class EncountersDiagnosisResponseDto {
   @ApiProperty({ type: String })
   patientId!: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   appointmentId?: string;
 
   @ApiProperty({ type: String })
   doctorId!: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   icd10Code?: string;
 
   @ApiProperty({ type: String })
@@ -135,13 +135,13 @@ export class EncountersDiagnosisListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   patientId!: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   appointmentId?: string;
 
   @ApiProperty({ type: String })
   doctorId!: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   icd10Code?: string;
 
   @ApiProperty({ type: String })
@@ -186,7 +186,7 @@ export class EncountersPrescriptionResponseDto {
   @ApiProperty({ type: String })
   patientId!: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   appointmentId?: string;
 
   @ApiProperty({ type: String })
@@ -207,7 +207,7 @@ export class EncountersPrescriptionResponseDto {
   @ApiProperty({ type: Number })
   durationDays!: number;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   notes?: string;
 
   @ApiProperty({ type: String })
@@ -232,7 +232,7 @@ export class EncountersPrescriptionListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   patientId!: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   appointmentId?: string;
 
   @ApiProperty({ type: String })
@@ -253,7 +253,7 @@ export class EncountersPrescriptionListResponseDtoDataItemDto {
   @ApiProperty({ type: Number })
   durationDays!: number;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   notes?: string;
 
   @ApiProperty({ type: String })

@@ -19,13 +19,13 @@ export class RadiologyWorkflowRadiologyRequisitionsListResponseDtoDataItemDtoOrd
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })
@@ -42,7 +42,7 @@ export class RadiologyWorkflowRadiologyRequisitionsListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   orderItemId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   patientId!: string;
 
   @ApiProperty({ type: String })
@@ -54,34 +54,34 @@ export class RadiologyWorkflowRadiologyRequisitionsListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   scannedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   scannedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reportText!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   indication!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   performerId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reportEnteredBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reportEnteredAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   verifiedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   verifiedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })
@@ -94,6 +94,7 @@ export class RadiologyWorkflowRadiologyRequisitionsListResponseDtoDataItemDto {
     type: () =>
       RadiologyWorkflowRadiologyRequisitionsListResponseDtoDataItemDtoOrderItemDto,
     required: false,
+    nullable: true,
   })
   orderItem?: RadiologyWorkflowRadiologyRequisitionsListResponseDtoDataItemDtoOrderItemDto;
 }
@@ -145,13 +146,13 @@ export class RadiologyWorkflowRadiologyRequisitionResponseDtoOrderItemDto {
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })
@@ -168,7 +169,7 @@ export class RadiologyWorkflowRadiologyRequisitionResponseDto {
   @ApiProperty({ type: String })
   orderItemId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   patientId!: string;
 
   @ApiProperty({ type: String })
@@ -180,34 +181,34 @@ export class RadiologyWorkflowRadiologyRequisitionResponseDto {
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   scannedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   scannedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reportText!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   indication!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   performerId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reportEnteredBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reportEnteredAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   verifiedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   verifiedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })
@@ -219,6 +220,7 @@ export class RadiologyWorkflowRadiologyRequisitionResponseDto {
   @ApiProperty({
     type: () => RadiologyWorkflowRadiologyRequisitionResponseDtoOrderItemDto,
     required: false,
+    nullable: true,
   })
   orderItem?: RadiologyWorkflowRadiologyRequisitionResponseDtoOrderItemDto;
 }

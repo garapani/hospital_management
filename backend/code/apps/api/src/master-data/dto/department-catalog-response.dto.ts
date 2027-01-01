@@ -10,7 +10,7 @@ export class DepartmentCatalogDepartmentCatalogResponseDto {
   @ApiProperty({ type: String })
   departmentName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   description!: string;
 
   @ApiProperty({ type: Boolean })

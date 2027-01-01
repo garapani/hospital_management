@@ -13,7 +13,7 @@ export class AccountingLedgerAccountResponseDto {
   @ApiProperty({ enum: ['Asset', 'Liability', 'Equity', 'Income', 'Expense'] })
   type!: 'Asset' | 'Liability' | 'Equity' | 'Income' | 'Expense';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   parentAccountId!: string;
 
   @ApiProperty({ type: Boolean })
@@ -30,16 +30,16 @@ export class AccountingJournalListResultResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   entryDate!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   narration!: string;
 
   @ApiProperty({ enum: ['Draft', 'Posted'] })
   status!: 'Draft' | 'Posted';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   postedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   postedAt!: string;
 
   @ApiProperty({ type: String })
@@ -86,7 +86,7 @@ export class AccountingJournalWithLinesResponseDtoLinesItemDto {
   @ApiProperty({ type: Number })
   credit!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   lineNarration!: string;
 }
 
@@ -105,16 +105,16 @@ export class AccountingJournalWithLinesResponseDto {
   @ApiProperty({ type: String })
   entryDate!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   narration!: string;
 
   @ApiProperty({ enum: ['Draft', 'Posted'] })
   status!: 'Draft' | 'Posted';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   postedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   postedAt!: string;
 
   @ApiProperty({ type: String })
@@ -131,16 +131,16 @@ export class AccountingJournalEntryResponseDto {
   @ApiProperty({ type: String })
   entryDate!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   narration!: string;
 
   @ApiProperty({ enum: ['Draft', 'Posted'] })
   status!: 'Draft' | 'Posted';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   postedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   postedAt!: string;
 
   @ApiProperty({ type: String })

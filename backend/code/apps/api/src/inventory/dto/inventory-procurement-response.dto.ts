@@ -41,10 +41,10 @@ export class InventoryProcurementPurchaseOrderListResponseDtoDataItemDto {
   })
   status!: 'Cancelled' | 'Ordered' | 'PartiallyReceived' | 'Received';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })
@@ -127,10 +127,10 @@ export class InventoryProcurementPurchaseOrderDetailResponseDto {
   })
   status!: 'Cancelled' | 'Ordered' | 'PartiallyReceived' | 'Received';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })

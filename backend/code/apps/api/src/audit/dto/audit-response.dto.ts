@@ -13,10 +13,10 @@ export class AuditAuditRecordListResponseDtoDataItemDto {
   @ApiProperty({ enum: ['create', 'update', 'delete', 'read'] })
   action!: 'create' | 'update' | 'delete' | 'read';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   changedByAccountId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   correlationId!: string;
 
   @ApiProperty({ type: String })

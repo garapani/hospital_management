@@ -33,13 +33,13 @@ export class InvoicesInvoiceWithReturnsResponseDtoPaymentsItemDto {
   @ApiProperty({ type: String })
   paymentMode!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sourceDepositId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   transactionReference!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   bankName!: string;
 
   @ApiProperty({ type: String })
@@ -96,7 +96,7 @@ export class InvoicesInvoiceWithReturnsResponseDto {
   @ApiProperty({ enum: ['Unpaid', 'PartiallyPaid', 'Paid', 'Cancelled'] })
   status!: 'Unpaid' | 'PartiallyPaid' | 'Paid' | 'Cancelled';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
   @ApiProperty({ type: String })
@@ -151,7 +151,7 @@ export class InvoicesInvoiceListResultResponseDtoDataItemDto {
   @ApiProperty({ enum: ['Unpaid', 'PartiallyPaid', 'Paid', 'Cancelled'] })
   status!: 'Unpaid' | 'PartiallyPaid' | 'Paid' | 'Cancelled';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
   @ApiProperty({ type: String })
@@ -201,13 +201,13 @@ export class InvoicesPaymentResponseDto {
   @ApiProperty({ type: String })
   paymentMode!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sourceDepositId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   transactionReference!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   bankName!: string;
 
   @ApiProperty({ type: String })
@@ -254,7 +254,7 @@ export class InvoicesInvoiceResponseDto {
   @ApiProperty({ enum: ['Unpaid', 'PartiallyPaid', 'Paid', 'Cancelled'] })
   status!: 'Unpaid' | 'PartiallyPaid' | 'Paid' | 'Cancelled';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
   @ApiProperty({ type: String })

@@ -109,6 +109,6 @@ export class PlatformBillingSubscriptionInvoiceResponseDto {
   @ApiProperty({ type: String })
   issuedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   paidAt!: string;
 }

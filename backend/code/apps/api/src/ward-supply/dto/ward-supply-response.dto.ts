@@ -54,10 +54,10 @@ export class WardSupplyWardStockTransactionListResponseDtoDataItemDto {
   @ApiProperty({ type: Number })
   quantity!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   patientId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   admissionId!: string;
 
   @ApiProperty({ type: String })
@@ -66,7 +66,7 @@ export class WardSupplyWardStockTransactionListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   performedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   remarks!: string;
 }
 

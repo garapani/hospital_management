@@ -10,19 +10,19 @@ export class MasterDataDepartmentListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   departmentName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   description!: string;
 
   @ApiProperty({ type: Boolean })
   isAppointmentApplicable!: boolean;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   parentDepartmentId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   roomNumber!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   noticeText!: string;
 
   @ApiProperty({ type: Boolean })
@@ -67,19 +67,19 @@ export class MasterDataDepartmentResponseDto {
   @ApiProperty({ type: String })
   departmentName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   description!: string;
 
   @ApiProperty({ type: Boolean })
   isAppointmentApplicable!: boolean;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   parentDepartmentId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   roomNumber!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   noticeText!: string;
 
   @ApiProperty({ type: Boolean })
@@ -176,7 +176,7 @@ export class MasterDataBedListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   bedNumber!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   bedType!: string;
 
   @ApiProperty({ type: String })
@@ -221,7 +221,7 @@ export class MasterDataBedResponseDto {
   @ApiProperty({ type: String })
   bedNumber!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   bedType!: string;
 
   @ApiProperty({ type: String })

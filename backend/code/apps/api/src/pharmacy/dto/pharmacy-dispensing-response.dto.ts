@@ -19,13 +19,13 @@ export class PharmacyDispensingPharmacyDispensingListResponseDtoDataItemDtoOrder
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })
@@ -39,10 +39,10 @@ export class PharmacyDispensingPharmacyDispensingListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   id!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   orderItemId!: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   patientId?: string;
 
   @ApiProperty({ type: String })
@@ -57,22 +57,22 @@ export class PharmacyDispensingPharmacyDispensingListResponseDtoDataItemDto {
   @ApiProperty({ enum: ['Cancelled', 'Pending', 'Dispensed', 'Reversed'] })
   status!: 'Cancelled' | 'Pending' | 'Dispensed' | 'Reversed';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dispensedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dispensedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reversedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reversedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reversalReason!: string;
 
   @ApiProperty({ type: String })
@@ -118,7 +118,7 @@ export class PharmacyDispensingPharmacyDispensingListResponseDto {
 }
 
 export class PharmacyDispensingPendingPharmacyItemListResponseDtoDataItemDto {
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   patientId!: string;
 
   @ApiProperty({ type: String })
@@ -139,13 +139,13 @@ export class PharmacyDispensingPendingPharmacyItemListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })
@@ -202,13 +202,13 @@ export class PharmacyDispensingPharmacyDispensingResponseDtoOrderItemDto {
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })
@@ -222,10 +222,10 @@ export class PharmacyDispensingPharmacyDispensingResponseDto {
   @ApiProperty({ type: String })
   id!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   orderItemId!: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   patientId?: string;
 
   @ApiProperty({ type: String })
@@ -240,22 +240,22 @@ export class PharmacyDispensingPharmacyDispensingResponseDto {
   @ApiProperty({ enum: ['Cancelled', 'Pending', 'Dispensed', 'Reversed'] })
   status!: 'Cancelled' | 'Pending' | 'Dispensed' | 'Reversed';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dispensedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   dispensedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reversedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reversedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   reversalReason!: string;
 
   @ApiProperty({ type: String })

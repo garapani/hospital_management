@@ -107,10 +107,10 @@ export class InventoryCatalogInventoryItemListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   minimumStock!: string;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   salePrice!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   hsnSacCode!: string;
 
   @ApiProperty({ type: String })
@@ -168,10 +168,10 @@ export class InventoryCatalogInventoryItemResponseDto {
   @ApiProperty({ type: String })
   minimumStock!: string;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   salePrice!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   hsnSacCode!: string;
 
   @ApiProperty({ type: String })
@@ -188,13 +188,13 @@ export class InventoryCatalogInventoryVendorListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   name!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   contactPerson!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   phone!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   address!: string;
 
   @ApiProperty({ type: String })
@@ -237,13 +237,13 @@ export class InventoryCatalogInventoryVendorResponseDto {
   @ApiProperty({ type: String })
   name!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   contactPerson!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   phone!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   address!: string;
 
   @ApiProperty({ type: String })

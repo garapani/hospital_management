@@ -33,10 +33,10 @@ export class LabCatalogLabTestResponseDto {
   @ApiProperty({ type: String })
   specimenType!: string;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   price!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   hsnSacCode!: string;
 
   @ApiProperty({ type: Boolean })
@@ -59,16 +59,16 @@ export class LabCatalogLabTestComponentResponseDto {
   @ApiProperty({ type: String })
   name!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   unit!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   referenceRangeLow!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   referenceRangeHigh!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   referenceRangeText!: string;
 
   @ApiProperty({ type: Number })

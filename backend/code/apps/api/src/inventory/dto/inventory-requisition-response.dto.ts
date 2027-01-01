@@ -41,10 +41,10 @@ export class InventoryRequisitionStockRequisitionDetailResponseDto {
   })
   status!: 'Cancelled' | 'Pending' | 'PartiallyFulfilled' | 'Fulfilled';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })
@@ -79,10 +79,10 @@ export class InventoryRequisitionStockRequisitionListResponseDtoDataItemDto {
   })
   status!: 'Cancelled' | 'Pending' | 'PartiallyFulfilled' | 'Fulfilled';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })

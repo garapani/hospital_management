@@ -13,16 +13,16 @@ export class EmployeeEmployeeListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   lastName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   departmentId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   designation!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   phone!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   email!: string;
 
   @ApiProperty({ type: String })
@@ -79,16 +79,16 @@ export class EmployeeEmployeeResponseDto {
   @ApiProperty({ type: String })
   lastName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   departmentId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   designation!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   phone!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   email!: string;
 
   @ApiProperty({ type: String })

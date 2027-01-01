@@ -21,7 +21,7 @@ export class MarketingReferralSourceResponseDto {
   @ApiProperty({ type: String, required: false })
   updatedAt?: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, nullable: true })
   deletedAt?: string;
 }
 
@@ -35,13 +35,13 @@ export class MarketingReferralListResultResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   sourceId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   referredByDoctorId!: string;
 
   @ApiProperty({ type: String })
   referredAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
   @ApiProperty({ type: String })
@@ -85,13 +85,13 @@ export class MarketingPatientReferralResponseDto {
   @ApiProperty({ type: String })
   sourceId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   referredByDoctorId!: string;
 
   @ApiProperty({ type: String })
   referredAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
   @ApiProperty({ type: String })

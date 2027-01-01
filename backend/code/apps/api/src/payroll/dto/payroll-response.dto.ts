@@ -36,7 +36,7 @@ export class PayrollPayslipListResponseDtoDataItemDto {
   @ApiProperty({ enum: ['Draft', 'Paid'] })
   status!: 'Draft' | 'Paid';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   paidAt!: string;
 
   @ApiProperty({ type: String })
@@ -96,7 +96,7 @@ export class PayrollPayslipResponseDto {
   @ApiProperty({ enum: ['Draft', 'Paid'] })
   status!: 'Draft' | 'Paid';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   paidAt!: string;
 
   @ApiProperty({ type: String })

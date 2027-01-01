@@ -24,7 +24,7 @@ export class FixedAssetsFixedAssetListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   name!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   description!: string;
 
   @ApiProperty({ type: String })
@@ -33,10 +33,10 @@ export class FixedAssetsFixedAssetListResponseDtoDataItemDto {
   @ApiProperty({ type: Number })
   purchaseCost!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   supplierName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   departmentId!: string;
 
   @ApiProperty({ enum: ['In Service', 'Under Repair', 'Retired'] })
@@ -45,7 +45,7 @@ export class FixedAssetsFixedAssetListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   depreciationMethod!: string;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   usefulLifeYears!: number;
 
   @ApiProperty({ type: Number })
@@ -92,7 +92,7 @@ export class FixedAssetsFixedAssetResponseDto {
   @ApiProperty({ type: String })
   name!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   description!: string;
 
   @ApiProperty({ type: String })
@@ -101,10 +101,10 @@ export class FixedAssetsFixedAssetResponseDto {
   @ApiProperty({ type: Number })
   purchaseCost!: number;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   supplierName!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   departmentId!: string;
 
   @ApiProperty({ enum: ['In Service', 'Under Repair', 'Retired'] })
@@ -113,7 +113,7 @@ export class FixedAssetsFixedAssetResponseDto {
   @ApiProperty({ type: String })
   depreciationMethod!: string;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   usefulLifeYears!: number;
 
   @ApiProperty({ type: Number })
@@ -130,13 +130,13 @@ export class FixedAssetsFixedAssetValuationResponseDto {
   @ApiProperty({ type: Number })
   salvageValue!: number;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   usefulLifeYears!: number;
 
   @ApiProperty({ type: Number })
   monthsInService!: number;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   annualDepreciation!: number;
 
   @ApiProperty({ type: Number })

@@ -16,22 +16,22 @@ export class CashierShiftCashierShiftResponseDto {
   @ApiProperty({ enum: ['Open', 'Closed'] })
   status!: 'Open' | 'Closed';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   closedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   closedAt!: string;
 
-  @ApiProperty({ type: Object })
+  @ApiProperty({ type: Object, nullable: true })
   cashDenominationCounts!: Record<string, unknown>;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   cashDeclaredTotal!: number;
 
-  @ApiProperty({ type: Object })
+  @ApiProperty({ type: Object, nullable: true })
   modeDeclaredTotals!: Record<string, unknown>;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
   @ApiProperty({ type: String })
@@ -57,22 +57,22 @@ export class CashierShiftCashierShiftListResponseDtoDataItemDto {
   @ApiProperty({ enum: ['Open', 'Closed'] })
   status!: 'Open' | 'Closed';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   closedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   closedAt!: string;
 
-  @ApiProperty({ type: Object })
+  @ApiProperty({ type: Object, nullable: true })
   cashDenominationCounts!: Record<string, unknown>;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   cashDeclaredTotal!: number;
 
-  @ApiProperty({ type: Object })
+  @ApiProperty({ type: Object, nullable: true })
   modeDeclaredTotals!: Record<string, unknown>;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
   @ApiProperty({ type: String })
@@ -122,22 +122,22 @@ export class CashierShiftShiftReconciliationResponseDtoShiftDto {
   @ApiProperty({ enum: ['Open', 'Closed'] })
   status!: 'Open' | 'Closed';
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   closedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   closedAt!: string;
 
-  @ApiProperty({ type: Object })
+  @ApiProperty({ type: Object, nullable: true })
   cashDenominationCounts!: Record<string, unknown>;
 
-  @ApiProperty({ type: Number })
+  @ApiProperty({ type: Number, nullable: true })
   cashDeclaredTotal!: number;
 
-  @ApiProperty({ type: Object })
+  @ApiProperty({ type: Object, nullable: true })
   modeDeclaredTotals!: Record<string, unknown>;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
   @ApiProperty({ type: String })

@@ -19,13 +19,13 @@ export class OrdersOrderWithItemsResponseDtoItemsItemDto {
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })
@@ -42,10 +42,10 @@ export class OrdersOrderWithItemsResponseDto {
   @ApiProperty({ type: String })
   patientId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sourceAppointmentId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sourceAdmissionId!: string;
 
   @ApiProperty({ type: String })
@@ -54,7 +54,7 @@ export class OrdersOrderWithItemsResponseDto {
   @ApiProperty({ type: String })
   orderedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
   @ApiProperty({ type: String })
@@ -74,10 +74,10 @@ export class OrdersOrderListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   patientId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sourceAppointmentId!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   sourceAdmissionId!: string;
 
   @ApiProperty({ type: String })
@@ -86,7 +86,7 @@ export class OrdersOrderListResponseDtoDataItemDto {
   @ApiProperty({ type: String })
   orderedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   notes!: string;
 
   @ApiProperty({ type: String })
@@ -137,13 +137,13 @@ export class OrdersOrderItemResponseDto {
   @ApiProperty({ type: String })
   status!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedBy!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   completedAt!: string;
 
-  @ApiProperty({ type: String })
+  @ApiProperty({ type: String, nullable: true })
   cancelReason!: string;
 
   @ApiProperty({ type: String })
