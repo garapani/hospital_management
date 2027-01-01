@@ -1154,7 +1154,7 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   `62d63fc`. Caveats: amount-based returns are not allocated to HSN/SAC buckets (documented);
   CSV formula-injection hardening is an optional repo-wide follow-up; official GSTR formats are
   deferred and UI is 8.7.
-- [ ] **8.4 DPDP consent completeness (backend).** Add `DataSharing` as a consent purpose (explicit
+- [x] **8.4 DPDP consent completeness (backend).** **Resolved (2027-01-01):** Add `DataSharing` as a consent purpose (explicit
   opt-in, nothing pre-granted) across entity/DB constraint/API; store versioned consent notice
   text and record the notice version (and safe snapshot/reference) on each consent decision;
   expose current notice/version via API. Add a marketing-send guard hook that denies sends unless
@@ -1162,7 +1162,18 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   Preserve existing consent rows safely; portal self-service/withdrawal remains deferred and no
   erasure is added. Acceptance: migration/backfill safe; DataSharing and notice-version capture
   tested through registration and update paths; guard tested for granted/withdrawn/missing
-  consent; API/OpenAPI metadata; authorization/audit unchanged or stronger.
+  consent; API/OpenAPI metadata; authorization/audit unchanged or stronger. **Implementation:**
+  DataSharing appended to the purpose enum with explicit opt-in; platform
+  `consent_notice_versions` (0111) seeds v1 and is read-only to tenants; consent rows store
+  noticeVersion + noticeContentHash (legacy rows keep NULL, never backfilled); migration 0110
+  widens the purpose check and adds the all-or-nothing notice reference; marketing guard
+  (`MarketingConsentGuardService`) fails closed on missing/declined/withdrawn/deactivated/
+  cross-tenant consent. Critic audit PASS after the frontend `PatientConsent` notice-field fix;
+  isolated targeted tests 9 suites/53 tests green; CI green on backend `a004834` + frontend
+  `b8e12d9`. Commits `88a49ce`, `7c09c5b`, frontend `b8e12d9`. Notes: notice authoring/publishing
+  API and UI are not built (8.8/operator versions); re-consent-on-notice-change policy is not
+  implemented and remains an open product decision (§151); unit test for the 404 no-notice path
+  is desirable but not a blocker.
 - [ ] **8.5 DPDP data-subject rights and grievance intake (backend).** Add tenant-scoped records
   linked to a patient for access/correction requests and grievances, with status/resolution,
   requester/actor and timestamps, audit trail, and permission-gated create/list/get/update APIs

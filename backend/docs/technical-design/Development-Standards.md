@@ -5944,13 +5944,23 @@ a patient:
 - `assertMarketingSendAllowed(patientId)` throws `ForbiddenException` unless the patient is
   active and has a current row with `consentType = 'Marketing'`, `granted = true`,
   `grantedAt` set, `withdrawnAt` null.
-- `isMarketingSendAllowed(patientId)` is the non-throwing predicate for batch/skip flows.
+- `isMarketingSendAllowed(patientId)` is the boolean predicate for batch/skip flows: it returns
+  false for denied consent, but like the assert variant it still requires an active tenant
+  context (calling it outside `runInTenantSchema()` throws rather than reading cross-tenant).
 
 Both fail closed for missing consent, explicit decline, withdrawal, missing/deactivated patient,
 malformed/unknown patient id, and run inside `runInTenantSchema()` so tenants cannot act on
 another tenant's consent. Denial uses one generic message for every reason (no patient
 existence leak). The hook is read-only; consent changes remain audited through the generic
 audit trail.
+
+**Notice-version policy (open product decision).** The guard checks the current granted
+`Marketing` state only; it does **not** require the row's `noticeVersion` to equal the latest
+notice version. Pre-8.4 grants (NULL notice attribution) and grants captured under an older
+notice remain sendable. No re-consent-on-notice-change policy is implemented; if the Tech Lead
+requires re-consent after a notice version is published, both the capture flow and this guard
+must enforce it. Until that ruling, do not read the guard as proof of consent under the current
+notice version.
 
 **Migrations / rollback.** `0110` (tenant) is purely additive: existing consent rows are
 preserved untouched with NULL notice fields, no DataSharing rows are inserted, and the widened
