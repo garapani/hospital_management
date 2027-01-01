@@ -10,11 +10,14 @@ import { TenantProvisioningService } from './tenant-provisioning.service.js';
  *   - 0107 patient_consents
  *   - 0109 hsn_sac_rate_overrides + hsn_sac_rate_override_versions (renames legacy
  *     hsn_sac_tax_rates to hsn_sac_tax_rates_legacy and backfills overrides from it)
+ *   - 0110 DataSharing purpose + patient_consents notice attribution columns
  *
  * A scratch tenant schema is provisioned at head, sample rows are written, then each migration's
- * down() is run through TypeORM's real rollback path (`undoLastMigration()` → 0109, 0107, 0106,
- * 0105) and the migration list is re-applied. This proves each down() drops/renames cleanly and
- * that re-applying succeeds — while pinning the data-loss limit:
+ * down() is run through TypeORM's real rollback path (`undoLastMigration()` → 0110, 0109, 0107,
+ * 0106, 0105) and the migration list is re-applied. This proves each down() drops/renames cleanly
+ * and that re-applying succeeds — while pinning the data-loss limit:
+ *   - 0110 down() drops the two notice columns and deletes DataSharing consent rows (so the
+ *     previous three-purpose check constraint can be restored); other consent rows survive;
  *   - 0109 down() drops override entries/versions created after the migration but renames the
  *     legacy table back with its pre-migration rows intact;
  *   - a full rollback through 0106 also drops the legacy table, so any rows in 0105–0109 tables
@@ -30,6 +33,7 @@ const NEW_MIGRATION_NAMES = [
   'CreateHsnSacTaxRates3000000000011',
   'CreatePatientConsents3000000000012',
   'CreateHsnSacOverrides3000000000013',
+  'AddDataSharingPurposeAndNoticeCapture3000000000014',
 ] as const;
 
 // Alphabetical, matching the ORDER BY in newTableNames().
@@ -55,7 +59,10 @@ async function withTenantSchema<T>(
   }
 }
 
-async function newTableNames(migrationDataSource: DataSource, schemaName: string): Promise<string[]> {
+async function newTableNames(
+  migrationDataSource: DataSource,
+  schemaName: string,
+): Promise<string[]> {
   const rows: { table_name: string }[] = await migrationDataSource.query(
     `SELECT table_name FROM information_schema.tables
      WHERE table_schema = $1 AND table_name = ANY($2)
@@ -65,7 +72,9 @@ async function newTableNames(migrationDataSource: DataSource, schemaName: string
   return rows.map((row) => row.table_name);
 }
 
-async function newMigrationNames(migrationDataSource: DataSource): Promise<string[]> {
+async function newMigrationNames(
+  migrationDataSource: DataSource,
+): Promise<string[]> {
   // Unqualified `migrations` resolves to the tenant schema first: search_path is
   // `<tenant_schema>,public`, and the tenant schema's tracking table is the one that matters.
   const rows: { name: string }[] = await migrationDataSource.query(
@@ -111,7 +120,9 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
   async function cleanup(): Promise<void> {
     await dataSource.query(`DROP SCHEMA IF EXISTS "${rollbackSchema}" CASCADE`);
     await dataSource.query(`DROP ROLE IF EXISTS "${rollbackSchema}"`);
-    await dataSource.query(`DELETE FROM tenants WHERE "hospitalId" = $1`, [rollbackId]);
+    await dataSource.query(`DELETE FROM tenants WHERE "hospitalId" = $1`, [
+      rollbackId,
+    ]);
   }
 
   beforeAll(async () => {
@@ -133,12 +144,14 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
   it('runs each down() in a scratch schema, removes migration rows, preserves legacy rows on 0109 rollback, and re-applies cleanly', async () => {
     await tenantProvisioning.provisionTenantSchema(rollbackId);
 
+    let rollbackPatientId = '';
     await withTenantSchema(rollbackSchema, async (ds) => {
       const [{ id: patientId }]: { id: string }[] = await ds.query(
         `INSERT INTO patients ("patientNo", "firstName", "lastName", gender, "phoneNumber")
          VALUES ('ROLLBACK-0001', 'Rollback', 'Patient', 'Male', '9000000102')
          RETURNING id`,
       );
+      rollbackPatientId = patientId;
       await ds.query(
         `INSERT INTO doctor_schedules ("doctorId", "dayOfWeek", "startTime", "endTime")
          VALUES ('00000000-0000-4000-8000-0000000000e1', 1, '09:00', '17:00')`,
@@ -162,8 +175,13 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
         [overrideId],
       );
       await ds.query(
-        `INSERT INTO patient_consents ("patientId", "consentType", granted, "grantedAt")
-         VALUES ($1, 'Treatment', true, now())`,
+        `INSERT INTO patient_consents ("patientId", "consentType", granted, "grantedAt", "noticeVersion", "noticeContentHash")
+         VALUES ($1, 'Treatment', true, now(), 'v1', repeat('a', 64))`,
+        [patientId],
+      );
+      await ds.query(
+        `INSERT INTO patient_consents ("patientId", "consentType", granted, "grantedAt", "noticeVersion", "noticeContentHash")
+         VALUES ($1, 'DataSharing', true, now(), 'v1', repeat('b', 64))`,
         [patientId],
       );
     });
@@ -171,8 +189,45 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
     const migrationDataSource = createTenantMigrationDataSource(rollbackSchema);
     await migrationDataSource.initialize();
     try {
-      expect(await newTableNames(migrationDataSource, rollbackSchema)).toEqual(NEW_TABLES);
-      expect(await newMigrationNames(migrationDataSource)).toEqual([...NEW_MIGRATION_NAMES]);
+      expect(await newTableNames(migrationDataSource, rollbackSchema)).toEqual(
+        NEW_TABLES,
+      );
+      expect(await newMigrationNames(migrationDataSource)).toEqual([
+        ...NEW_MIGRATION_NAMES,
+      ]);
+
+      // 0110 down(): notice attribution columns drop and DataSharing rows are removed so the
+      // previous three-purpose check constraint can be restored. Other consent rows survive.
+      await migrationDataSource.undoLastMigration();
+      expect(await newMigrationNames(migrationDataSource)).toEqual([
+        NEW_MIGRATION_NAMES[0],
+        NEW_MIGRATION_NAMES[1],
+        NEW_MIGRATION_NAMES[2],
+        NEW_MIGRATION_NAMES[3],
+      ]);
+      expect(await newTableNames(migrationDataSource, rollbackSchema)).toEqual(
+        NEW_TABLES,
+      );
+      const noticeColumnsAfter0110Down: { column_name: string }[] =
+        await migrationDataSource.query(
+          `SELECT column_name FROM information_schema.columns
+           WHERE table_schema = $1 AND table_name = 'patient_consents'
+             AND column_name IN ('noticeVersion', 'noticeContentHash')`,
+          [rollbackSchema],
+        );
+      expect(noticeColumnsAfter0110Down).toEqual([]);
+      const consentRowsAfter0110Down: { consentType: string }[] =
+        await migrationDataSource.query(
+          `SELECT "consentType" FROM patient_consents ORDER BY "consentType"`,
+        );
+      expect(consentRowsAfter0110Down).toEqual([{ consentType: 'Treatment' }]);
+      await expect(
+        migrationDataSource.query(
+          `INSERT INTO patient_consents ("patientId", "consentType", granted, "grantedAt")
+           VALUES ($1, 'DataSharing', true, now())`,
+          [rollbackPatientId],
+        ),
+      ).rejects.toThrow(/CHK_patient_consents_type/);
 
       // 0109 down(): override tables drop; the legacy table is renamed back and its rows survive.
       await migrationDataSource.undoLastMigration();
@@ -190,7 +245,9 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
         await migrationDataSource.query(
           `SELECT code, "ratePercent" FROM hsn_sac_tax_rates WHERE code = 'RB-3004'`,
         );
-      expect(legacyRowsAfter0109Down).toEqual([{ code: 'RB-3004', ratePercent: '12.00' }]);
+      expect(legacyRowsAfter0109Down).toEqual([
+        { code: 'RB-3004', ratePercent: '12.00' },
+      ]);
 
       // 0107 down(): patient_consents drops and its migration row is removed.
       await migrationDataSource.undoLastMigration();
@@ -209,23 +266,30 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
         'doctor_leaves',
         'doctor_schedules',
       ]);
-      expect(await newMigrationNames(migrationDataSource)).toEqual([NEW_MIGRATION_NAMES[0]]);
+      expect(await newMigrationNames(migrationDataSource)).toEqual([
+        NEW_MIGRATION_NAMES[0],
+      ]);
 
       // 0105 down(): both doctor tables drop.
       await migrationDataSource.undoLastMigration();
-      expect(await newTableNames(migrationDataSource, rollbackSchema)).toEqual([]);
+      expect(await newTableNames(migrationDataSource, rollbackSchema)).toEqual(
+        [],
+      );
       expect(await newMigrationNames(migrationDataSource)).toEqual([]);
 
       // The rollback only touches the new migrations: unrelated existing data survives.
-      const patientsBeforeReapply: { patientNo: string }[] = await migrationDataSource.query(
-        `SELECT "patientNo" FROM patients`,
-      );
+      const patientsBeforeReapply: { patientNo: string }[] =
+        await migrationDataSource.query(`SELECT "patientNo" FROM patients`);
       expect(patientsBeforeReapply).toEqual([{ patientNo: 'ROLLBACK-0001' }]);
 
       // Re-apply: each up() runs cleanly again and recreates its table + migration row.
       await migrationDataSource.runMigrations({ transaction: 'each' });
-      expect(await newTableNames(migrationDataSource, rollbackSchema)).toEqual(NEW_TABLES);
-      expect(await newMigrationNames(migrationDataSource)).toEqual([...NEW_MIGRATION_NAMES]);
+      expect(await newTableNames(migrationDataSource, rollbackSchema)).toEqual(
+        NEW_TABLES,
+      );
+      expect(await newMigrationNames(migrationDataSource)).toEqual([
+        ...NEW_MIGRATION_NAMES,
+      ]);
 
       // Data-loss limit: full rollback + re-apply loses rows in the 0105–0109 tables (including
       // the legacy safety-copy row, dropped with 0106); only pre-existing tables (patients) survive.
@@ -237,16 +301,16 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
         overrideVersions: '0',
         consents: '0',
       });
-      const patientsAfterReapply: { patientNo: string }[] = await migrationDataSource.query(
-        `SELECT "patientNo" FROM patients`,
-      );
+      const patientsAfterReapply: { patientNo: string }[] =
+        await migrationDataSource.query(`SELECT "patientNo" FROM patients`);
       expect(patientsAfterReapply).toEqual([{ patientNo: 'ROLLBACK-0001' }]);
 
       // The re-applied schema is usable again under the same new constraints.
-      const [{ id: newOverrideId }]: { id: string }[] = await migrationDataSource.query(
-        `INSERT INTO hsn_sac_rate_overrides (code, description, category, "createdBy")
+      const [{ id: newOverrideId }]: { id: string }[] =
+        await migrationDataSource.query(
+          `INSERT INTO hsn_sac_rate_overrides (code, description, category, "createdBy")
          VALUES ('RB-9993', 'Rollback override', 'SAC', 'rollback-test') RETURNING id`,
-      );
+        );
       await migrationDataSource.query(
         `INSERT INTO hsn_sac_rate_override_versions ("overrideId", "ratePercent", "effectiveFrom", "createdBy")
          VALUES ($1, 18, '1970-01-01', 'rollback-test')`,
@@ -260,9 +324,10 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
         `SELECT count(*)::text AS count FROM doctor_schedules`,
       );
       expect(count).toBe('1');
-      const [{ overrideCount }]: { overrideCount: string }[] = await migrationDataSource.query(
-        `SELECT count(*)::text AS "overrideCount" FROM hsn_sac_rate_override_versions`,
-      );
+      const [{ overrideCount }]: { overrideCount: string }[] =
+        await migrationDataSource.query(
+          `SELECT count(*)::text AS "overrideCount" FROM hsn_sac_rate_override_versions`,
+        );
       expect(overrideCount).toBe('1');
     } finally {
       await migrationDataSource.destroy();

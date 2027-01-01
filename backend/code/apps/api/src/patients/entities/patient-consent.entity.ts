@@ -13,6 +13,7 @@ export const PATIENT_CONSENT_TYPES = [
   'Registration',
   'Treatment',
   'Marketing',
+  'DataSharing',
 ] as const;
 export type PatientConsentType = (typeof PATIENT_CONSENT_TYPES)[number];
 
@@ -44,6 +45,20 @@ export class PatientConsent extends AuditableEntity {
 
   @Column({ type: 'timestamptz', nullable: true })
   withdrawnAt!: Date | null;
+
+  /**
+   * Version of the consent notice shown for the latest decision on this purpose, plus a SHA-256
+   * hash of its exact text (the "safe snapshot reference"): the notice lives in the platform
+   * `consent_notice_versions` table, and the version + hash let a reader prove which wording was
+   * presented without duplicating the full notice on every patient row. Both are nullable only
+   * for rows captured before versioned notices existed — those are never backfilled (we cannot
+   * truthfully claim a notice was shown); the next recorded decision populates them.
+   */
+  @Column({ type: 'varchar', length: 40, nullable: true })
+  noticeVersion!: string | null;
+
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  noticeContentHash!: string | null;
 
   @ManyToOne('Patient', (patient: Patient) => patient.consents, {
     onDelete: 'CASCADE',

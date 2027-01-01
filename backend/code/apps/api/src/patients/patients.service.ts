@@ -11,12 +11,18 @@ import { TenantContextService } from '@hospital/tenant-context';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
 import { withAdvisoryLock } from '../database/advisory-lock.util.js';
 import { OutboxEvent } from '../outbox/entities/outbox-event.entity.js';
-import { AccountsService, CreatePatientAccountResult } from '../accounts/accounts.service.js';
+import {
+  AccountsService,
+  CreatePatientAccountResult,
+} from '../accounts/accounts.service.js';
 import { PatientNumberGeneratorService } from './patient-number-generator.service.js';
 import { Patient } from './entities/patient.entity.js';
 import { PatientAddress } from './entities/patient-address.entity.js';
 import { PatientKin } from './entities/patient-kin.entity.js';
-import { PATIENT_CONSENT_TYPES, PatientConsent } from './entities/patient-consent.entity.js';
+import {
+  PATIENT_CONSENT_TYPES,
+  PatientConsent,
+} from './entities/patient-consent.entity.js';
 import type { PatientConsentType } from './entities/patient-consent.entity.js';
 import { CreatePatientDto } from './dto/create-patient.dto.js';
 import { UpdatePatientDto } from './dto/update-patient.dto.js';
@@ -24,6 +30,11 @@ import {
   PatientConsentDecisionDto,
   UpdatePatientConsentsDto,
 } from './dto/patient-consent.dto.js';
+import type { ConsentNoticeResponseDto } from './dto/consent-notice-response.dto.js';
+import {
+  computeConsentNoticeContentHash,
+  requireCurrentConsentNotice,
+} from './consent-notice.util.js';
 import { SearchPatientsDto } from './dto/search-patients.dto.js';
 import { CreatePortalInviteDto } from './dto/create-portal-invite.dto.js';
 import { CheckDuplicatesDto } from './dto/check-duplicates.dto.js';
@@ -75,18 +86,30 @@ export class PatientsService {
     }
   }
 
-  private async findDuplicates(manager: EntityManager, dto: CheckDuplicatesDto): Promise<Patient[]> {
-    const qb = manager.createQueryBuilder(Patient, 'p').where('p.isActive = true');
+  private async findDuplicates(
+    manager: EntityManager,
+    dto: CheckDuplicatesDto,
+  ): Promise<Patient[]> {
+    const qb = manager
+      .createQueryBuilder(Patient, 'p')
+      .where('p.isActive = true');
 
     if (dto.phoneNumber) {
-      qb.andWhere('p.phoneNumber = :phoneNumber', { phoneNumber: dto.phoneNumber });
-    } else if (dto.firstName && dto.lastName) {
-      qb.andWhere('LOWER(p.firstName) = LOWER(:firstName) AND LOWER(p.lastName) = LOWER(:lastName)', {
-        firstName: dto.firstName,
-        lastName: dto.lastName,
+      qb.andWhere('p.phoneNumber = :phoneNumber', {
+        phoneNumber: dto.phoneNumber,
       });
+    } else if (dto.firstName && dto.lastName) {
+      qb.andWhere(
+        'LOWER(p.firstName) = LOWER(:firstName) AND LOWER(p.lastName) = LOWER(:lastName)',
+        {
+          firstName: dto.firstName,
+          lastName: dto.lastName,
+        },
+      );
       if (dto.dateOfBirth) {
-        qb.andWhere('p.dateOfBirth = :dateOfBirth', { dateOfBirth: dto.dateOfBirth });
+        qb.andWhere('p.dateOfBirth = :dateOfBirth', {
+          dateOfBirth: dto.dateOfBirth,
+        });
       }
     } else {
       return [];
@@ -95,27 +118,44 @@ export class PatientsService {
     return qb.getMany();
   }
 
-  private async requireActivePatient(manager: EntityManager, id: string): Promise<Patient> {
-    const patient = await manager.findOne(Patient, { where: { id, isActive: true } });
+  private async requireActivePatient(
+    manager: EntityManager,
+    id: string,
+  ): Promise<Patient> {
+    const patient = await manager.findOne(Patient, {
+      where: { id, isActive: true },
+    });
     if (!patient) {
       throw new NotFoundException(`Patient with ID "${id}" not found`);
     }
     return patient;
   }
 
-  private async readConsents(manager: EntityManager, patientId: string): Promise<PatientConsent[]> {
-    const rows = await manager.getRepository(PatientConsent).find({ where: { patientId } });
+  private async readConsents(
+    manager: EntityManager,
+    patientId: string,
+  ): Promise<PatientConsent[]> {
+    const rows = await manager
+      .getRepository(PatientConsent)
+      .find({ where: { patientId } });
     return rows.sort(
       (a, b) =>
-        PATIENT_CONSENT_TYPES.indexOf(a.consentType) - PATIENT_CONSENT_TYPES.indexOf(b.consentType),
+        PATIENT_CONSENT_TYPES.indexOf(a.consentType) -
+        PATIENT_CONSENT_TYPES.indexOf(b.consentType),
     );
   }
 
   /**
    * Upserts the current state for each supplied purpose in the caller's transaction. A patient
-   * registration can carry all three decisions atomically; later edits go through
+   * registration can carry all four decisions atomically; later edits go through
    * updateConsents(). Re-granting creates a new grantedAt timestamp, while withdrawing keeps the
    * prior grantedAt and adds withdrawnAt. The audit subscriber records each actual state change.
+   *
+   * Every supplied decision is attributed to the notice currently in force (version + SHA-256
+   * of its text). Rows created before versioned notices keep null notice fields until a new
+   * decision is recorded; a re-confirmation under a newer notice refreshes the row's notice
+   * reference without moving grantedAt (which remains the timestamp of the current grant).
+   * With no notice published, capture fails closed rather than storing an unattributed decision.
    */
   private async saveConsentDecisions(
     manager: EntityManager,
@@ -134,6 +174,10 @@ export class PatientsService {
       seen.add(decision.consentType);
     }
 
+    const notice = await requireCurrentConsentNotice(manager);
+    const noticeVersion = notice.version;
+    const noticeContentHash = computeConsentNoticeContentHash(notice.body);
+
     const repo = manager.getRepository(PatientConsent);
     const existing = await repo.find({ where: { patientId } });
     const byType = new Map(existing.map((row) => [row.consentType, row]));
@@ -149,21 +193,33 @@ export class PatientsService {
             granted: decision.granted,
             grantedAt: decision.granted ? now : null,
             withdrawnAt: null,
+            noticeVersion,
+            noticeContentHash,
           }),
         );
         continue;
       }
 
+      let changed = false;
       if (decision.granted && !current.granted) {
         current.granted = true;
         current.grantedAt = now;
         current.withdrawnAt = null;
-        await repo.save(current);
+        changed = true;
       } else if (!decision.granted && current.granted) {
         current.granted = false;
         current.withdrawnAt = now;
-        await repo.save(current);
+        changed = true;
       }
+      if (
+        current.noticeVersion !== noticeVersion ||
+        current.noticeContentHash !== noticeContentHash
+      ) {
+        current.noticeVersion = noticeVersion;
+        current.noticeContentHash = noticeContentHash;
+        changed = true;
+      }
+      if (changed) await repo.save(current);
     }
   }
 
@@ -179,11 +235,14 @@ export class PatientsService {
   }
 
   async checkDuplicates(dto: CheckDuplicatesDto): Promise<Patient[]> {
-    return this.tenantConnection.runInTenantSchema((manager) => this.findDuplicates(manager, dto));
+    return this.tenantConnection.runInTenantSchema((manager) =>
+      this.findDuplicates(manager, dto),
+    );
   }
 
   async create(dto: CreatePatientDto): Promise<Patient> {
-    const patientNo = await this.patientNumberGenerator.generateNextPatientNumber();
+    const patientNo =
+      await this.patientNumberGenerator.generateNextPatientNumber();
 
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       if (!dto.allowDuplicate) {
@@ -228,7 +287,9 @@ export class PatientsService {
         governmentIdNumber: dto.governmentIdNumber ?? null,
         insuranceProvider: dto.insuranceProvider ?? null,
         insurancePolicyNumber: dto.insurancePolicyNumber ?? null,
-        addresses: (dto.addresses ?? []).map((addr) => manager.create(PatientAddress, addr)),
+        addresses: (dto.addresses ?? []).map((addr) =>
+          manager.create(PatientAddress, addr),
+        ),
         kins: (dto.kins ?? []).map((kin) => manager.create(PatientKin, kin)),
       });
 
@@ -238,7 +299,9 @@ export class PatientsService {
     });
   }
 
-  async findAll(query: SearchPatientsDto): Promise<PaginatedResponseDto<Patient>> {
+  async findAll(
+    query: SearchPatientsDto,
+  ): Promise<PaginatedResponseDto<Patient>> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       const qb = manager
         .createQueryBuilder(Patient, 'p')
@@ -250,7 +313,9 @@ export class PatientsService {
         qb.andWhere('p.patientNo = :patientNo', { patientNo: query.patientNo });
       }
       if (query.phoneNumber) {
-        qb.andWhere('p.phoneNumber LIKE :phone', { phone: `%${query.phoneNumber}%` });
+        qb.andWhere('p.phoneNumber LIKE :phone', {
+          phone: `%${query.phoneNumber}%`,
+        });
       }
       if (query.q) {
         qb.andWhere(
@@ -265,17 +330,22 @@ export class PatientsService {
     });
   }
 
-  async findOne(id: string, options?: { auditRead?: boolean }): Promise<Patient> {
-    const patient = await this.tenantConnection.runInTenantSchema(async (manager) => {
-      const found = await manager.findOne(Patient, {
-        where: { id, isActive: true },
-        relations: { addresses: true, kins: true },
-      });
-      if (!found) {
-        throw new NotFoundException(`Patient with ID "${id}" not found`);
-      }
-      return found;
-    });
+  async findOne(
+    id: string,
+    options?: { auditRead?: boolean },
+  ): Promise<Patient> {
+    const patient = await this.tenantConnection.runInTenantSchema(
+      async (manager) => {
+        const found = await manager.findOne(Patient, {
+          where: { id, isActive: true },
+          relations: { addresses: true, kins: true },
+        });
+        if (!found) {
+          throw new NotFoundException(`Patient with ID "${id}" not found`);
+        }
+        return found;
+      },
+    );
 
     if (options?.auditRead) {
       await this.recordReadAudit(patient.id);
@@ -288,6 +358,28 @@ export class PatientsService {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       await this.requireActivePatient(manager, patientId);
       return this.readConsents(manager, patientId);
+    });
+  }
+
+  /**
+   * The notice currently in force, for staff to display when capturing a consent decision.
+   * Gated by `patients.read` at the controller, like the consent reads. Never returns future-
+   * dated versions; throws 404 when nothing is in force.
+   */
+  async getCurrentConsentNotice(): Promise<ConsentNoticeResponseDto> {
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const notice = await requireCurrentConsentNotice(manager);
+      const effectiveFrom =
+        notice.effectiveFrom instanceof Date
+          ? notice.effectiveFrom
+          : new Date(notice.effectiveFrom);
+      return {
+        version: notice.version,
+        title: notice.title,
+        body: notice.body,
+        contentHash: computeConsentNoticeContentHash(notice.body),
+        effectiveFrom: effectiveFrom.toISOString(),
+      };
     });
   }
 
@@ -309,14 +401,18 @@ export class PatientsService {
    */
   async renderIdLabelPdf(id: string): Promise<Buffer> {
     const patient = await this.findOne(id);
-    const fullName = [patient.firstName, patient.middleName, patient.lastName].filter(Boolean).join(' ');
+    const fullName = [patient.firstName, patient.middleName, patient.lastName]
+      .filter(Boolean)
+      .join(' ');
     return this.pdfService.render(
       buildPatientIdLabelDocument({
         patientId: patient.id,
         patientNo: patient.patientNo,
         fullName,
         gender: patient.gender,
-        dateOfBirth: patient.dateOfBirth ? new Date(patient.dateOfBirth).toISOString().slice(0, 10) : null,
+        dateOfBirth: patient.dateOfBirth
+          ? new Date(patient.dateOfBirth).toISOString().slice(0, 10)
+          : null,
         bloodGroup: patient.bloodGroup,
       }),
     );
@@ -332,23 +428,32 @@ export class PatientsService {
       if (dto.middleName !== undefined) patient.middleName = dto.middleName;
       if (dto.lastName !== undefined) patient.lastName = dto.lastName;
       if (dto.gender !== undefined) patient.gender = dto.gender;
-      if (dto.dateOfBirth !== undefined) patient.dateOfBirth = dto.dateOfBirth ? new Date(dto.dateOfBirth) : null;
+      if (dto.dateOfBirth !== undefined)
+        patient.dateOfBirth = dto.dateOfBirth
+          ? new Date(dto.dateOfBirth)
+          : null;
       if (dto.age !== undefined) patient.age = dto.age;
       if (dto.phoneNumber !== undefined) patient.phoneNumber = dto.phoneNumber;
       if (dto.email !== undefined) patient.email = dto.email;
       if (dto.bloodGroup !== undefined) patient.bloodGroup = dto.bloodGroup;
       if (dto.allergies !== undefined) patient.allergies = dto.allergies;
-      if (dto.governmentIdType !== undefined) patient.governmentIdType = dto.governmentIdType;
-      if (dto.governmentIdNumber !== undefined) patient.governmentIdNumber = dto.governmentIdNumber;
-      if (dto.insuranceProvider !== undefined) patient.insuranceProvider = dto.insuranceProvider;
-      if (dto.insurancePolicyNumber !== undefined) patient.insurancePolicyNumber = dto.insurancePolicyNumber;
+      if (dto.governmentIdType !== undefined)
+        patient.governmentIdType = dto.governmentIdType;
+      if (dto.governmentIdNumber !== undefined)
+        patient.governmentIdNumber = dto.governmentIdNumber;
+      if (dto.insuranceProvider !== undefined)
+        patient.insuranceProvider = dto.insuranceProvider;
+      if (dto.insurancePolicyNumber !== undefined)
+        patient.insurancePolicyNumber = dto.insurancePolicyNumber;
 
       // Full-replace semantics, matching create(): the client sends the complete list it wants
       // on the record, not a diff. cascade:true on the OneToMany only inserts/updates the array
       // it's given — it doesn't drop rows missing from it — so stale rows are deleted explicitly.
       if (dto.addresses !== undefined) {
         await manager.delete(PatientAddress, { patientId: id });
-        patient.addresses = dto.addresses.map((addr) => manager.create(PatientAddress, addr));
+        patient.addresses = dto.addresses.map((addr) =>
+          manager.create(PatientAddress, addr),
+        );
       }
       if (dto.kins !== undefined) {
         await manager.delete(PatientKin, { patientId: id });
@@ -364,7 +469,10 @@ export class PatientsService {
    * raw lookup) both confirms the patient exists and rejects a deactivated one — an inactive
    * patient record shouldn't gain a fresh login path.
    */
-  async createPortalInvite(id: string, dto: CreatePortalInviteDto): Promise<CreatePatientAccountResult> {
+  async createPortalInvite(
+    id: string,
+    dto: CreatePortalInviteDto,
+  ): Promise<CreatePatientAccountResult> {
     const patient = await this.findOne(id);
     return this.accountsService.createPatientAccount({
       patientId: patient.id,

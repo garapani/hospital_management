@@ -136,6 +136,7 @@ const NEW_MIGRATION_NAMES = [
   'CreateHsnSacTaxRates3000000000011',
   'CreatePatientConsents3000000000012',
   'CreateHsnSacOverrides3000000000013',
+  'AddDataSharingPurposeAndNoticeCapture3000000000014',
 ] as const;
 
 // Alphabetical, matching the ORDER BY in newTableNames().
@@ -148,7 +149,7 @@ const NEW_TABLES = [
   'patient_consents',
 ];
 
-describe('runTenantMigrations backfills migrations 0105–0107 (additive tenant tables)', () => {
+describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant tables)', () => {
   let dataSource: DataSource;
   let tenantProvisioning: TenantProvisioningService;
   const hospitalId = 'test_migrate_tenants_0105_0107';
@@ -238,7 +239,7 @@ describe('runTenantMigrations backfills migrations 0105–0107 (additive tenant 
     await dataSource.destroy();
   }, 120000);
 
-  it('applies 0105–0107 and the GST override migration to a schema at 0104, preserves existing rows, and is idempotent', async () => {
+  it('applies 0105–0110 to a schema at 0104, preserves existing rows, and is idempotent', async () => {
     const prefix = TENANT_MIGRATIONS.slice(
       0,
       TENANT_MIGRATIONS.findIndex(
@@ -246,8 +247,9 @@ describe('runTenantMigrations backfills migrations 0105–0107 (additive tenant 
           migration.name === 'CreateDoctorSchedulesAndLeaves3000000000010',
       ),
     );
-    // 0105–0107 plus 0109 (CreateHsnSacOverrides) are the migrations after the prefix.
-    expect(prefix).toHaveLength(TENANT_MIGRATIONS.length - 4);
+    // 0105–0107 plus 0109 (CreateHsnSacOverrides) and 0110 (DataSharing + notice capture) are the
+    // migrations after the prefix.
+    expect(prefix).toHaveLength(TENANT_MIGRATIONS.length - 5);
 
     await tenantProvisioning.provisionTenantSchema(hospitalId, prefix);
     await dataSource.getRepository(Tenant).save({
@@ -317,10 +319,14 @@ describe('runTenantMigrations backfills legacy tenant HSN/SAC rates into effecti
   async function cleanup(): Promise<void> {
     await dataSource.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
     await dataSource.query(`DROP ROLE IF EXISTS "${schemaName}"`);
-    await dataSource.query(`DELETE FROM tenants WHERE "hospitalId" = $1`, [hospitalId]);
+    await dataSource.query(`DELETE FROM tenants WHERE "hospitalId" = $1`, [
+      hospitalId,
+    ]);
   }
 
-  async function withTenantSchema<T>(work: (ds: DataSource) => Promise<T>): Promise<T> {
+  async function withTenantSchema<T>(
+    work: (ds: DataSource) => Promise<T>,
+  ): Promise<T> {
     const ds = createTenantMigrationDataSource(schemaName);
     await ds.initialize();
     try {
@@ -391,7 +397,13 @@ describe('runTenantMigrations backfills legacy tenant HSN/SAC rates into effecti
          FROM hsn_sac_rate_overrides ORDER BY code`,
       );
       expect(
-        overrides.map((row) => [row.code, row.description, row.category, row.isActive, row.createdBy]),
+        overrides.map((row) => [
+          row.code,
+          row.description,
+          row.category,
+          row.isActive,
+          row.createdBy,
+        ]),
       ).toEqual([
         ['30049099', 'Legacy active', 'HSN', true, 'legacy-user-1'],
         ['LEGACY-INACTIVE', 'Legacy inactive', 'SAC', false, 'legacy-user-2'],
@@ -408,7 +420,11 @@ describe('runTenantMigrations backfills legacy tenant HSN/SAC rates into effecti
          ORDER BY o.code`,
       );
       expect(
-        versions.map((row) => [row.code, Number(row.ratePercent), row.effectiveFrom]),
+        versions.map((row) => [
+          row.code,
+          Number(row.ratePercent),
+          row.effectiveFrom,
+        ]),
       ).toEqual([
         ['30049099', 12, '1970-01-01'],
         ['LEGACY-INACTIVE', 5, '1970-01-01'],
@@ -439,7 +455,10 @@ describe('runTenantMigrations backfills legacy tenant HSN/SAC rates into effecti
       const [{ count: versionCount }]: { count: string }[] = await ds.query(
         `SELECT count(*)::text AS count FROM hsn_sac_rate_override_versions`,
       );
-      expect({ overrideCount, versionCount }).toEqual({ overrideCount: '2', versionCount: '2' });
+      expect({ overrideCount, versionCount }).toEqual({
+        overrideCount: '2',
+        versionCount: '2',
+      });
     });
   }, 120000);
 });

@@ -21,6 +21,7 @@ import { SearchPatientsDto } from './dto/search-patients.dto.js';
 import { CreatePortalInviteDto } from './dto/create-portal-invite.dto.js';
 import { CheckDuplicatesDto } from './dto/check-duplicates.dto.js';
 import { UpdatePatientConsentsDto } from './dto/patient-consent.dto.js';
+import { ConsentNoticeResponseDto } from './dto/consent-notice-response.dto.js';
 import {
   PatientConsentResponseDto,
   PatientListResponseDto,
@@ -52,6 +53,14 @@ export class PatientsController {
   @RequirePermission('patients.read')
   async findAll(@Query() query: SearchPatientsDto) {
     return this.patientsService.findAll(query);
+  }
+
+  // Literal segment, declared before @Get(':id') so it cannot be captured as a patient id.
+  @Get('consent-notice')
+  @ApiOkResponse({ type: ConsentNoticeResponseDto })
+  @RequirePermission('patients.read')
+  async getConsentNotice() {
+    return this.patientsService.getCurrentConsentNotice();
   }
 
   // Must precede @Get(':id') so the literal 'id-label.pdf' segment isn't captured as an id.

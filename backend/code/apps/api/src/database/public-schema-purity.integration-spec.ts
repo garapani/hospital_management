@@ -36,6 +36,7 @@ describe('public schema purity (integration)', () => {
        ORDER BY table_name`,
     );
     expect(rows.map((r) => r.table_name)).toEqual([
+      'consent_notice_versions',
       'department_catalog',
       'hsn_sac_catalog',
       'hsn_sac_rate_audit_log',

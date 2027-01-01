@@ -137,7 +137,9 @@ export class PatientConsentResponseDto {
   @ApiProperty({ type: String })
   patientId!: string;
 
-  @ApiProperty({ enum: ['Registration', 'Treatment', 'Marketing'] })
+  @ApiProperty({
+    enum: ['Registration', 'Treatment', 'Marketing', 'DataSharing'],
+  })
   consentType!: string;
 
   @ApiProperty({ type: Boolean })
@@ -148,6 +150,22 @@ export class PatientConsentResponseDto {
 
   @ApiProperty({ type: String, nullable: true })
   withdrawnAt!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'Version of the consent notice shown for the latest decision; null for pre-versioning rows',
+  })
+  noticeVersion!: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'SHA-256 (hex) of the notice text, the safe snapshot reference for that version',
+  })
+  noticeContentHash!: string | null;
 
   @ApiProperty({ type: String, required: false })
   createdAt?: string;

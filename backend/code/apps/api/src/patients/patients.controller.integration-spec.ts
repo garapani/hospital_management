@@ -3,7 +3,10 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AuthContextMiddleware } from '@hospital/auth-guards';
-import { TenantContextMiddleware, TenantContextService } from '@hospital/tenant-context';
+import {
+  TenantContextMiddleware,
+  TenantContextService,
+} from '@hospital/tenant-context';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { PatientsModule } from './patients.module.js';
@@ -14,6 +17,7 @@ import {
 } from '../testing/tenant-test-context.js';
 import { signTestToken } from '../testing/test-jwt.js';
 import { resolveJwtSecret } from '../auth/jwt-secret.js';
+import { computeConsentNoticeContentHash } from './consent-notice.util.js';
 
 describe('PatientsController (integration)', () => {
   let app: INestApplication;
@@ -21,14 +25,23 @@ describe('PatientsController (integration)', () => {
 
   let fullPermToken: string;
   let readOnlyToken: string;
+  let createOnlyToken: string;
 
   beforeAll(async () => {
-    ctx = await setupTenantTestContext({ namePrefix: 'patients_ctrl', seedRbac: true });
+    ctx = await setupTenantTestContext({
+      namePrefix: 'patients_ctrl',
+      seedRbac: true,
+    });
 
     fullPermToken = await signTestToken({
       sub: 'patients-controller-full',
       hospitalId: ctx.tenantId,
-      permissions: ['patients.create', 'patients.read', 'patients.update', 'patients.manage'],
+      permissions: [
+        'patients.create',
+        'patients.read',
+        'patients.update',
+        'patients.manage',
+      ],
     });
 
     readOnlyToken = await signTestToken({
@@ -37,7 +50,15 @@ describe('PatientsController (integration)', () => {
       permissions: ['patients.read'],
     });
 
-    const moduleRef = await Test.createTestingModule({ imports: [PatientsModule] })
+    createOnlyToken = await signTestToken({
+      sub: 'patients-controller-createonly',
+      hospitalId: ctx.tenantId,
+      permissions: ['patients.create'],
+    });
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [PatientsModule],
+    })
       .overrideProvider(DataSource)
       .useValue(ctx.dataSource)
       .compile();
@@ -51,7 +72,9 @@ describe('PatientsController (integration)', () => {
     const authContextMiddleware = new AuthContextMiddleware(jwtService);
     app.use(authContextMiddleware.use.bind(authContextMiddleware));
     app.use(
-      new TenantContextMiddleware(tenantContext).use.bind(new TenantContextMiddleware(tenantContext)),
+      new TenantContextMiddleware(tenantContext).use.bind(
+        new TenantContextMiddleware(tenantContext),
+      ),
     );
     await app.init();
   });
@@ -200,7 +223,11 @@ describe('PatientsController (integration)', () => {
 
       expect(response.status).toBe(201);
       expect(Array.isArray(response.body)).toBe(true);
-      expect(response.body.some((p: { phoneNumber: string }) => p.phoneNumber === '9998887776')).toBe(true);
+      expect(
+        response.body.some(
+          (p: { phoneNumber: string }) => p.phoneNumber === '9998887776',
+        ),
+      ).toBe(true);
     });
   });
 
@@ -241,7 +268,11 @@ describe('PatientsController (integration)', () => {
       expect(response.status).toBe(200);
       expect(response.body.data).toBeDefined();
       expect(response.body.meta.total).toBeGreaterThanOrEqual(1);
-      expect(response.body.data.some((p: { lastName: string }) => p.lastName === 'Wonderland')).toBe(true);
+      expect(
+        response.body.data.some(
+          (p: { lastName: string }) => p.lastName === 'Wonderland',
+        ),
+      ).toBe(true);
     });
   });
 
@@ -366,6 +397,7 @@ describe('PatientsController (integration)', () => {
             { consentType: 'Registration', granted: true },
             { consentType: 'Treatment', granted: true },
             { consentType: 'Marketing', granted: false },
+            { consentType: 'DataSharing', granted: false },
           ],
         });
     }
@@ -379,11 +411,99 @@ describe('PatientsController (integration)', () => {
         .set('Authorization', `Bearer ${readOnlyToken}`);
 
       expect(consentsRes.status).toBe(200);
-      expect(consentsRes.body.map((row: { consentType: string; granted: boolean }) => [row.consentType, row.granted])).toEqual([
+      expect(
+        consentsRes.body.map(
+          (row: { consentType: string; granted: boolean }) => [
+            row.consentType,
+            row.granted,
+          ],
+        ),
+      ).toEqual([
         ['Registration', true],
         ['Treatment', true],
         ['Marketing', false],
+        ['DataSharing', false],
       ]);
+      for (const row of consentsRes.body) {
+        expect(row.noticeVersion).toBeTruthy();
+        expect(row.noticeContentHash).toMatch(/^[0-9a-f]{64}$/);
+        const [stored]: { body: string }[] = await ctx.dataSource.query(
+          `SELECT body FROM consent_notice_versions WHERE version = $1`,
+          [row.noticeVersion],
+        );
+        expect(computeConsentNoticeContentHash(stored.body)).toBe(
+          row.noticeContentHash,
+        );
+      }
+    });
+
+    it('captures DataSharing opt-in through PUT /:id/consents with notice attribution', async () => {
+      const createRes = await registerPatientWithConsents('9000000204');
+      expect(createRes.status).toBe(201);
+      const patientId = createRes.body.id;
+
+      const updated = await request(app.getHttpServer())
+        .put(`/api/patients/${patientId}/consents`)
+        .set('Authorization', `Bearer ${fullPermToken}`)
+        .send({ consents: [{ consentType: 'DataSharing', granted: true }] });
+      expect(updated.status).toBe(200);
+      const dataSharing = updated.body.find(
+        (row: { consentType: string }) => row.consentType === 'DataSharing',
+      );
+      expect(dataSharing).toEqual(
+        expect.objectContaining({
+          granted: true,
+          noticeVersion: expect.any(String),
+        }),
+      );
+      expect(dataSharing.noticeContentHash).toMatch(/^[0-9a-f]{64}$/);
+      const [stored]: { body: string }[] = await ctx.dataSource.query(
+        `SELECT body FROM consent_notice_versions WHERE version = $1`,
+        [dataSharing.noticeVersion],
+      );
+      expect(computeConsentNoticeContentHash(stored.body)).toBe(
+        dataSharing.noticeContentHash,
+      );
+    });
+
+    it('exposes the current consent notice via GET /patients/consent-notice and requires patients.read', async () => {
+      const noticeRes = await request(app.getHttpServer())
+        .get('/api/patients/consent-notice')
+        .set('Authorization', `Bearer ${readOnlyToken}`);
+      expect(noticeRes.status).toBe(200);
+      expect(noticeRes.body).toEqual({
+        version: expect.any(String),
+        title: expect.any(String),
+        body: expect.any(String),
+        contentHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+        effectiveFrom: expect.any(String),
+      });
+      expect(noticeRes.body.version.length).toBeGreaterThan(0);
+      expect(noticeRes.body.title.length).toBeGreaterThan(0);
+      expect(noticeRes.body.body).toContain('DataSharing');
+      expect(Number.isNaN(Date.parse(noticeRes.body.effectiveFrom))).toBe(
+        false,
+      );
+      expect(noticeRes.body.contentHash).toBe(
+        computeConsentNoticeContentHash(noticeRes.body.body),
+      );
+      const [stored]: { body: string }[] = await ctx.dataSource.query(
+        `SELECT body FROM consent_notice_versions WHERE version = $1`,
+        [noticeRes.body.version],
+      );
+      expect(computeConsentNoticeContentHash(stored.body)).toBe(
+        noticeRes.body.contentHash,
+      );
+
+      const forbidden = await request(app.getHttpServer())
+        .get('/api/patients/consent-notice')
+        .set('Authorization', `Bearer ${createOnlyToken}`);
+      expect(forbidden.status).toBe(403);
+
+      const unauthenticated = await request(app.getHttpServer()).get(
+        '/api/patients/consent-notice',
+      );
+      expect(unauthenticated.status).toBe(401);
     });
 
     it('updates consents through PUT /:id/consents and requires patients.update', async () => {
@@ -402,7 +522,9 @@ describe('PatientsController (integration)', () => {
         .send({ consents: [{ consentType: 'Marketing', granted: true }] });
       expect(updated.status).toBe(200);
       expect(
-        updated.body.find((row: { consentType: string }) => row.consentType === 'Marketing'),
+        updated.body.find(
+          (row: { consentType: string }) => row.consentType === 'Marketing',
+        ),
       ).toEqual(expect.objectContaining({ granted: true }));
 
       const invalid = await request(app.getHttpServer())

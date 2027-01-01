@@ -11,7 +11,7 @@ import { PATIENT_CONSENT_TYPES } from '../entities/patient-consent.entity.js';
 import type { PatientConsentType } from '../entities/patient-consent.entity.js';
 
 export class PatientConsentDecisionDto {
-  @ApiProperty({ enum: ['Registration', 'Treatment', 'Marketing'] })
+  @ApiProperty({ enum: [...PATIENT_CONSENT_TYPES] })
   @IsIn([...PATIENT_CONSENT_TYPES])
   consentType!: PatientConsentType;
 

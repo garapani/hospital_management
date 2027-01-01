@@ -99,7 +99,8 @@ describe('TenantProvisioningService (integration)', () => {
          'CreateDoctorSchedulesAndLeaves3000000000010',
          'CreateHsnSacTaxRates3000000000011',
          'CreatePatientConsents3000000000012',
-         'CreateHsnSacOverrides3000000000013'
+         'CreateHsnSacOverrides3000000000013',
+         'AddDataSharingPurposeAndNoticeCapture3000000000014'
        )
        ORDER BY id`,
     );
@@ -108,6 +109,7 @@ describe('TenantProvisioningService (integration)', () => {
       'CreateHsnSacTaxRates3000000000011',
       'CreatePatientConsents3000000000012',
       'CreateHsnSacOverrides3000000000013',
+      'AddDataSharingPurposeAndNoticeCapture3000000000014',
     ]);
 
     const constraints: { conname: string; contype: string }[] =
@@ -142,6 +144,7 @@ describe('TenantProvisioningService (integration)', () => {
         'patient_consents_pkey',
         'CHK_patient_consents_type',
         'CHK_patient_consents_granted_state',
+        'CHK_patient_consents_notice_reference',
       ]),
     );
 
@@ -250,6 +253,12 @@ describe('TenantProvisioningService (integration)', () => {
                 (SELECT count(*) FROM public.hsn_sac_rate_versions)::text AS versions`,
       );
       expect(catalogSelect[0]).toEqual({ catalog: '0', versions: '0' });
+      // The tenant role can read the platform-global consent notice versions (recorded at
+      // migration time) but cannot write them.
+      const noticeSelect: { count: string }[] = await queryRunner.query(
+        `SELECT count(*)::text AS count FROM public.consent_notice_versions`,
+      );
+      expect(Number(noticeSelect[0].count)).toBeGreaterThanOrEqual(1);
       await expect(
         queryRunner.query(`SELECT count(*) FROM public.hsn_sac_rate_audit_log`),
       ).rejects.toThrow(/permission denied/);
@@ -257,6 +266,24 @@ describe('TenantProvisioningService (integration)', () => {
       await queryRunner.rollbackTransaction();
     } finally {
       await queryRunner.release();
+    }
+
+    // A denied write aborts its transaction, so prove the notice table's write denial in its
+    // own transaction as the tenant role.
+    const writeProbe = dataSource.createQueryRunner();
+    await writeProbe.connect();
+    try {
+      await writeProbe.startTransaction();
+      await writeProbe.query(`SET LOCAL ROLE "${schemaName}"`);
+      await expect(
+        writeProbe.query(
+          `INSERT INTO public.consent_notice_versions (version, title, body)
+           VALUES ('tenant-should-not-write', 'x', 'x')`,
+        ),
+      ).rejects.toThrow(/permission denied/);
+      await writeProbe.rollbackTransaction();
+    } finally {
+      await writeProbe.release();
     }
   });
 
