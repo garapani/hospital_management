@@ -1080,6 +1080,90 @@ passed. Those first real CI runs surfaced and fixed three environment gaps: pnpm
 smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7, 7.8, 7.9, and
 7.10 are the open follow-ups.
 
+## Phase 8 — GST and DPDP (active, confirmed 2027-01-01)
+
+**Tech Lead product decisions (2027-01-01):**
+
+- HSN/SAC rates are governed by a **platform-global catalog editable by Super Admin**, with
+  optional per-tenant overrides.
+- Rate changes are **effective-dated versions with history**; invoice lines keep their tax
+  snapshots.
+- Auto-captured Lab/Radiology/Pharmacy lines use a **per-item HSN/SAC code resolved against the
+  effective catalog** (tenant override first, then global); `billing_settings.defaultTaxPercent`
+  is the fallback only when an item has no code or no matching rate, and that default is exposed
+  in settings.
+- GST reporting is an **internal HSN/SAC-wise summary plus CSV/XLSX exports**; official
+  GSTR-1/3B filing formats are deferred.
+- DPDP this round: **consent completeness** (data-sharing purpose, notice text/version,
+  marketing-send guard), **access/correction request + grievance intake**, **retention
+  configuration**, and **named breach contacts**. Per-patient erasure/anonymisation and
+  patient-portal self-service/withdrawal are deferred; the portal remains staff-mediated.
+- **ABHA/ABDM, PM-JAY, ESI/PF, and notifiable-disease reporting remain deferred.**
+
+- [ ] **8.1 GST rate governance (backend).** Build a platform-global HSN/SAC catalog editable by
+  Super Admin, with effective-dated rate versions and history, plus optional per-tenant overrides.
+  Define and enforce precedence by date: tenant override effective for the date → global effective
+  rate → no catalog match; global rates are not editable by hospital admins and do not leak across
+  tenants. Preserve/migrate existing tenant-scoped `hsn_sac_tax_rates` data, define the migration/
+  rollback path, audit rate changes, and add the permission(s) needed (update the RBAC seed and
+  tests). Acceptance: effective-date boundaries and override precedence covered by tests; Super
+  Admin can create/edit future-dated versions and view history with an audit trail; hospital
+  admins cannot edit global rates; migration/backfill/rollback documented and tested; OpenAPI
+  metadata on new DTOs. UI is 8.7.
+- [ ] **8.2 HSN/SAC-driven auto-capture and billing settings (backend).** Depends on 8.1. Add a
+  nullable HSN/SAC code to billable lab tests, radiology imaging items, and inventory/pharmacy
+  items with API support to set it; at charge-capture resolve the per-item code against the
+  effective catalog for the invoice date (tenant override → global → `defaultTaxPercent` fallback
+  when no code/matching rate); use the same catalog for manual invoice HSN/SAC lookup. Ensure
+  `defaultTaxPercent` is exposed by billing-settings API, and keep historical invoice line
+  snapshots immutable. Acceptance: mapped items get the effective rate; effective-date boundary,
+  override precedence, and fallback tests; auto-captured invoice lines carry the resolved
+  taxPercent; manual lookup and auto-capture agree; existing invoice snapshots unchanged; catalog-
+  item tests/OpenAPI metadata updated.
+- [ ] **8.3 GST outward-supply reporting exports (backend).** Extend the internal GST summary
+  (`/billing/reports/gst-summary` and the UI in 8.7) to produce HSN/SAC-wise outward-supply totals
+  by tax rate with CGST/SGST/IGST split, taxable value, total tax, and invoice totals for a date
+  range, using invoice-line snapshots; add permission-gated CSV and XLSX exports. No official
+  GSTR-1/3B filing formats in this round. Acceptance: totals reconcile to invoice data; both
+  export formats return correct, parseable content; date-range, permission, and snapshot tests;
+  endpoints documented with OpenAPI metadata.
+- [ ] **8.4 DPDP consent completeness (backend).** Add `DataSharing` as a consent purpose (explicit
+  opt-in, nothing pre-granted) across entity/DB constraint/API; store versioned consent notice
+  text and record the notice version (and safe snapshot/reference) on each consent decision;
+  expose current notice/version via API. Add a marketing-send guard hook that denies sends unless
+  a current granted `Marketing` consent exists (no outbound sender exists yet; prove with tests).
+  Preserve existing consent rows safely; portal self-service/withdrawal remains deferred and no
+  erasure is added. Acceptance: migration/backfill safe; DataSharing and notice-version capture
+  tested through registration and update paths; guard tested for granted/withdrawn/missing
+  consent; API/OpenAPI metadata; authorization/audit unchanged or stronger.
+- [ ] **8.5 DPDP data-subject rights and grievance intake (backend).** Add tenant-scoped records
+  linked to a patient for access/correction requests and grievances, with status/resolution,
+  requester/actor and timestamps, audit trail, and permission-gated create/list/get/update APIs
+  (staff-mediated). Include a DPDP-request marker/link for correction requests without changing
+  ordinary patient CRUD semantics; no per-patient erasure/anonymisation or portal surface this
+  round. Acceptance: lifecycle and validation tests, patient linkage, tenant isolation,
+  permission checks and RBAC seed updates, audit trail; no deletion of clinical/billing records.
+- [ ] **8.6 DPDP retention configuration and named breach contacts (backend).** Add tenant-level
+  retention-policy configuration by data category with a safe evaluation/dry-run/flagging path;
+  do not enable automatic irreversible deletion of PHI, clinical, or billing records this round,
+  and do not hard-code statutory durations (defaults disabled until an admin configures them).
+  Add validated storage for named Incident Commander / DPO / Legal breach contacts with API/audit.
+  Update Runbook §8 and the India-compliance roadmap rows #1/#2/#3/#8 to match shipped state.
+  Acceptance: configuration APIs and validation, dry-run candidate evaluation without deletions,
+  contact storage/audit tests, docs accurate; any category/duration policy left to a documented
+  admin setting rather than invented.
+- [ ] **8.7 GST frontend.** Build the Super Admin UI for the global HSN/SAC catalog (list,
+  effective-dated add/edit, history) and optional tenant overrides; expose `defaultTaxPercent` in
+  billing settings; add HSN/SAC fields to the lab, radiology, and inventory/pharmacy item forms;
+  add CSV/XLSX export controls to the GST summary UI. Honor the permission model (hospital admins
+  cannot edit global rates). Acceptance: routes/menus permission-gated, component/API tests, and
+  frontend lint/typecheck/test/build green. Depends on 8.1–8.3.
+- [ ] **8.8 DPDP frontend.** UI for DataSharing consent and versioned notice on registration and
+  the consent-management dialog; staff UI for access/correction requests and grievance intake;
+  retention-policy and breach-contact configuration screens. Keep the portal staff-mediated (no
+  portal self-service this round). Acceptance: permission-gated UI, component/API tests, and
+  frontend lint/typecheck/test/build green. Depends on 8.4–8.6.
+
 ## Dependencies worth calling out explicitly
 
 - **Phase 3, item 9** (load test) should follow items 6–7, not precede them.
