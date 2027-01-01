@@ -36,15 +36,22 @@ JWT_SECRET=your_super_secret_production_key_here
 # one source of truth (see §9 below)
 OBJECT_STORAGE_ACCESS_KEY=your_object_storage_access_key
 OBJECT_STORAGE_SECRET_KEY=your_object_storage_secret_key
+
+# Alerting — shared ops channel webhook URL (generic Alertmanager webhook receiver, required by
+# the `alertmanager` service). Supply the real URL from .env/secret store; never commit it.
+OPS_ALERT_WEBHOOK_URL=https://ops-channel.example.invalid/webhook
 ```
 
 **`docker-compose.prod.yml` has no hardcoded secret fallbacks** — every secret-bearing field
 (`DB_PASSWORD`/`POSTGRES_PASSWORD`, `JWT_SECRET`, `OBJECT_STORAGE_ACCESS_KEY`/`SECRET_KEY`, which
 also drive MinIO's `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`) uses `${VAR:?Error: ...}` mandatory
 interpolation, sourced from the `.env` file in the same directory as the compose file (Docker
-Compose's own default `.env` loading — no extra flag needed). Running any `docker compose -f
-docker-compose.prod.yml ...` command without that `.env` populated fails immediately with a clear
-"environment variable is required" error rather than silently starting with a dev-grade default.
+Compose's own default `.env` loading — no extra flag needed). `GRAFANA_ADMIN_PASSWORD` and
+`OPS_ALERT_WEBHOOK_URL` are required the same way — the webhook URL is rendered into the
+Alertmanager config inside the container at startup, never committed (see §11 and Runbook §10).
+Running any `docker compose -f docker-compose.prod.yml ...` command without that `.env` populated
+fails immediately with a clear "environment variable is required" error rather than silently
+starting with a dev-grade default.
 
 ## 4. Building the Application
 The project is managed via Nx. To build the production bundle:
@@ -180,12 +187,21 @@ both, to avoid double backups:
 | `BACKUP_HOUR_UTC` | `2` | Hour of day (UTC) the nightly dump runs. |
 | `S3_BUCKET` | *(unset)* | Target bucket. **If unset, runs in dry-run mode** — dumps, validates, and gzips locally, but skips the upload step. |
 | `S3_PREFIX` | `postgres-backups` | Key prefix inside the bucket. |
+| `BACKUP_METRICS_DIR` | `$BACKUP_DIR` | Directory where `vaidya_backup.prom` (the Prometheus heartbeat textfile) is written. Must be the host directory mounted read-only into `node-exporter`'s textfile collector (`data/hospital/backups`); the compose `backup` service's `/backups` volume already maps there. |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | *(unset)* | Credentials for the S3 upload — passed as env vars here since the container has no host `~/.aws` credential chain to fall back on. Provide via the deployment host's `.env`/secrets manager, not committed to the repo. |
 | `AWS_DEFAULT_REGION` | `ap-south-1` | Matches `PRD.md` §10's India data-residency rule. |
 
 Dumps land in `../../../../data/hospital/backups` on the host (same volume-mount convention as
 `postgres`/`redis`/`minio`), so `Runbook.md`'s restore steps work unchanged whether the dump was
 produced by this service or by `scripts/backup-db.sh`.
+
+Every run (success or failure) also writes `vaidya_backup.prom` into `BACKUP_METRICS_DIR`
+(defaults to `BACKUP_DIR`; the compose `backup` service writes `/backups/vaidya_backup.prom`,
+which is the same host directory). The `node-exporter` service exposes it through its textfile
+collector and Prometheus scrapes it as job `vaidya-backup`; see §11 and Runbook §10 for the
+metrics and alerts (`VaidyaBackupFailed`, `VaidyaBackupStale`, `VaidyaBackupHeartbeatMissing`,
+`VaidyaBackupMetricsUnavailable`). A failed run exits non-zero on the host cron path and records
+`vaidya_backup_last_run_success 0` while preserving the previous `last_success` timestamp.
 
 ### Host cron + `scripts/backup-db.sh`
 
@@ -196,6 +212,7 @@ produced by this service or by `scripts/backup-db.sh`.
 | `POSTGRES_USER` | `hospital_db_user` | Matches `DB_USERNAME`. |
 | `POSTGRES_DB` | `hospital_db` | Matches `DB_DATABASE`. |
 | `BACKUP_DIR` | `./backups` | Local working directory for dump files before/after upload. |
+| `BACKUP_METRICS_DIR` | `$BACKUP_DIR` | Directory for the `vaidya_backup.prom` heartbeat textfile. For host cron this must be the host directory mounted into `node-exporter` (`data/hospital/backups`) so the backup alerts can see it; e.g. `BACKUP_METRICS_DIR=/path/to/data/hospital/backups`. |
 | `RETENTION_DAYS` | `30` | Local dump files older than this are deleted after a successful run. |
 | `S3_BUCKET` | *(unset)* | Target bucket. **If unset, the script runs in dry-run mode** — it still dumps, validates, and gzips locally, but skips the upload step and logs a warning instead. |
 | `S3_PREFIX` | `postgres-backups` | Key prefix inside the bucket. |
@@ -351,13 +368,18 @@ docker compose -f docker-compose.prod.yml up -d
 docker exec nginx nginx -s reload
 ```
 
-`docker-compose.prod.yml` also runs `minio` and `prometheus` (added since this project's first
-deploy here) — `minio` needs `OBJECT_STORAGE_ACCESS_KEY`/`OBJECT_STORAGE_SECRET_KEY` set in `.env`
-(the API throws at boot without them in `NODE_ENV=production` —
+`docker-compose.prod.yml` also runs `minio`, `prometheus`, `alertmanager`, `blackbox-exporter`,
+`node-exporter`, `grafana`, `backup`, and `outbox-dispatcher` (added as the ops stack grew) —
+`minio` needs `OBJECT_STORAGE_ACCESS_KEY`/`OBJECT_STORAGE_SECRET_KEY` set in `.env` (the API
+throws at boot without them in `NODE_ENV=production` —
 `libs/object-storage/src/lib/object-storage.service.ts`); the same values also drive `minio`'s
 `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` (one source of truth, see `docker-compose.prod.yml`).
-`prometheus` publishes `:9090` to the host with no auth in front of it — restrict this
-(firewall/VPN) if that's a concern on a box with other tenants' traffic.
+`alertmanager` additionally requires `OPS_ALERT_WEBHOOK_URL` in `.env` (§3, §11); `docker compose
+-f docker-compose.prod.yml up -d` fails fast if it is missing. `prometheus` publishes `:9090` to
+the host with no auth in front of it — restrict this (firewall/VPN) if that's a concern on a box
+with other tenants' traffic. `alertmanager` is bound to `127.0.0.1:9093` only. New or changed
+Prometheus rules are applied by restarting the `prometheus` service (it mounts
+`deploy/prometheus/rules/` read-only).
 
 ### Deploying the frontend
 
@@ -402,3 +424,41 @@ machine) instead, push from there, then `git pull --ff-only` on the server to pi
   fresh install on a recent pnpm (no `packageManager` pin in that repo) blocks on pnpm's
   build-script approval policy otherwise. Fixed in commit `d1ec131`; only relevant if a very old
   frontend commit is ever checked out fresh.
+
+## 11. Alerting and Monitoring
+
+The ops stack is provisioned by `docker-compose.prod.yml` and documented operationally in
+Runbook §10 (alert catalogue, operator route, drill log). Components:
+
+| Service | Config / mounts | Purpose |
+|---|---|---|
+| `prometheus` | `deploy/prometheus.yml`, `deploy/prometheus/rules/vaidya.yml` (mounted read-only at `/etc/prometheus/rules/`), data in `data/hospital/prometheus` | Scrapes `/api/metrics` (job `vaidya-api`), blackbox probes (`vaidya-api-probes`), and the backup heartbeat exporter (`vaidya-backup`); evaluates the 12 alert rules and forwards to Alertmanager at `alertmanager:9093`. Host port `:9090` (no auth — restrict per §10). |
+| `alertmanager` | `deploy/alertmanager/alertmanager.yml.tmpl`, `deploy/alertmanager/entrypoint.sh`; data in named volume `alertmanager-data`; host port `127.0.0.1:9093` | Renders the shared ops webhook URL from `OPS_ALERT_WEBHOOK_URL` at start, groups alerts by `alertname`/`severity`, sends firing and resolved notifications (`send_resolved: true`). |
+| `blackbox-exporter` | `deploy/blackbox/blackbox.yml` | HTTP `http_2xx` probes of `GET /api/health` (liveness) and `GET /api/health/ready` (readiness), internal only. |
+| `node-exporter` | backups directory (`data/hospital/backups`) mounted read-only as textfile collector directory | Exposes `vaidya_backup_*` heartbeat metrics written by the backup scripts; internal only. |
+| `grafana` | `deploy/grafana/provisioning`, `deploy/grafana/dashboards` | Existing dashboards/provisioning; `GRAFANA_ADMIN_PASSWORD` required. |
+
+Environment variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OPS_ALERT_WEBHOOK_URL` | *(required)* | Shared ops channel generic webhook URL (Alertmanager `webhook_configs` receiver). Stored in the host `.env`/secret store, never committed; rotate as described in Runbook §10. |
+| `OPS_METRICS_POLL_INTERVAL_MS` | `15000` | API-side poll interval for `vaidya_database_up` / `vaidya_outbox_*` gauges (passed through on the `api` service in `docker-compose.prod.yml`). |
+| `BACKUP_METRICS_DIR` | `$BACKUP_DIR` | Backup scripts' heartbeat directory (§8); host-cron deployments must point it at the directory `node-exporter` mounts. |
+
+Verify after `docker compose -f docker-compose.prod.yml up -d`:
+
+```bash
+# Prometheus targets UP and alert rules loaded (expected: 12 rules)
+curl -s 'http://localhost:9090/api/v1/targets' | python3 -m json.tool | grep -E '"job"|"health"'
+curl -s 'http://localhost:9090/api/v1/rules' | python3 -c 'import json,sys; print(sum(len(g["rules"]) for g in json.load(sys.stdin)["data"]["groups"]))'
+
+# Alertmanager is up and has the ops-webhook receiver configured (host-local)
+curl -s http://127.0.0.1:9093/-/ready
+curl -s http://127.0.0.1:9093/api/v2/status | grep -c ops-webhook
+
+# Backup gauge is present once at least one backup has run
+curl -s --get 'http://localhost:9090/api/v1/query' --data-urlencode 'query=vaidya_backup_last_run_success' | python3 -m json.tool
+```
+
+For rule tests, the live firing/resolution drill, and the operator triage table, see Runbook §10.

@@ -345,8 +345,10 @@ rehearsing this against a local dev stack instead.)
   `GET /api/health/ready` (public-DataSource `SELECT 1`), both public exact routes in
   `UNAUTHENTICATED_ROUTES` and `@SkipThrottle()`; pinned by `health.integration-spec.ts` and the
   unauthenticated-routes spec. See Development-Standards §148.
-- **Alerts:** `deploy/` has Prometheus scrape config + Grafana dashboards/provisioning but **no
-  alert rules or alerting provisioning**. Recorded as pending-tasks 7.9, not invented here.
+- **Alerts:** at the time of the 7.4 drill `deploy/` had Prometheus scrape config + Grafana
+  dashboards/provisioning but **no alert rules or alerting provisioning** (recorded as
+  pending-tasks 7.9). **Resolved (2027-01-01, item 7.9):** alert rules, Alertmanager webhook
+  routing, backup heartbeat metrics, and a firing/resolution drill are now in place — see §10.
 - **Dev-only MinIO interim:** `docker-compose.dev.yml` now points at the digest-pinned
   `dappros/minio` mirror used by CI (the upstream image is unpullable); `docker-compose.prod.yml`
   is deliberately unchanged pending the Tech Lead's 7.6 decision.
@@ -670,3 +672,139 @@ exits non-zero with the failing stage's assertion.
   `api:smoke` and a full `api:test` (or two smoke runs) against the same database at the same
   time — they would drop/recreate the same tenant schema. Retry after the other run finishes; on a
   shared dev box use a separate `DB_DATABASE` if isolation is needed.
+
+## 10. Alerting and On-Call Route
+
+**Status: provisioned in `docker-compose.prod.yml` (item 7.9, 2027-01-01).** Prometheus evaluates
+the rules in `deploy/prometheus/rules/vaidya.yml`, Alertmanager routes firing and resolved alerts
+to the shared ops channel through a generic webhook, and the operator triage route is the alert
+catalogue below.
+
+### Pipeline
+
+```
+Prometheus (deploy/prometheus.yml, rules/vaidya.yml)
+  ├─ vaidya-api         GET /api/metrics (API gauges: vaidya_database_up, vaidya_outbox_*)
+  ├─ vaidya-api-probes  blackbox-exporter → GET /api/health, GET /api/health/ready
+  └─ vaidya-backup      node-exporter textfile collector → vaidya_backup.prom heartbeat
+        │
+        ▼
+Alertmanager (deploy/alertmanager, OPS_ALERT_WEBHOOK_URL rendered at start)
+        │  webhook_configs, send_resolved: true
+        ▼
+Shared ops channel webhook (URL in the deployment host's .env/secret store — never committed)
+```
+
+- **Webhook URL:** `OPS_ALERT_WEBHOOK_URL` in the deployment `.env` (or secret store). The
+  committed `deploy/alertmanager/alertmanager.yml.tmpl` contains only the
+  `__OPS_WEBHOOK_URL__` placeholder; `deploy/alertmanager/entrypoint.sh` renders the real URL
+  into `/tmp/alertmanager.yml` inside the container at start (mode 0600). To rotate the URL,
+  update `OPS_ALERT_WEBHOOK_URL` and run
+  `docker compose -f docker-compose.prod.yml up -d alertmanager`.
+- **Alertmanager UI/API:** bound to `127.0.0.1:9093` on the host only (Prometheus reaches it over
+  `hospital-network`). Inspect with `curl -s http://127.0.0.1:9093/api/v2/alerts` on the host or
+  through an SSH tunnel. Prometheus remains on `:9090` (see Deployment-Guide §10 for its exposure
+  warning).
+- **Grouping:** alerts are grouped by `alertname` + `severity`; `group_wait` 10s,
+  `group_interval` 1m, `repeat_interval` 4h. Both firing and resolved notifications are sent.
+- **No secrets in alerts:** alert payloads carry only metric labels/annotations (no tenant data,
+  no DB contents). Outbox gauges are aggregated across tenants with no tenant label to bound
+  cardinality.
+
+### Alert catalogue and operator route
+
+Every alert annotation carries `runbook: Runbook.md section 10 (Alerting and on-call route)`;
+this table is the first triage step.
+
+| Alert | Severity | Signal / threshold | First action |
+|---|---|---|---|
+| `VaidyaApiLivenessFailing` | critical | blackbox HTTP probe of `GET /api/health` fails (non-200/unreachable) for 30s | Check `docker compose -f docker-compose.prod.yml ps api` and `logs api`; confirm host/process health. If the API is down, follow the incident process and restore service. |
+| `VaidyaApiReadinessFailing` | critical | blackbox probe of `GET /api/health/ready` returns non-200 (503 when its `SELECT 1` fails) for 30s | The process is up but its public-schema database check fails. Check `postgres` container health/logs, disk, connections, and `VaidyaDatabaseUnavailable`. |
+| `VaidyaApiMetricsScrapeDown` | warning | Prometheus cannot scrape `GET /api/metrics` (`up{job="vaidya-api"} == 0`) for 2m | API may be down or `/api/metrics` failing; DB/outbox gauges are blind until this clears. Check `api` container/logs and network. |
+| `VaidyaDatabaseUnavailable` | critical | API gauge `vaidya_database_up == 0` (its `SELECT 1` failed) for 30s | Check the Postgres container, its logs, disk space, and connections. Readiness is also failing for API traffic that needs the database. |
+| `VaidyaOutboxPendingBacklog` | warning | `vaidya_outbox_pending_events > 100` summed across active tenant schemas for 2m | Check the `outbox-dispatcher` container is running and its logs (`docker compose -f docker-compose.prod.yml logs outbox-dispatcher`). See Deployment-Guide §9 troubleshooting. |
+| `VaidyaOutboxAttemptBacklog` | warning | `vaidya_outbox_retrying_events > 0` (Pending rows with `attempts > 0`) for 2m | Inspect `outbox_events."lastError"` in the affected tenant schema(s) — poison payload/missing target. Rows retry up to `OUTBOX_MAX_ATTEMPTS` (default 5) before becoming `Failed`. See Runbook §2. |
+| `VaidyaOutboxFailed` | critical | `vaidya_outbox_failed_events > 0` (rows exhausted retries) for 1m | Reporting/audit materialization for those rows has stopped. Fix the underlying cause, then reset the rows to `Pending` (with attempts reset) for re-dispatch; see Deployment-Guide §9 troubleshooting. |
+| `VaidyaOutboxCollectionFailing` | warning | `vaidya_outbox_collection_up == 0` (API outbox metrics collection failing) for 10m | Outbox backlog alerts may not reflect reality. Check API logs for outbox collection warnings and DB permissions/connectivity. |
+| `VaidyaBackupFailed` | critical | `vaidya_backup_last_run_success == 0` (most recent run failed) for 30s | Check `docker compose -f docker-compose.prod.yml logs backup` (or the host cron log), disk space in the backups volume, and S3 credentials if `S3_BUCKET` is set. Run a one-off backup to verify before the next window. |
+| `VaidyaBackupStale` | critical | last successful backup heartbeat older than 26h (nightly default 02:00 UTC + 2h grace), for 1m | RPO is at risk. Verify the backup job runs and uploads; run `scripts/backup-db.sh` (or trigger the backup container run) and confirm the heartbeat timestamp updates. |
+| `VaidyaBackupHeartbeatMissing` | critical | `vaidya_backup_last_run_timestamp_seconds` has been absent for 26h | No backup run has reported a heartbeat for over a day. Check the `backup` service / host cron, that `BACKUP_METRICS_DIR` (default `BACKUP_DIR`) writes `vaidya_backup.prom` into the directory node-exporter mounts, and the `node-exporter` container. |
+| `VaidyaBackupMetricsUnavailable` | warning | Prometheus cannot scrape the backup heartbeat exporter (`up{job="vaidya-backup"} == 0`) for 2m | Check the `node-exporter` container and the backups-volume mount; backup failed/stale alerts cannot evaluate while this persists. |
+
+### Instrumentation and metrics
+
+- **API (`apps/api/src/app/operational-metrics.service.ts`):** registers `vaidya_database_up`,
+  `vaidya_outbox_pending_events`, `vaidya_outbox_retrying_events`, `vaidya_outbox_failed_events`,
+  `vaidya_outbox_oldest_pending_age_seconds`, and `vaidya_outbox_collection_up` on the existing
+  `GET /api/metrics` registry. It polls the public DataSource every
+  `OPS_METRICS_POLL_INTERVAL_MS` (default 15s; the timer is unref'd and disabled under tests,
+  where `collectOnce()` is called directly). Outbox counts cover every registered tenant except
+  `purged` tombstones (same selection as the dispatcher), skipping schemas without an
+  `outbox_events` table.
+- **Liveness/readiness (`deploy/prometheus.yml` job `vaidya-api-probes`):** blackbox-exporter
+  (`deploy/blackbox/blackbox.yml`, module `http_2xx`, only HTTP 200 passes) probes both public
+  health endpoints independently of `/api/metrics`.
+- **Backups (`scripts/backup-metrics.sh`):** both `scripts/backup-db.sh` (host cron) and the
+  `backup` compose service's `scripts/backup-cron-entrypoint.sh` write
+  `vaidya_backup.prom` atomically (0644) into `BACKUP_METRICS_DIR` (defaults to `BACKUP_DIR`) on
+  every run, success or failure, preserving `last_success` across a failed run. Metrics:
+  `vaidya_backup_last_run_timestamp_seconds`, `vaidya_backup_last_success_timestamp_seconds`,
+  `vaidya_backup_last_run_success` (1/0), `vaidya_backup_last_run_duration_seconds`. The
+  `node-exporter` service mounts the host backups directory
+  (`data/hospital/backups`) read-only as its textfile collector directory, and Prometheus scrapes
+  it as job `vaidya-backup`. A host-cron deployment must set `BACKUP_METRICS_DIR` to that same
+  host directory (see Deployment-Guide §8).
+
+### Verification
+
+Static checks (use the same pinned Prometheus image as prod):
+
+```bash
+cd backend/code
+docker run --rm --entrypoint promtool \
+  -v "$PWD/deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+  -v "$PWD/deploy/prometheus/rules:/etc/prometheus/rules:ro" \
+  prom/prometheus:v2.55.1 check config /etc/prometheus/prometheus.yml
+docker run --rm --entrypoint promtool -v "$PWD/deploy/prometheus:/prom:ro" \
+  prom/prometheus:v2.55.1 check rules /prom/rules/vaidya.yml
+docker run --rm --entrypoint promtool -v "$PWD/deploy/prometheus:/prom:ro" \
+  prom/prometheus:v2.55.1 test rules /prom/tests/vaidya.test.yml
+```
+
+Live firing/resolution drill (isolated compose project `vaidya-alert-drill`, scratch Postgres,
+its own containers/volume, localhost-only high ports `19090`/`19093`/`19095`/`18080`; it never
+touches the shared dev containers or shared DB and cleans up what it created):
+
+```bash
+cd backend/code
+./scripts/alerting-drill.sh
+```
+
+The drill runs the real `scripts/backup-db.sh` against its scratch Postgres once successfully
+and once against a nonexistent database (real failure heartbeat), backdates
+`vaidya_backup_last_success_timestamp_seconds` by 30h to simulate a stale backup, drives the
+drill target into failing liveness/readiness/database/outbox state, waits for firing webhook
+notifications for all 8 expected alerts, then restores healthy state and a real successful backup
+and waits for resolved notifications for all 8. The four rules with longer windows/scrape-failure
+conditions (`VaidyaApiMetricsScrapeDown`, `VaidyaOutboxCollectionFailing`,
+`VaidyaBackupHeartbeatMissing`, `VaidyaBackupMetricsUnavailable`) are covered by the `promtool`
+unit tests rather than the live drill.
+
+**Drill log:**
+
+| Date | Environment | Result | Evidence |
+|---|---|---|---|
+| 2027-01-01 | Isolated `vaidya-alert-drill` compose (local Docker, scratch Postgres) | **PASS** | `scripts/alerting-drill.sh` (run 2027-01-01 15:13–15:15 UTC): real `backup-db.sh` success run wrote heartbeat `last_run_success=1`, `last_success=1798816339`, and Prometheus observed it; failure run against `missing_db` exited non-zero and wrote `last_run_success=0` with `last_success` preserved; after 30h backdating of `last_success` and failing target state, Alertmanager delivered firing notifications to the local webhook receiver for all 8 expected alerts (`VaidyaApiLivenessFailing`, `VaidyaApiReadinessFailing`, `VaidyaDatabaseUnavailable`, `VaidyaOutboxPendingBacklog`, `VaidyaOutboxAttemptBacklog`, `VaidyaOutboxFailed`, `VaidyaBackupFailed`, `VaidyaBackupStale`; first firing at 15:13:10, last at 15:14:42); after a real successful backup and healthy target state it delivered resolved notifications for all 8 (15:15:09–15:15:44). Scratch containers/volume/backups were removed by the script. The four longer-window/scrape-failure rules passed the `promtool` unit tests. |
+
+### Known limits
+
+- One receiver: the shared ops channel webhook. There is no severity-based routing, paging
+  escalation, email/SMS, or inhibition configured; the owner/escalation contact for incidents is
+  still the placeholder in §6 unless the shared ops channel itself defines an on-call rota.
+- Backup heartbeat only covers the Postgres nightly dump job. Object storage has no backup script
+  yet (§7), so there is no object-backup alert; continuous WAL/PITR is opt-in and not alerting.
+- `VaidyaBackupHeartbeatMissing` (`absent` + 26h `for`) relies on Prometheus staying up for the
+  `for` window; a Prometheus restart resets that pending timer. `VaidyaBackupFailed` /
+  `VaidyaBackupStale` still cover a heartbeat that exists but is failing/old.
+- The upstream API metrics endpoint is unauthenticated by design (aggregate counters only); the
+  existing Prometheus `:9090` exposure caveat in Deployment-Guide §10 still applies.
