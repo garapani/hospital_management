@@ -118,11 +118,12 @@ Orchestrator --(sequencing conflict, blocker)--> Tech Lead
   found or changed, and what is next. Raise blockers and product questions early. Final reports
   state what changed, the exact verification commands and results, what was deliberately left out,
   and remaining risks. Do not say "done" or "green" without evidence.
-- **Verification and close-out.** Implementers run focused checks, then the area CI gates; CI is
-  authoritative. Report local failures honestly and rerun focused — never hide or skip them.
-  High-risk changes need Architect review; pending-task items need an independent Critic PASS. Close
-  out only when acceptance criteria are met, changes are committed and pushed, required CI is green,
-  docs are current, the item is ticked, and the critic verdict is recorded.
+- **Verification and close-out.** For code or config changes, implementers run focused checks, then
+  the area CI gates; CI is authoritative. Docs-only changes need no CI run or wait. Report local
+  failures honestly and rerun focused — never hide or skip them. High-risk changes need Architect
+  review; pending-task items need an independent Critic PASS. Close out only when acceptance criteria
+  are met, changes are committed and pushed, required CI is green (for code or config changes), docs
+  are current, the item is ticked, and the critic verdict is recorded.
 - **Safety.** Never put PHI or secrets in code, prompts, logs, commits, fixtures, or screenshots;
   use synthetic data. Do not delete shared databases, schemas, roles, or another agent's fixtures;
   clean up only scratch resources you created. Avoid destructive shell/git operations; never reset,

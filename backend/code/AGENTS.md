@@ -51,10 +51,10 @@ Nx MCP server, use the CLI instead: `pnpm exec nx ...` and `pnpm exec nx --help`
 - Test DB hygiene: use unique scratch DB/schema names; clean up only what you created. Never drop or
   reset shared databases, schemas, roles, or another agent's fixtures. Report shared-DB contention
   flakes honestly, rerun focused, and treat CI as the final gate.
-- Run `pnpm exec nx ...` from `backend/code/`. Before finishing, run affected tests plus
+- Run `pnpm exec nx ...` from `backend/code/`. For code or config changes, run affected tests plus
   typecheck/lint (for broad changes: `nx run-many -t test typecheck lint`); typecheck is mandatory
   because Jest does not enforce the ESM `.js` import rule. Run `api:openapi-contract` when API/DTOs
-  change. Report exact commands and results.
+  change. Docs-only edits need no CI run or wait. Report exact commands and results.
 - Protected config files and destructive commands need Tech Lead sign-off; never route around a
   guard. Do not stage or commit another agent's files; use explicit pathspecs, conventional messages,
   no AI attribution, no amend, on `main`.
