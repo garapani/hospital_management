@@ -1074,7 +1074,7 @@ inside the task.
   Deployment-Guide §8's cron example omits `BACKUP_METRICS_DIR` and still shows a stale
   `new/code` path; timer lifecycle and promtool tests are not yet in CI. None block 7.9's
   acceptance.
-- [ ] **7.10 Contract scanner coverage for `this.api` services.** Added 2026-12-31 from the final
+- [x] **7.10 Contract scanner coverage for `this.api` services.** **Resolved (2027-01-01):** Added 2026-12-31 from the final
   7.5 critic audit: both scanners only match `this.apiClient.*`, but 15 of the 39 frontend
   `*-api.service.ts` files at that time injected ApiClientService as `api` and called `this.api.*` (124 calls:
   41 GET, 40 POST, 37 PATCH, 1 PUT, 5 DELETE; 78 with bodies). Those calls are outside the
@@ -1094,7 +1094,7 @@ inside the task.
   has a matched operation, every declared body is field-checked, mismatches are fixed or
   documented with rationale, and the coverage guard pins the expanded counts. Until this lands,
   do not read 7.5's coverage guarantee as covering the unscanned 15 services.
-  **Implementation (2027-01-01, pending critic audit):** root commits `85dd24f` (scanner and
+  **Implementation:** root commits `85dd24f` (scanner and
   DTO/payload fixes) and `763123a` (docs §145/§155/§157 and Module-Reference), frontend `f9c9433`;
   backend CI run `53156768539` and frontend CI run `53156772239` are green. Both scanners now
   discover any property holding an `ApiClientService` via inject/constructor/field (41 services,
@@ -1103,8 +1103,10 @@ inside the task.
   non-literal path; the contract check fails loudly when the frontend is absent. Coverage before
   → after: 218 calls / 25 services, 390 request fields / 82 requests, 385 response fields / 22
   responses, 200 schemas → 362 calls / 41 services, 634 request fields / 137 requests, 548
-  response fields / 34 responses, 203 schemas. 44 mismatches were triaged with no blanket
-  exceptions: `/accounts` was a Swagger component-name collision (the accounting
+  response fields / 34 responses, 203 schemas. 43 field-level mismatches across 36 root causes
+  were triaged with no blanket exceptions: 22 master-data/role/catalog request fields, 8
+  `/accounts` fields from one schema collision, 1 vitals request field, and 12 billing-settings
+  response fields. `/accounts` was a Swagger component-name collision (the accounting
   `CreateAccountDto` overwrote the staff-account DTO), so ledger DTOs were renamed
   `CreateLedgerAccountDto`/`UpdateLedgerAccountDto`/`AccountingDateRangeQueryDto`; price DTOs
   were split per domain (`UpdateLabTestPriceDto`, `UpdateRadiologyItemPriceDto`,
@@ -1113,7 +1115,13 @@ inside the task.
   `UpdateBillingSettingsDto`. 305 typed responses remain without schemas (up from 175 now that
   newly visible services are scanned) — tracked in 7.8. One local full-suite
   tenants.controller test hit a Postgres statement timeout under shared-DB load; focused rerun
-  and CI full suite are green. Critic audit in progress.
+  and CI full suite are green. **Critic audit PASS** (no blockers; independent audit at
+  `88cb9a5`, 7.10 code `85dd24f`, docs `763123a`, frontend `f9c9433`). Non-blocking follow-ups:
+  the integration guard pins total calls but not the 218/144 split separately; field-scanner
+  untracked/non-literal enforcement relies on the operation scanner plus the `skippedCalls` pin;
+  exotic `this['api']` aliasing is not matched if a recognised direct call also exists (none in
+  the current 41 services); bare field declarations without a visibility modifier fail loudly
+  through the guards rather than being scanned.
 
 **Final Phase 7 verification (2026-12-31):** backend `nx run-many -t test typecheck lint` =
 149 passed / 1 skipped suites, 1266 passed / 1 skipped tests across 9 projects;

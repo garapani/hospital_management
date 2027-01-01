@@ -6249,8 +6249,10 @@ now uses explicit `CreateDepartmentDto`, `CreateWardDto`, `CreateBedDto`, `Updat
 (and `patientId`) because `PATCH /vitals/:id` intentionally cannot re-link a vital to a patient
 or appointment; `billing-settings.model.ts`'s `BillingSettings` response includes the required
 `id`, audit, and nullable fields of `BillingSettingsResponseDto`, and its PATCH uses a separate
-`UpdateBillingSettingsDto`. Fixed mismatches (no blanket exceptions): 23 master-data/role/catalog
-request fields, 1 vitals request field, and 12 billing-settings response required fields.
+`UpdateBillingSettingsDto`. Fixed mismatches (no blanket exceptions): 43 field-level reports
+across 36 root causes — 22 master-data/role/catalog request fields, 8 `/accounts` request fields
+from one Swagger schema-name collision, 1 vitals request field, and 12 billing-settings response
+required fields.
 
 **Swagger schema names are DTO class names.** `@nestjs/swagger` keys `components.schemas` by class
 name, so two DTO classes with the same name in different modules silently overwrite each other
