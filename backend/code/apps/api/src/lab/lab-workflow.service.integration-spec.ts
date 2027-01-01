@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { PdfService } from '@hospital/pdf';
 import { ObjectStorageService } from '@hospital/object-storage';
 import { LabWorkflowService } from './lab-workflow.service.js';
@@ -580,6 +580,69 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
       await expect(
         ctx.inTenant(() => labWorkflowService.verify(requisition.id)),
       ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('report patient lookup (Phase 7.7 tenant-scoped read)', () => {
+    async function makeRequisitionWithPatient(phone: string) {
+      const test = await makeTest(`patient-404-${phone}`);
+      const orderItem = await makeOrderItem(phone);
+      const requisition = await ctx.inTenant(() =>
+        labWorkflowService.createRequisition({
+          orderItemId: orderItem.id,
+          testId: test.id,
+          specimenType: 'Blood',
+        }),
+      );
+      const withPatient = await ctx.inTenant(() =>
+        labWorkflowService.findOne(requisition.id),
+      );
+      expect(withPatient.patientId).toBeTruthy();
+      return {
+        requisitionId: requisition.id,
+        patientId: withPatient.patientId as string,
+      };
+    }
+
+    it('404s on the report/label patient lookup when the patient is inactive', async () => {
+      const { requisitionId, patientId } =
+        await makeRequisitionWithPatient('4450000201');
+      await ctx.inTenant(() => patientsService.deactivate(patientId));
+
+      await expect(
+        ctx.inTenant(() =>
+          labWorkflowService.renderSpecimenLabelPdf(requisitionId),
+        ),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        ctx.inTenant(() =>
+          labWorkflowService.renderSpecimenLabelPdf(requisitionId),
+        ),
+      ).rejects.toThrow(`Patient with ID "${patientId}" not found`);
+    });
+
+    it('404s on the report/label patient lookup when the patient is soft-deleted', async () => {
+      const { requisitionId, patientId } =
+        await makeRequisitionWithPatient('4450000202');
+      await ctx.inTenant(() =>
+        ctx.tenantConnection.runInTenantSchema((manager) =>
+          manager.query(
+            `UPDATE patients SET "deletedAt" = now() WHERE id = $1`,
+            [patientId],
+          ),
+        ),
+      );
+
+      await expect(
+        ctx.inTenant(() =>
+          labWorkflowService.renderSpecimenLabelPdf(requisitionId),
+        ),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        ctx.inTenant(() =>
+          labWorkflowService.renderSpecimenLabelPdf(requisitionId),
+        ),
+      ).rejects.toThrow(`Patient with ID "${patientId}" not found`);
     });
   });
 });

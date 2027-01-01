@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { InventoryRequisitionService } from './inventory-requisition.service.js';
 import { InventoryCatalogService } from './inventory-catalog.service.js';
 import { StockRequisitionNumberGeneratorService } from './stock-requisition-number-generator.service.js';
@@ -98,6 +98,79 @@ describe('InventoryRequisitionService.listByDepartment (integration)', () => {
     await expect(
       ctx.inTenant(() => requisitionService.listByDepartment({} as any)),
     ).rejects.toThrow('departmentId is required');
+  });
+
+  describe('createRequisition department existence (Phase 7.7 tenant-scoped read)', () => {
+    const missingDepartmentId = '00000000-0000-4000-8000-00000000dead';
+
+    async function expectNoRequisitionForDepartment(departmentId: string) {
+      const rows = await ctx.inTenant(() =>
+        ctx.tenantConnection.runInTenantSchema((manager) =>
+          manager.query(
+            `SELECT id FROM stock_requisitions WHERE "departmentId" = $1`,
+            [departmentId],
+          ),
+        ),
+      );
+      expect(rows).toHaveLength(0);
+    }
+
+    it('throws NotFoundException when the department does not exist', async () => {
+      const item = await makeItem('missing-dept');
+
+      await expect(
+        ctx.inTenant(() =>
+          requisitionService.createRequisition({
+            departmentId: missingDepartmentId,
+            requestedBy: REQUESTED_BY,
+            items: [{ itemId: item.id, requestedQuantity: 5 }],
+          }),
+        ),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        ctx.inTenant(() =>
+          requisitionService.createRequisition({
+            departmentId: missingDepartmentId,
+            requestedBy: REQUESTED_BY,
+            items: [{ itemId: item.id, requestedQuantity: 5 }],
+          }),
+        ),
+      ).rejects.toThrow(`Department ${missingDepartmentId} not found`);
+      await expectNoRequisitionForDepartment(missingDepartmentId);
+    });
+
+    it('throws NotFoundException when the department is soft-deleted', async () => {
+      const item = await makeItem('deleted-dept');
+      const department = await makeDepartment('DEPT-SOFT-DELETED');
+      await ctx.inTenant(() =>
+        ctx.tenantConnection.runInTenantSchema((manager) =>
+          manager.query(
+            `UPDATE departments SET "deletedAt" = now() WHERE id = $1`,
+            [department.id],
+          ),
+        ),
+      );
+
+      await expect(
+        ctx.inTenant(() =>
+          requisitionService.createRequisition({
+            departmentId: department.id,
+            requestedBy: REQUESTED_BY,
+            items: [{ itemId: item.id, requestedQuantity: 5 }],
+          }),
+        ),
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        ctx.inTenant(() =>
+          requisitionService.createRequisition({
+            departmentId: department.id,
+            requestedBy: REQUESTED_BY,
+            items: [{ itemId: item.id, requestedQuantity: 5 }],
+          }),
+        ),
+      ).rejects.toThrow(`Department ${department.id} not found`);
+      await expectNoRequisitionForDepartment(department.id);
+    });
   });
 
   it("returns only the requested department's requisitions, paginated", async () => {
