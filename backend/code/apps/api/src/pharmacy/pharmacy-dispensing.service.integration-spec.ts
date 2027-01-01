@@ -1,4 +1,8 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { PharmacyDispensingService } from './pharmacy-dispensing.service.js';
 import { PharmacyDispensingNumberGeneratorService } from './pharmacy-dispensing-number-generator.service.js';
 import { InventoryCatalogService } from '../inventory/inventory-catalog.service.js';
@@ -7,13 +11,11 @@ import { StockBalance } from '../inventory/entities/stock-balance.entity.js';
 import { StockTransaction } from '../inventory/entities/stock-transaction.entity.js';
 import { FefoStockDecrementService } from '../inventory/fefo-stock-decrement.service.js';
 import { OrdersService } from '../orders/orders.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 import { PdfService } from '@hospital/pdf';
 import { InvoicesService } from '../billing/invoices.service.js';
 import { BillingSettingsService } from '../billing/billing-settings.service.js';
 import { HsnSacTaxRatesService } from '../billing/hsn-sac-tax-rates.service.js';
+import { WalkInPharmacyChargeSubscriber } from '../billing/walk-in-pharmacy-charge.subscriber.js';
 import { AccountingService } from '../accounting/accounting.service.js';
 import { JournalNumberGeneratorService } from '../accounting/journal-number-generator.service.js';
 import { Invoice } from '../billing/entities/invoice.entity.js';
@@ -30,7 +32,7 @@ describe('PharmacyDispensingService (integration)', () => {
   let inventoryCatalogService: InventoryCatalogService;
   let ordersService: OrdersService;
   let dispensingService: PharmacyDispensingService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
   let billingSettingsService: BillingSettingsService;
   let hsnSacTaxRatesService: HsnSacTaxRatesService;
 
@@ -48,6 +50,17 @@ describe('PharmacyDispensingService (integration)', () => {
       new JournalNumberGeneratorService(ctx.tenantConnection),
       ctx.tenantContext,
     );
+    // Billing reacts to walk-in dispensing rows through its own subscriber (the service has no
+    // billing dependency); register it on this spec's standalone DataSource, matching Nest's
+    // OnModuleInit wiring in the real app.
+    new WalkInPharmacyChargeSubscriber(
+      ctx.dataSource,
+      new InvoicesService(
+        ctx.tenantConnection,
+        ctx.tenantContext,
+        accountingService,
+      ),
+    ).onModuleInit();
     dispensingService = new PharmacyDispensingService(
       ctx.tenantConnection,
       new PharmacyDispensingNumberGeneratorService(ctx.tenantConnection),
@@ -56,14 +69,8 @@ describe('PharmacyDispensingService (integration)', () => {
       new FefoStockDecrementService(),
       ctx.tenantContext,
       new PdfService(),
-      new InvoicesService(ctx.tenantConnection, ctx.tenantContext, accountingService),
     );
-    patientsService = new PatientsService(
-      ctx.tenantConnection,
-      new PatientNumberGeneratorService(ctx.tenantConnection),
-      new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext),
-      new PdfService(),
-    );
+    patientsService = ctx.patientsService;
   });
 
   afterAll(() => teardownTenantTestContext(ctx));
@@ -91,7 +98,9 @@ describe('PharmacyDispensingService (integration)', () => {
 
   async function makeDrugItem(suffix: string) {
     return ctx.inTenant(async () => {
-      const category = await inventoryCatalogService.createCategory({ name: `Category ${suffix}` });
+      const category = await inventoryCatalogService.createCategory({
+        name: `Category ${suffix}`,
+      });
       const subCategory = await inventoryCatalogService.createSubCategory({
         categoryId: category.id,
         name: `SubCategory ${suffix}`,
@@ -110,20 +119,37 @@ describe('PharmacyDispensingService (integration)', () => {
    *  hardcoded past-relative date would make a batch invisible to FEFO instead of merely
    *  far-dated). */
   function daysFromNow(days: number): string {
-    return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    return new Date(Date.now() + days * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
   }
 
   /** Seeds a stock batch + its balance directly, bypassing the procurement pipeline. */
-  async function seedBatch(itemId: string, batchNumber: string, expiryDate: string | null, quantity: number) {
+  async function seedBatch(
+    itemId: string,
+    batchNumber: string,
+    expiryDate: string | null,
+    quantity: number,
+  ) {
     return ctx.inTenant(() =>
       ctx.tenantConnection.runInTenantSchema(async (manager) => {
         const batchRepository = manager.getRepository(StockBatch);
         const batch = await batchRepository.save(
-          batchRepository.create({ itemId, batchNumber, expiryDate, unitCost: '10', mrp: '15' }),
+          batchRepository.create({
+            itemId,
+            batchNumber,
+            expiryDate,
+            unitCost: '10',
+            mrp: '15',
+          }),
         );
         const balanceRepository = manager.getRepository(StockBalance);
         await balanceRepository.save(
-          balanceRepository.create({ itemId, stockBatchId: batch.id, availableQuantity: String(quantity) }),
+          balanceRepository.create({
+            itemId,
+            stockBatchId: batch.id,
+            availableQuantity: String(quantity),
+          }),
         );
         return batch;
       }),
@@ -136,7 +162,11 @@ describe('PharmacyDispensingService (integration)', () => {
       const orderItem = await makeOrderItem('4470000001');
 
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 2 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 2,
+        }),
       );
 
       expect(dispensing.status).toBe('Pending');
@@ -149,7 +179,11 @@ describe('PharmacyDispensingService (integration)', () => {
 
       await expect(
         ctx.inTenant(() =>
-          dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 1 }),
+          dispensingService.createDispensing({
+            orderItemId: orderItem.id,
+            inventoryItemId: item.id,
+            quantity: 1,
+          }),
         ),
       ).rejects.toThrow(BadRequestException);
     });
@@ -159,12 +193,20 @@ describe('PharmacyDispensingService (integration)', () => {
       const orderItem = await makeOrderItem('4470000003');
 
       await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 1 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 1,
+        }),
       );
 
       await expect(
         ctx.inTenant(() =>
-          dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 1 }),
+          dispensingService.createDispensing({
+            orderItemId: orderItem.id,
+            inventoryItemId: item.id,
+            quantity: 1,
+          }),
         ),
       ).rejects.toThrow(ConflictException);
     });
@@ -175,7 +217,13 @@ describe('PharmacyDispensingService (integration)', () => {
       const pending = await makeOrderItem('4470000030');
       const labItem = await makeOrderItem('4470000031', 'Lab');
 
-      const result = await ctx.inTenant(() => dispensingService.listPendingItems({ status: 'Pending', page: 1, limit: 50 }));
+      const result = await ctx.inTenant(() =>
+        dispensingService.listPendingItems({
+          status: 'Pending',
+          page: 1,
+          limit: 50,
+        }),
+      );
 
       const ids = result.data.map((r) => r.id);
       expect(ids).toContain(pending.id);
@@ -189,7 +237,9 @@ describe('PharmacyDispensingService (integration)', () => {
     it('excludes non-Pharmacy order items regardless of status filter', async () => {
       const labItem = await makeOrderItem('4470000032', 'Lab');
 
-      const result = await ctx.inTenant(() => dispensingService.listPendingItems({ page: 1, limit: 50 }));
+      const result = await ctx.inTenant(() =>
+        dispensingService.listPendingItems({ page: 1, limit: 50 }),
+      );
 
       expect(result.data.map((r) => r.id)).not.toContain(labItem.id);
     });
@@ -200,10 +250,16 @@ describe('PharmacyDispensingService (integration)', () => {
       const item = await makeDrugItem('label');
       const orderItem = await makeOrderItem('4470000040');
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 2 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 2,
+        }),
       );
 
-      const buffer = await ctx.inTenant(() => dispensingService.renderDispensingLabelPdf(dispensing.id));
+      const buffer = await ctx.inTenant(() =>
+        dispensingService.renderDispensingLabelPdf(dispensing.id),
+      );
 
       expect(Buffer.isBuffer(buffer)).toBe(true);
       expect(buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
@@ -211,7 +267,11 @@ describe('PharmacyDispensingService (integration)', () => {
 
     it('rejects a non-existent dispensing id', async () => {
       await expect(
-        ctx.inTenant(() => dispensingService.renderDispensingLabelPdf('00000000-0000-0000-0000-000000000000')),
+        ctx.inTenant(() =>
+          dispensingService.renderDispensingLabelPdf(
+            '00000000-0000-0000-0000-000000000000',
+          ),
+        ),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -219,21 +279,39 @@ describe('PharmacyDispensingService (integration)', () => {
   describe('dispenseDrug — FEFO stock decrement', () => {
     it('consumes the nearer-expiry batch first, splitting across batches when needed', async () => {
       const item = await makeDrugItem('fefo');
-      const nearBatch = await seedBatch(item.id, 'BATCH-NEAR', daysFromNow(30), 5);
-      const farBatch = await seedBatch(item.id, 'BATCH-FAR', daysFromNow(400), 5);
+      const nearBatch = await seedBatch(
+        item.id,
+        'BATCH-NEAR',
+        daysFromNow(30),
+        5,
+      );
+      const farBatch = await seedBatch(
+        item.id,
+        'BATCH-FAR',
+        daysFromNow(400),
+        5,
+      );
       const orderItem = await makeOrderItem('4470000004');
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 7 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 7,
+        }),
       );
 
       const dispensed = await ctx.inTenant(() =>
-        dispensingService.dispenseDrug(dispensing.id, { dispensedBy: PHARMACIST_ID }),
+        dispensingService.dispenseDrug(dispensing.id, {
+          dispensedBy: PHARMACIST_ID,
+        }),
       );
       expect(dispensed.status).toBe('Dispensed');
 
       const balances = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(StockBalance).find({ where: { itemId: item.id } }),
+          manager
+            .getRepository(StockBalance)
+            .find({ where: { itemId: item.id } }),
         ),
       );
       const nearBalance = balances.find((b) => b.stockBatchId === nearBatch.id);
@@ -243,13 +321,16 @@ describe('PharmacyDispensingService (integration)', () => {
 
       const transactions = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager
-            .getRepository(StockTransaction)
-            .find({ where: { referenceId: dispensing.id }, order: { createdAt: 'ASC' } }),
+          manager.getRepository(StockTransaction).find({
+            where: { referenceId: dispensing.id },
+            order: { createdAt: 'ASC' },
+          }),
         ),
       );
       expect(transactions).toHaveLength(2);
-      expect(transactions.every((t) => t.transactionType === 'PharmacyDispense')).toBe(true);
+      expect(
+        transactions.every((t) => t.transactionType === 'PharmacyDispense'),
+      ).toBe(true);
       expect(Number(transactions[0].quantity)).toBe(5);
       expect(transactions[0].stockBatchId).toBe(nearBatch.id);
       expect(Number(transactions[1].quantity)).toBe(2);
@@ -257,30 +338,58 @@ describe('PharmacyDispensingService (integration)', () => {
 
       // Confirms the OrdersService.completeItemInTransaction routing (not a raw repository
       // mutation) actually lands: the order item should be Completed after dispensing.
-      const completedOrder = await ctx.inTenant(() => ordersService.findOne(orderItem.orderId));
-      const completedItem = completedOrder.items.find((i) => i.id === orderItem.id);
+      const completedOrder = await ctx.inTenant(() =>
+        ordersService.findOne(orderItem.orderId),
+      );
+      const completedItem = completedOrder.items.find(
+        (i) => i.id === orderItem.id,
+      );
       expect(completedItem?.status).toBe('Completed');
       expect(completedItem?.completedBy).toBe(PHARMACIST_ID);
     });
 
     it('treats a null expiryDate batch as consumed last', async () => {
       const item = await makeDrugItem('fefo-null-expiry');
-      const noExpiryBatch = await seedBatch(item.id, 'BATCH-NO-EXPIRY', null, 5);
-      const expiringBatch = await seedBatch(item.id, 'BATCH-EXPIRING', daysFromNow(10), 5);
+      const noExpiryBatch = await seedBatch(
+        item.id,
+        'BATCH-NO-EXPIRY',
+        null,
+        5,
+      );
+      const expiringBatch = await seedBatch(
+        item.id,
+        'BATCH-EXPIRING',
+        daysFromNow(10),
+        5,
+      );
       const orderItem = await makeOrderItem('4470000005');
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 5 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 5,
+        }),
       );
 
-      await ctx.inTenant(() => dispensingService.dispenseDrug(dispensing.id, { dispensedBy: PHARMACIST_ID }));
+      await ctx.inTenant(() =>
+        dispensingService.dispenseDrug(dispensing.id, {
+          dispensedBy: PHARMACIST_ID,
+        }),
+      );
 
       const balances = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(StockBalance).find({ where: { itemId: item.id } }),
+          manager
+            .getRepository(StockBalance)
+            .find({ where: { itemId: item.id } }),
         ),
       );
-      const noExpiryBalance = balances.find((b) => b.stockBatchId === noExpiryBatch.id);
-      const expiringBalance = balances.find((b) => b.stockBatchId === expiringBatch.id);
+      const noExpiryBalance = balances.find(
+        (b) => b.stockBatchId === noExpiryBatch.id,
+      );
+      const expiringBalance = balances.find(
+        (b) => b.stockBatchId === expiringBatch.id,
+      );
       expect(Number(expiringBalance?.availableQuantity)).toBe(0);
       expect(Number(noExpiryBalance?.availableQuantity)).toBe(5);
     });
@@ -290,11 +399,19 @@ describe('PharmacyDispensingService (integration)', () => {
       await seedBatch(item.id, 'BATCH-SMALL', daysFromNow(30), 2);
       const orderItem = await makeOrderItem('4470000006');
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 5 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 5,
+        }),
       );
 
       await expect(
-        ctx.inTenant(() => dispensingService.dispenseDrug(dispensing.id, { dispensedBy: PHARMACIST_ID })),
+        ctx.inTenant(() =>
+          dispensingService.dispenseDrug(dispensing.id, {
+            dispensedBy: PHARMACIST_ID,
+          }),
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -303,12 +420,24 @@ describe('PharmacyDispensingService (integration)', () => {
       await seedBatch(item.id, 'BATCH-1', daysFromNow(30), 5);
       const orderItem = await makeOrderItem('4470000007');
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 1 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 1,
+        }),
       );
-      await ctx.inTenant(() => dispensingService.dispenseDrug(dispensing.id, { dispensedBy: PHARMACIST_ID }));
+      await ctx.inTenant(() =>
+        dispensingService.dispenseDrug(dispensing.id, {
+          dispensedBy: PHARMACIST_ID,
+        }),
+      );
 
       await expect(
-        ctx.inTenant(() => dispensingService.dispenseDrug(dispensing.id, { dispensedBy: PHARMACIST_ID })),
+        ctx.inTenant(() =>
+          dispensingService.dispenseDrug(dispensing.id, {
+            dispensedBy: PHARMACIST_ID,
+          }),
+        ),
       ).rejects.toThrow(ConflictException);
     });
 
@@ -317,11 +446,17 @@ describe('PharmacyDispensingService (integration)', () => {
       await seedBatch(item.id, 'BATCH-1', daysFromNow(30), 5);
       const orderItem = await makeOrderItem('4470000008');
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 1 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 1,
+        }),
       );
 
       await expect(
-        ctx.inTenant(() => dispensingService.dispenseDrug(dispensing.id, { dispensedBy: '' })),
+        ctx.inTenant(() =>
+          dispensingService.dispenseDrug(dispensing.id, { dispensedBy: '' }),
+        ),
       ).rejects.toThrow(BadRequestException);
     });
   });
@@ -331,10 +466,16 @@ describe('PharmacyDispensingService (integration)', () => {
       const item = await makeDrugItem('cancel');
       const orderItem = await makeOrderItem('4470000009');
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 1 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 1,
+        }),
       );
 
-      const cancelled = await ctx.inTenant(() => dispensingService.cancel(dispensing.id, 'Prescription changed'));
+      const cancelled = await ctx.inTenant(() =>
+        dispensingService.cancel(dispensing.id, 'Prescription changed'),
+      );
 
       expect(cancelled.status).toBe('Cancelled');
       expect(cancelled.cancelReason).toBe('Prescription changed');
@@ -345,26 +486,52 @@ describe('PharmacyDispensingService (integration)', () => {
       await seedBatch(item.id, 'BATCH-1', daysFromNow(30), 5);
       const orderItem = await makeOrderItem('4470000010');
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 1 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 1,
+        }),
       );
-      await ctx.inTenant(() => dispensingService.dispenseDrug(dispensing.id, { dispensedBy: PHARMACIST_ID }));
+      await ctx.inTenant(() =>
+        dispensingService.dispenseDrug(dispensing.id, {
+          dispensedBy: PHARMACIST_ID,
+        }),
+      );
 
-      await expect(ctx.inTenant(() => dispensingService.cancel(dispensing.id))).rejects.toThrow(
-        ConflictException,
-      );
+      await expect(
+        ctx.inTenant(() => dispensingService.cancel(dispensing.id)),
+      ).rejects.toThrow(ConflictException);
     });
   });
 
   describe('reverseDispensing', () => {
     it('credits stock back across every batch the original dispense touched, and marks Reversed', async () => {
       const item = await makeDrugItem('reverse-fefo');
-      const nearBatch = await seedBatch(item.id, 'BATCH-REV-NEAR', daysFromNow(30), 5);
-      const farBatch = await seedBatch(item.id, 'BATCH-REV-FAR', daysFromNow(400), 5);
+      const nearBatch = await seedBatch(
+        item.id,
+        'BATCH-REV-NEAR',
+        daysFromNow(30),
+        5,
+      );
+      const farBatch = await seedBatch(
+        item.id,
+        'BATCH-REV-FAR',
+        daysFromNow(400),
+        5,
+      );
       const orderItem = await makeOrderItem('4470000020');
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 7 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 7,
+        }),
       );
-      await ctx.inTenant(() => dispensingService.dispenseDrug(dispensing.id, { dispensedBy: PHARMACIST_ID }));
+      await ctx.inTenant(() =>
+        dispensingService.dispenseDrug(dispensing.id, {
+          dispensedBy: PHARMACIST_ID,
+        }),
+      );
 
       const reversed = await ctx.inTenant(() =>
         dispensingService.reverseDispensing(dispensing.id, {
@@ -379,26 +546,47 @@ describe('PharmacyDispensingService (integration)', () => {
 
       const balances = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(StockBalance).find({ where: { itemId: item.id } }),
+          manager
+            .getRepository(StockBalance)
+            .find({ where: { itemId: item.id } }),
         ),
       );
-      expect(Number(balances.find((b) => b.stockBatchId === nearBatch.id)?.availableQuantity)).toBe(5);
-      expect(Number(balances.find((b) => b.stockBatchId === farBatch.id)?.availableQuantity)).toBe(5);
+      expect(
+        Number(
+          balances.find((b) => b.stockBatchId === nearBatch.id)
+            ?.availableQuantity,
+        ),
+      ).toBe(5);
+      expect(
+        Number(
+          balances.find((b) => b.stockBatchId === farBatch.id)
+            ?.availableQuantity,
+        ),
+      ).toBe(5);
 
       const reversalTransactions = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
           manager.getRepository(StockTransaction).find({
-            where: { referenceId: dispensing.id, transactionType: 'PharmacyDispenseReversal' },
+            where: {
+              referenceId: dispensing.id,
+              transactionType: 'PharmacyDispenseReversal',
+            },
           }),
         ),
       );
       expect(reversalTransactions).toHaveLength(2);
-      expect(reversalTransactions.reduce((sum, t) => sum + Number(t.quantity), 0)).toBe(7);
+      expect(
+        reversalTransactions.reduce((sum, t) => sum + Number(t.quantity), 0),
+      ).toBe(7);
 
       // Scope decision: reversal is stock-only — the order item stays Completed, it is not
       // reopened (code-review-findings-2026-08-25 pharmacy P2 discussion).
-      const order = await ctx.inTenant(() => ordersService.findOne(orderItem.orderId));
-      expect(order.items.find((i) => i.id === orderItem.id)?.status).toBe('Completed');
+      const order = await ctx.inTenant(() =>
+        ordersService.findOne(orderItem.orderId),
+      );
+      expect(order.items.find((i) => i.id === orderItem.id)?.status).toBe(
+        'Completed',
+      );
     });
 
     it('allows a new dispensing to be created against the same order item after reversal', async () => {
@@ -406,13 +594,29 @@ describe('PharmacyDispensingService (integration)', () => {
       await seedBatch(item.id, 'BATCH-REDISPENSE', daysFromNow(30), 5);
       const orderItem = await makeOrderItem('4470000021');
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 2 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 2,
+        }),
       );
-      await ctx.inTenant(() => dispensingService.dispenseDrug(dispensing.id, { dispensedBy: PHARMACIST_ID }));
-      await ctx.inTenant(() => dispensingService.reverseDispensing(dispensing.id, { reversedBy: PHARMACIST_ID }));
+      await ctx.inTenant(() =>
+        dispensingService.dispenseDrug(dispensing.id, {
+          dispensedBy: PHARMACIST_ID,
+        }),
+      );
+      await ctx.inTenant(() =>
+        dispensingService.reverseDispensing(dispensing.id, {
+          reversedBy: PHARMACIST_ID,
+        }),
+      );
 
       const redispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 2 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 2,
+        }),
       );
       expect(redispensing.status).toBe('Pending');
       expect(redispensing.id).not.toBe(dispensing.id);
@@ -420,7 +624,9 @@ describe('PharmacyDispensingService (integration)', () => {
       // Re-completing an already-Completed order item is a no-op (OrdersService.
       // completeItemInTransaction), so billing's charge-capture subscriber isn't re-triggered.
       const redispensed = await ctx.inTenant(() =>
-        dispensingService.dispenseDrug(redispensing.id, { dispensedBy: PHARMACIST_ID }),
+        dispensingService.dispenseDrug(redispensing.id, {
+          dispensedBy: PHARMACIST_ID,
+        }),
       );
       expect(redispensed.status).toBe('Dispensed');
     });
@@ -429,11 +635,19 @@ describe('PharmacyDispensingService (integration)', () => {
       const item = await makeDrugItem('reverse-pending-guard');
       const orderItem = await makeOrderItem('4470000022');
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 1 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 1,
+        }),
       );
 
       await expect(
-        ctx.inTenant(() => dispensingService.reverseDispensing(dispensing.id, { reversedBy: PHARMACIST_ID })),
+        ctx.inTenant(() =>
+          dispensingService.reverseDispensing(dispensing.id, {
+            reversedBy: PHARMACIST_ID,
+          }),
+        ),
       ).rejects.toThrow(ConflictException);
     });
 
@@ -442,13 +656,29 @@ describe('PharmacyDispensingService (integration)', () => {
       await seedBatch(item.id, 'BATCH-REVERSE-TWICE', daysFromNow(30), 5);
       const orderItem = await makeOrderItem('4470000023');
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 1 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 1,
+        }),
       );
-      await ctx.inTenant(() => dispensingService.dispenseDrug(dispensing.id, { dispensedBy: PHARMACIST_ID }));
-      await ctx.inTenant(() => dispensingService.reverseDispensing(dispensing.id, { reversedBy: PHARMACIST_ID }));
+      await ctx.inTenant(() =>
+        dispensingService.dispenseDrug(dispensing.id, {
+          dispensedBy: PHARMACIST_ID,
+        }),
+      );
+      await ctx.inTenant(() =>
+        dispensingService.reverseDispensing(dispensing.id, {
+          reversedBy: PHARMACIST_ID,
+        }),
+      );
 
       await expect(
-        ctx.inTenant(() => dispensingService.reverseDispensing(dispensing.id, { reversedBy: PHARMACIST_ID })),
+        ctx.inTenant(() =>
+          dispensingService.reverseDispensing(dispensing.id, {
+            reversedBy: PHARMACIST_ID,
+          }),
+        ),
       ).rejects.toThrow(ConflictException);
     });
 
@@ -456,12 +686,20 @@ describe('PharmacyDispensingService (integration)', () => {
       const item = await makeDrugItem('reverse-cancelled-guard');
       const orderItem = await makeOrderItem('4470000024');
       const dispensing = await ctx.inTenant(() =>
-        dispensingService.createDispensing({ orderItemId: orderItem.id, inventoryItemId: item.id, quantity: 1 }),
+        dispensingService.createDispensing({
+          orderItemId: orderItem.id,
+          inventoryItemId: item.id,
+          quantity: 1,
+        }),
       );
       await ctx.inTenant(() => dispensingService.cancel(dispensing.id));
 
       await expect(
-        ctx.inTenant(() => dispensingService.reverseDispensing(dispensing.id, { reversedBy: PHARMACIST_ID })),
+        ctx.inTenant(() =>
+          dispensingService.reverseDispensing(dispensing.id, {
+            reversedBy: PHARMACIST_ID,
+          }),
+        ),
       ).rejects.toThrow(ConflictException);
     });
   });
@@ -474,7 +712,11 @@ describe('PharmacyDispensingService (integration)', () => {
 
     function withActor<T>(work: () => Promise<T>): Promise<T> {
       return ctx.tenantContext.run(
-        { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'actor-test' },
+        {
+          tenantId: ctx.tenantId,
+          accountId: AUTHENTICATED_ACCOUNT,
+          correlationId: 'actor-test',
+        },
         work,
       );
     }
@@ -483,8 +725,15 @@ describe('PharmacyDispensingService (integration)', () => {
     async function makePendingDispensing() {
       dispensingSeq += 1;
       const item = await makeDrugItem(`actor-derivation-${dispensingSeq}`);
-      await seedBatch(item.id, `BATCH-ACTOR-${dispensingSeq}`, daysFromNow(30), 5);
-      const orderItem = await makeOrderItem(`44700000${String(10 + dispensingSeq).padStart(2, '0')}`);
+      await seedBatch(
+        item.id,
+        `BATCH-ACTOR-${dispensingSeq}`,
+        daysFromNow(30),
+        5,
+      );
+      const orderItem = await makeOrderItem(
+        `44700000${String(10 + dispensingSeq).padStart(2, '0')}`,
+      );
       const dispensing = await ctx.inTenant(() =>
         dispensingService.createDispensing({
           orderItemId: orderItem.id,
@@ -507,14 +756,20 @@ describe('PharmacyDispensingService (integration)', () => {
       // The resolved actor also flows to the FEFO stock transactions and the completed order item.
       const transactions = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(StockTransaction).find({ where: { referenceId: dispensing.id } }),
+          manager
+            .getRepository(StockTransaction)
+            .find({ where: { referenceId: dispensing.id } }),
         ),
       );
       expect(transactions).toHaveLength(1);
       expect(transactions[0].recordedBy).toBe(AUTHENTICATED_ACCOUNT);
 
-      const completedOrder = await ctx.inTenant(() => ordersService.findOne(orderItem.orderId));
-      const completedItem = completedOrder.items.find((i) => i.id === orderItem.id);
+      const completedOrder = await ctx.inTenant(() =>
+        ordersService.findOne(orderItem.orderId),
+      );
+      const completedItem = completedOrder.items.find(
+        (i) => i.id === orderItem.id,
+      );
       expect(completedItem?.completedBy).toBe(AUTHENTICATED_ACCOUNT);
     });
 
@@ -524,14 +779,19 @@ describe('PharmacyDispensingService (integration)', () => {
       await withActor(() => dispensingService.dispenseDrug(dispensing.id, {}));
 
       const reversed = await withActor(() =>
-        dispensingService.reverseDispensing(dispensing.id, { reversedBy: spoofed }),
+        dispensingService.reverseDispensing(dispensing.id, {
+          reversedBy: spoofed,
+        }),
       );
       expect(reversed.reversedBy).toBe(AUTHENTICATED_ACCOUNT);
 
       const reversalTransactions = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
           manager.getRepository(StockTransaction).find({
-            where: { referenceId: dispensing.id, transactionType: 'PharmacyDispenseReversal' },
+            where: {
+              referenceId: dispensing.id,
+              transactionType: 'PharmacyDispenseReversal',
+            },
           }),
         ),
       );
@@ -545,7 +805,11 @@ describe('PharmacyDispensingService (integration)', () => {
 
     function withActor<T>(work: () => Promise<T>): Promise<T> {
       return ctx.tenantContext.run(
-        { tenantId: ctx.tenantId, accountId: WALK_IN_ACCOUNT, correlationId: 'walk-in-sale-test' },
+        {
+          tenantId: ctx.tenantId,
+          accountId: WALK_IN_ACCOUNT,
+          correlationId: 'walk-in-sale-test',
+        },
         work,
       );
     }
@@ -553,7 +817,11 @@ describe('PharmacyDispensingService (integration)', () => {
     async function makePatient(phoneNumber: string) {
       return ctx.inTenant(() =>
         patientsService.create({
-          firstName: 'Walk-In', lastName: 'Patient', dateOfBirth: '1990-01-01', gender: 'Female', phoneNumber,
+          firstName: 'Walk-In',
+          lastName: 'Patient',
+          dateOfBirth: '1990-01-01',
+          gender: 'Female',
+          phoneNumber,
         }),
       );
     }
@@ -564,7 +832,9 @@ describe('PharmacyDispensingService (integration)', () => {
       hsnSacCode?: string | null,
     ) {
       return ctx.inTenant(async () => {
-        const category = await inventoryCatalogService.createCategory({ name: `WalkIn Category ${suffix}` });
+        const category = await inventoryCatalogService.createCategory({
+          name: `WalkIn Category ${suffix}`,
+        });
         const subCategory = await inventoryCatalogService.createSubCategory({
           categoryId: category.id,
           name: `WalkIn SubCategory ${suffix}`,
@@ -584,10 +854,19 @@ describe('PharmacyDispensingService (integration)', () => {
     it('dispenses immediately, decrements stock, and captures a billing charge with no orderItemId', async () => {
       const patient = await makePatient('4470000100');
       const item = await makePricedDrugItem('otc-1', 50);
-      const batch = await seedBatch(item.id, 'BATCH-OTC-1', daysFromNow(30), 10);
+      const batch = await seedBatch(
+        item.id,
+        'BATCH-OTC-1',
+        daysFromNow(30),
+        10,
+      );
 
       const dispensing = await withActor(() =>
-        dispensingService.createWalkInSale({ patientId: patient.id, inventoryItemId: item.id, quantity: 3 }),
+        dispensingService.createWalkInSale({
+          patientId: patient.id,
+          inventoryItemId: item.id,
+          quantity: 3,
+        }),
       );
 
       expect(dispensing.status).toBe('Dispensed');
@@ -597,14 +876,18 @@ describe('PharmacyDispensingService (integration)', () => {
 
       const balance = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(StockBalance).findOne({ where: { stockBatchId: batch.id } }),
+          manager
+            .getRepository(StockBalance)
+            .findOne({ where: { stockBatchId: batch.id } }),
         ),
       );
       expect(Number(balance?.availableQuantity)).toBe(7);
 
       const invoiceItems = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(InvoiceItem).find({ where: { sourceOrderItemId: dispensing.id } }),
+          manager
+            .getRepository(InvoiceItem)
+            .find({ where: { sourceOrderItemId: dispensing.id } }),
         ),
       );
       expect(invoiceItems).toHaveLength(1);
@@ -614,7 +897,9 @@ describe('PharmacyDispensingService (integration)', () => {
 
       const invoice = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(Invoice).findOne({ where: { id: invoiceItems[0].invoiceId } }),
+          manager
+            .getRepository(Invoice)
+            .findOne({ where: { id: invoiceItems[0].invoiceId } }),
         ),
       );
       expect(invoice?.patientId).toBe(patient.id);
@@ -626,27 +911,44 @@ describe('PharmacyDispensingService (integration)', () => {
     it('a repeated identical submit within the dedup window returns the original sale, not a second one', async () => {
       const patient = await makePatient('4470000104');
       const item = await makePricedDrugItem('otc-dup', 25);
-      const batch = await seedBatch(item.id, 'BATCH-OTC-DUP', daysFromNow(30), 10);
+      const batch = await seedBatch(
+        item.id,
+        'BATCH-OTC-DUP',
+        daysFromNow(30),
+        10,
+      );
 
       const first = await withActor(() =>
-        dispensingService.createWalkInSale({ patientId: patient.id, inventoryItemId: item.id, quantity: 2 }),
+        dispensingService.createWalkInSale({
+          patientId: patient.id,
+          inventoryItemId: item.id,
+          quantity: 2,
+        }),
       );
       const second = await withActor(() =>
-        dispensingService.createWalkInSale({ patientId: patient.id, inventoryItemId: item.id, quantity: 2 }),
+        dispensingService.createWalkInSale({
+          patientId: patient.id,
+          inventoryItemId: item.id,
+          quantity: 2,
+        }),
       );
 
       expect(second.id).toBe(first.id);
 
       const balance = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(StockBalance).findOne({ where: { stockBatchId: batch.id } }),
+          manager
+            .getRepository(StockBalance)
+            .findOne({ where: { stockBatchId: batch.id } }),
         ),
       );
       expect(Number(balance?.availableQuantity)).toBe(8); // decremented once, not twice
 
       const invoiceItems = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(InvoiceItem).find({ where: { sourceOrderItemId: first.id } }),
+          manager
+            .getRepository(InvoiceItem)
+            .find({ where: { sourceOrderItemId: first.id } }),
         ),
       );
       expect(invoiceItems).toHaveLength(1); // charged once, not twice
@@ -670,32 +972,52 @@ describe('PharmacyDispensingService (integration)', () => {
     it('rejects an inventory item with no sale price, without decrementing stock', async () => {
       const patient = await makePatient('4470000101');
       const item = await ctx.inTenant(async () => {
-        const category = await inventoryCatalogService.createCategory({ name: 'WalkIn Category unpriced' });
+        const category = await inventoryCatalogService.createCategory({
+          name: 'WalkIn Category unpriced',
+        });
         const subCategory = await inventoryCatalogService.createSubCategory({
-          categoryId: category.id, name: 'WalkIn SubCategory unpriced', isConsumable: true,
+          categoryId: category.id,
+          name: 'WalkIn SubCategory unpriced',
+          isConsumable: true,
         });
         return inventoryCatalogService.createItem({
-          subCategoryId: subCategory.id, name: 'Unpriced OTC Drug', code: 'OTC-UNPRICED', unitOfMeasure: 'Tablet',
+          subCategoryId: subCategory.id,
+          name: 'Unpriced OTC Drug',
+          code: 'OTC-UNPRICED',
+          unitOfMeasure: 'Tablet',
         });
       });
-      const batch = await seedBatch(item.id, 'BATCH-OTC-UNPRICED', daysFromNow(30), 5);
+      const batch = await seedBatch(
+        item.id,
+        'BATCH-OTC-UNPRICED',
+        daysFromNow(30),
+        5,
+      );
 
       await expect(
         withActor(() =>
-          dispensingService.createWalkInSale({ patientId: patient.id, inventoryItemId: item.id, quantity: 1 }),
+          dispensingService.createWalkInSale({
+            patientId: patient.id,
+            inventoryItemId: item.id,
+            quantity: 1,
+          }),
         ),
       ).rejects.toThrow(ConflictException);
 
       const balance = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(StockBalance).findOne({ where: { stockBatchId: batch.id } }),
+          manager
+            .getRepository(StockBalance)
+            .findOne({ where: { stockBatchId: batch.id } }),
         ),
       );
       expect(Number(balance?.availableQuantity)).toBe(5); // unchanged: rejected before the sale committed
 
       const dispensingCount = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(PharmacyDispensing).count({ where: { patientId: patient.id } }),
+          manager
+            .getRepository(PharmacyDispensing)
+            .count({ where: { patientId: patient.id } }),
         ),
       );
       expect(dispensingCount).toBe(0); // the whole sale rolled back, not just the stock decrement
@@ -708,7 +1030,11 @@ describe('PharmacyDispensingService (integration)', () => {
 
       await expect(
         withActor(() =>
-          dispensingService.createWalkInSale({ patientId: patient.id, inventoryItemId: item.id, quantity: 5 }),
+          dispensingService.createWalkInSale({
+            patientId: patient.id,
+            inventoryItemId: item.id,
+            quantity: 5,
+          }),
         ),
       ).rejects.toThrow(BadRequestException);
     });
@@ -720,7 +1046,11 @@ describe('PharmacyDispensingService (integration)', () => {
 
       await expect(
         withActor(() =>
-          dispensingService.createWalkInSale({ patientId: patient.id, inventoryItemId: item.id, quantity: 1 }),
+          dispensingService.createWalkInSale({
+            patientId: patient.id,
+            inventoryItemId: item.id,
+            quantity: 1,
+          }),
         ),
       ).rejects.toThrow(ConflictException);
     });
@@ -728,32 +1058,49 @@ describe('PharmacyDispensingService (integration)', () => {
     it('reverseDispensing voids the walk-in charge along with the stock credit', async () => {
       const patient = await makePatient('4470000105');
       const item = await makePricedDrugItem('otc-reverse', 40);
-      const batch = await seedBatch(item.id, 'BATCH-OTC-REVERSE', daysFromNow(30), 10);
-
-      const dispensing = await withActor(() =>
-        dispensingService.createWalkInSale({ patientId: patient.id, inventoryItemId: item.id, quantity: 2 }),
+      const batch = await seedBatch(
+        item.id,
+        'BATCH-OTC-REVERSE',
+        daysFromNow(30),
+        10,
       );
 
-      const reversed = await withActor(() => dispensingService.reverseDispensing(dispensing.id));
+      const dispensing = await withActor(() =>
+        dispensingService.createWalkInSale({
+          patientId: patient.id,
+          inventoryItemId: item.id,
+          quantity: 2,
+        }),
+      );
+
+      const reversed = await withActor(() =>
+        dispensingService.reverseDispensing(dispensing.id),
+      );
       expect(reversed.status).toBe('Reversed');
 
       const balance = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(StockBalance).findOne({ where: { stockBatchId: batch.id } }),
+          manager
+            .getRepository(StockBalance)
+            .findOne({ where: { stockBatchId: batch.id } }),
         ),
       );
       expect(Number(balance?.availableQuantity)).toBe(10); // credited back
 
       const invoiceItems = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(InvoiceItem).find({ where: { sourceOrderItemId: dispensing.id } }),
+          manager
+            .getRepository(InvoiceItem)
+            .find({ where: { sourceOrderItemId: dispensing.id } }),
         ),
       );
       expect(invoiceItems).toHaveLength(0); // charge voided, not just left dangling
 
       const invoice = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(Invoice).findOne({ where: { patientId: patient.id } }),
+          manager
+            .getRepository(Invoice)
+            .findOne({ where: { patientId: patient.id } }),
         ),
       );
       expect(invoice?.totalAmount).toBe(0);
@@ -762,7 +1109,10 @@ describe('PharmacyDispensingService (integration)', () => {
     it('charges IGST instead of CGST+SGST on a walk-in sale when the patient is out of state', async () => {
       const patient = await ctx.inTenant(() =>
         patientsService.create({
-          firstName: 'Walk-In', lastName: 'OutOfState', dateOfBirth: '1990-01-01', gender: 'Female',
+          firstName: 'Walk-In',
+          lastName: 'OutOfState',
+          dateOfBirth: '1990-01-01',
+          gender: 'Female',
           phoneNumber: '4470000106',
           addresses: [{ addressType: 'home', state: 'Delhi', stateCode: '07' }],
         }),
@@ -779,12 +1129,18 @@ describe('PharmacyDispensingService (integration)', () => {
       );
 
       const dispensing = await withActor(() =>
-        dispensingService.createWalkInSale({ patientId: patient.id, inventoryItemId: item.id, quantity: 1 }),
+        dispensingService.createWalkInSale({
+          patientId: patient.id,
+          inventoryItemId: item.id,
+          quantity: 1,
+        }),
       );
 
       const invoiceItems = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(InvoiceItem).find({ where: { sourceOrderItemId: dispensing.id } }),
+          manager
+            .getRepository(InvoiceItem)
+            .find({ where: { sourceOrderItemId: dispensing.id } }),
         ),
       );
       expect(invoiceItems).toHaveLength(1);
@@ -826,12 +1182,18 @@ describe('PharmacyDispensingService (integration)', () => {
       );
 
       const dispensing = await withActor(() =>
-        dispensingService.createWalkInSale({ patientId: patient.id, inventoryItemId: item.id, quantity: 2 }),
+        dispensingService.createWalkInSale({
+          patientId: patient.id,
+          inventoryItemId: item.id,
+          quantity: 2,
+        }),
       );
 
       const invoiceItems = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(InvoiceItem).find({ where: { sourceOrderItemId: dispensing.id } }),
+          manager
+            .getRepository(InvoiceItem)
+            .find({ where: { sourceOrderItemId: dispensing.id } }),
         ),
       );
       expect(invoiceItems).toHaveLength(1);

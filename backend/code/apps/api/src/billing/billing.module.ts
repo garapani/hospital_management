@@ -9,6 +9,7 @@ import { InvoicesController } from './invoices.controller.js';
 import { DepositsService } from './deposits.service.js';
 import { DepositsController } from './deposits.controller.js';
 import { ChargeCaptureSubscriber } from './charge-capture.subscriber.js';
+import { WalkInPharmacyChargeSubscriber } from './walk-in-pharmacy-charge.subscriber.js';
 import { InvoiceExportService } from './invoice-export.service.js';
 import { CashierShiftService } from './cashier-shift.service.js';
 import { CashierShiftController } from './cashier-shift.controller.js';
@@ -35,6 +36,7 @@ import { GstSummaryExportService } from './gst-summary-export.service.js';
     InvoicesService,
     DepositsService,
     ChargeCaptureSubscriber,
+    WalkInPharmacyChargeSubscriber,
     InvoiceExportService,
     CashierShiftService,
     PaymentShiftTagSubscriber,

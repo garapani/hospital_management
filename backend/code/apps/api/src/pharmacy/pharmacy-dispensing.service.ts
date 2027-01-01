@@ -1,4 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { In, QueryFailedError } from 'typeorm';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
 import { TenantContextService } from '@hospital/tenant-context';
@@ -15,7 +20,6 @@ import { ListPendingPharmacyItemsDto } from './dto/list-pending-pharmacy-items.d
 import { paginate, PaginatedResponseDto } from '@hospital/pagination';
 import { PdfService } from '@hospital/pdf';
 import { buildPharmacyDispensingLabelDocument } from './pharmacy-dispensing-label-document.js';
-import { InvoicesService } from '../billing/invoices.service.js';
 import { withAdvisoryLock } from '../database/advisory-lock.util.js';
 
 export interface CreateDispensingInput {
@@ -53,7 +57,6 @@ export class PharmacyDispensingService {
     private readonly fefoStockDecrement: FefoStockDecrementService,
     private readonly tenantContext: TenantContextService,
     private readonly pdfService: PdfService,
-    private readonly invoicesService: InvoicesService,
   ) {}
 
   /**
@@ -67,25 +70,38 @@ export class PharmacyDispensingService {
     return this.tenantContext.getAccountId() ?? (fallback as string);
   }
 
-  async createDispensing(input: CreateDispensingInput): Promise<PharmacyDispensing> {
+  async createDispensing(
+    input: CreateDispensingInput,
+  ): Promise<PharmacyDispensing> {
     const quantity = Number(input.quantity);
-    if (typeof input.quantity !== 'number' || !Number.isFinite(quantity) || quantity <= 0) {
+    if (
+      typeof input.quantity !== 'number' ||
+      !Number.isFinite(quantity) ||
+      quantity <= 0
+    ) {
       throw new BadRequestException('quantity must be a positive number');
     }
 
-    const item = await this.inventoryCatalogService.getItem(input.inventoryItemId); // throws NotFoundException if missing
+    const item = await this.inventoryCatalogService.getItem(
+      input.inventoryItemId,
+    ); // throws NotFoundException if missing
     if (!item.isActive) {
       throw new ConflictException(
         `Inventory item ${input.inventoryItemId} is deactivated; cannot create a new dispensing against it`,
       );
     }
 
-    const dispensingNumber = await this.dispensingNumberGenerator.generateNextDispensingNumber();
+    const dispensingNumber =
+      await this.dispensingNumberGenerator.generateNextDispensingNumber();
 
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const orderItem = await manager.getRepository(OrderItem).findOne({ where: { id: input.orderItemId } });
+      const orderItem = await manager
+        .getRepository(OrderItem)
+        .findOne({ where: { id: input.orderItemId } });
       if (!orderItem) {
-        throw new NotFoundException(`Order item ${input.orderItemId} not found`);
+        throw new NotFoundException(
+          `Order item ${input.orderItemId} not found`,
+        );
       }
       if (orderItem.itemType !== 'Pharmacy') {
         throw new BadRequestException(
@@ -93,7 +109,9 @@ export class PharmacyDispensingService {
         );
       }
       if (orderItem.status === 'Cancelled') {
-        throw new BadRequestException(`Order item ${input.orderItemId} is cancelled and cannot be dispensed`);
+        throw new BadRequestException(
+          `Order item ${input.orderItemId} is cancelled and cannot be dispensed`,
+        );
       }
 
       // A Reversed dispensing does not block a new one: reverseDispensing() means the drug was
@@ -101,7 +119,10 @@ export class PharmacyDispensingService {
       // (code-review-findings-2026-08-25 pharmacy P2 — no reversal path once stock is dispensed).
       const dispensingRepository = manager.getRepository(PharmacyDispensing);
       const existing = await dispensingRepository.findOne({
-        where: { orderItemId: input.orderItemId, status: In(['Pending', 'Dispensed']) },
+        where: {
+          orderItemId: input.orderItemId,
+          status: In(['Pending', 'Dispensed']),
+        },
       });
       if (existing) {
         throw new ConflictException(
@@ -125,7 +146,9 @@ export class PharmacyDispensingService {
           (error as QueryFailedError & { constraint?: string }).constraint ===
             'UQ_pharmacy_dispensings_active_order_item'
         ) {
-          throw new ConflictException(`Order item ${input.orderItemId} already has an active dispensing`);
+          throw new ConflictException(
+            `Order item ${input.orderItemId} already has an active dispensing`,
+          );
         }
         throw error;
       }
@@ -139,9 +162,11 @@ export class PharmacyDispensingService {
    * `createDispensing`+`dispenseDrug` (create Pending, then a separate dispense step), this is a
    * single atomic call: there is no clinical order to wait on, so create and dispense collapse
    * into one action, same as a real pharmacy counter sale. Requires the item to have a sale price
-   * up front (InvoicesService.captureChargeForWalkInPharmacySale throws otherwise) — a walk-in
-   * sale IS the billing event, so unlike order-routed dispensing (where charge capture is
-   * best-effort and never blocks the clinical action), stock must never leave uncharged here.
+   * up front (billing's WalkInPharmacyChargeSubscriber -> InvoicesService.captureChargeForWalkInPharmacySale
+   * throws otherwise) — a walk-in sale IS the billing event, so unlike order-routed dispensing
+   * (where charge capture is best-effort and never blocks the clinical action), stock must never
+   * leave uncharged here. Billing reacts to the `pharmacy_dispensings` row this method inserts
+   * (billing owns the subscriber; pharmacy has no billing dependency — Dev Standards §160).
    *
    * Deliberately not scoped to a "pharmacy items only" catalog subset for this first pass — any
    * active, priced `InventoryItem` can be sold this way (Pharmacist's `pharmacy.dispensing.dispense`
@@ -150,9 +175,15 @@ export class PharmacyDispensingService {
    * in pending-tasks.md rather than solved here — narrowing needs a real "is this catalog item
    * pharmacy-sellable" concept, which doesn't exist yet.
    */
-  async createWalkInSale(input: CreateWalkInSaleInput): Promise<PharmacyDispensing> {
+  async createWalkInSale(
+    input: CreateWalkInSaleInput,
+  ): Promise<PharmacyDispensing> {
     const quantity = Number(input.quantity);
-    if (typeof input.quantity !== 'number' || !Number.isFinite(quantity) || quantity <= 0) {
+    if (
+      typeof input.quantity !== 'number' ||
+      !Number.isFinite(quantity) ||
+      quantity <= 0
+    ) {
       throw new BadRequestException('quantity must be a positive number');
     }
 
@@ -161,7 +192,9 @@ export class PharmacyDispensingService {
       throw new BadRequestException('dispensedBy is required');
     }
 
-    const item = await this.inventoryCatalogService.getItem(input.inventoryItemId); // throws NotFoundException if missing
+    const item = await this.inventoryCatalogService.getItem(
+      input.inventoryItemId,
+    ); // throws NotFoundException if missing
     if (!item.isActive) {
       throw new ConflictException(
         `Inventory item ${input.inventoryItemId} is deactivated; cannot dispense`,
@@ -176,7 +209,10 @@ export class PharmacyDispensingService {
       // of the same item to the same patient; the window check inside it treats an identical sale
       // within the last 10s as the same submit and returns the original instead of creating a
       // second one.
-      await withAdvisoryLock(manager, `walk_in_sale:${input.patientId}:${input.inventoryItemId}`);
+      await withAdvisoryLock(
+        manager,
+        `walk_in_sale:${input.patientId}:${input.inventoryItemId}`,
+      );
 
       const patientRows: Array<{ id: string }> = await manager.query(
         `SELECT id FROM patients WHERE id = $1`,
@@ -197,11 +233,18 @@ export class PharmacyDispensingService {
         },
         order: { createdAt: 'DESC' },
       });
-      if (recentDuplicate?.dispensedAt && Date.now() - recentDuplicate.dispensedAt.getTime() < 10_000) {
+      if (
+        recentDuplicate?.dispensedAt &&
+        Date.now() - recentDuplicate.dispensedAt.getTime() < 10_000
+      ) {
         return recentDuplicate;
       }
 
-      const dispensingNumber = await this.dispensingNumberGenerator.generateNextDispensingNumber('RX', manager);
+      const dispensingNumber =
+        await this.dispensingNumberGenerator.generateNextDispensingNumber(
+          'RX',
+          manager,
+        );
 
       const dispensing = await dispensingRepository.save(
         dispensingRepository.create({
@@ -224,21 +267,18 @@ export class PharmacyDispensingService {
         recordedBy: dispensedBy,
       });
 
-      await this.invoicesService.captureChargeForWalkInPharmacySale(manager, {
-        patientId: input.patientId,
-        dispensingId: dispensing.id,
-        inventoryItemId: input.inventoryItemId,
-        quantity,
-        completedBy: dispensedBy,
-      });
-
+      // No explicit billing call here: the inserted Dispensed walk-in row drives billing's
+      // WalkInPharmacyChargeSubscriber inside this same transaction (fail-loud — a pricing
+      // conflict rolls the whole sale back, stock decrement included).
       return dispensing;
     });
   }
 
   async findOne(id: string): Promise<PharmacyDispensing> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const dispensing = await manager.getRepository(PharmacyDispensing).findOne({ where: { id } });
+      const dispensing = await manager
+        .getRepository(PharmacyDispensing)
+        .findOne({ where: { id } });
       if (!dispensing) {
         throw new NotFoundException(`Pharmacy dispensing ${id} not found`);
       }
@@ -246,14 +286,20 @@ export class PharmacyDispensingService {
     });
   }
 
-  async findAll(query: ListPharmacyDispensingDto): Promise<PaginatedResponseDto<PharmacyDispensing>> {
+  async findAll(
+    query: ListPharmacyDispensingDto,
+  ): Promise<PaginatedResponseDto<PharmacyDispensing>> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const qb = manager.getRepository(PharmacyDispensing).createQueryBuilder('dispensing')
+      const qb = manager
+        .getRepository(PharmacyDispensing)
+        .createQueryBuilder('dispensing')
         .leftJoinAndSelect('dispensing.orderItem', 'orderItem')
         .orderBy('dispensing.createdAt', 'DESC');
 
       if (query.orderItemId) {
-        qb.andWhere('dispensing.orderItemId = :orderItemId', { orderItemId: query.orderItemId });
+        qb.andWhere('dispensing.orderItemId = :orderItemId', {
+          orderItemId: query.orderItemId,
+        });
       }
 
       if (query.status) {
@@ -272,9 +318,14 @@ export class PharmacyDispensingService {
    * Radiology's `listByOrderItem`/`findAll` (status-filtered, patientId joined in bulk), scoped
    * here to itemType 'Pharmacy' since that's the only kind of order item this screen ever acts on.
    */
-  async listPendingItems(query: ListPendingPharmacyItemsDto): Promise<PaginatedResponseDto<OrderItem & { patientId: string | null }>> {
+  async listPendingItems(
+    query: ListPendingPharmacyItemsDto,
+  ): Promise<PaginatedResponseDto<OrderItem & { patientId: string | null }>> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const qb = manager.getRepository(OrderItem).createQueryBuilder('oi').where('oi.itemType = :itemType', { itemType: 'Pharmacy' });
+      const qb = manager
+        .getRepository(OrderItem)
+        .createQueryBuilder('oi')
+        .where('oi.itemType = :itemType', { itemType: 'Pharmacy' });
       if (query.status) {
         qb.andWhere('oi.status = :status', { status: query.status });
       }
@@ -283,16 +334,22 @@ export class PharmacyDispensingService {
       if (result.data.length === 0) {
         return { ...result, data: [] };
       }
-      const orderRows: Array<{ id: string; patientId: string }> = await manager.query(
-        `SELECT oi.id AS "id", o."patientId" AS "patientId"
+      const orderRows: Array<{ id: string; patientId: string }> =
+        await manager.query(
+          `SELECT oi.id AS "id", o."patientId" AS "patientId"
          FROM order_items oi JOIN orders o ON o.id = oi."orderId"
          WHERE oi.id = ANY($1)`,
-        [result.data.map((r) => r.id)],
+          [result.data.map((r) => r.id)],
+        );
+      const patientIdByItem = new Map(
+        orderRows.map((r) => [r.id, r.patientId]),
       );
-      const patientIdByItem = new Map(orderRows.map((r) => [r.id, r.patientId]));
       return {
         ...result,
-        data: result.data.map((r) => ({ ...r, patientId: patientIdByItem.get(r.id) ?? null })),
+        data: result.data.map((r) => ({
+          ...r,
+          patientId: patientIdByItem.get(r.id) ?? null,
+        })),
       };
     });
   }
@@ -300,7 +357,10 @@ export class PharmacyDispensingService {
   async cancel(id: string, cancelReason?: string): Promise<PharmacyDispensing> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       const repository = manager.getRepository(PharmacyDispensing);
-      const dispensing = await repository.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      const dispensing = await repository.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!dispensing) {
         throw new NotFoundException(`Pharmacy dispensing ${id} not found`);
       }
@@ -316,7 +376,10 @@ export class PharmacyDispensingService {
     });
   }
 
-  async dispenseDrug(id: string, input: DispenseDrugInput): Promise<PharmacyDispensing> {
+  async dispenseDrug(
+    id: string,
+    input: DispenseDrugInput,
+  ): Promise<PharmacyDispensing> {
     const dispensedBy = this.resolveActor(input.dispensedBy);
     if (!dispensedBy?.trim()) {
       throw new BadRequestException('dispensedBy is required');
@@ -340,11 +403,17 @@ export class PharmacyDispensingService {
       if (dispensing.orderItemId === null) {
         // A walk-in sale (createWalkInSale) never leaves status 'Pending' — it's created and
         // dispensed in one call — so this dispensing must be order-routed to have reached here.
-        throw new Error(`Invariant violation: dispensing ${id} is Pending with no orderItemId`);
+        throw new Error(
+          `Invariant violation: dispensing ${id} is Pending with no orderItemId`,
+        );
       }
-      const orderItem = await manager.getRepository(OrderItem).findOne({ where: { id: dispensing.orderItemId } });
+      const orderItem = await manager
+        .getRepository(OrderItem)
+        .findOne({ where: { id: dispensing.orderItemId } });
       if (!orderItem) {
-        throw new NotFoundException(`Order item ${dispensing.orderItemId} not found`);
+        throw new NotFoundException(
+          `Order item ${dispensing.orderItemId} not found`,
+        );
       }
       if (orderItem.status === 'Cancelled') {
         throw new ConflictException(
@@ -372,9 +441,13 @@ export class PharmacyDispensingService {
       // ChargeCaptureSubscriber (billing, Dev Standards §27), which captures a charge for the
       // patient's open invoice — best-effort: unpriced/unsupported items are skipped, never
       // rolled back.
-      await this.ordersService.completeItemInTransaction(manager, orderItem.id, {
-        completedBy: dispensedBy,
-      });
+      await this.ordersService.completeItemInTransaction(
+        manager,
+        orderItem.id,
+        {
+          completedBy: dispensedBy,
+        },
+      );
 
       return savedDispensing;
     });
@@ -395,9 +468,13 @@ export class PharmacyDispensingService {
    * always before any payment is recorded, and `createReturn` refuses to run against an invoice
    * with zero recorded payments — it would force cancelling the patient's entire open invoice just
    * to undo one line. So for that path only, this also voids the charge
-   * (InvoicesService.voidWalkInPharmacySaleCharge) in the same transaction as the stock credit.
+   * (billing's WalkInPharmacyChargeSubscriber -> InvoicesService.voidWalkInPharmacySaleCharge, on
+   * the status transition to Reversed) in the same transaction as the stock credit.
    */
-  async reverseDispensing(id: string, input: ReverseDispensingInput = {}): Promise<PharmacyDispensing> {
+  async reverseDispensing(
+    id: string,
+    input: ReverseDispensingInput = {},
+  ): Promise<PharmacyDispensing> {
     const reversedBy = this.resolveActor(input.reversedBy);
     if (!reversedBy?.trim()) {
       throw new BadRequestException('reversedBy is required');
@@ -418,9 +495,14 @@ export class PharmacyDispensingService {
         );
       }
 
-      const originalTransactions = await manager.getRepository(StockTransaction).find({
-        where: { referenceId: dispensing.id, transactionType: 'PharmacyDispense' },
-      });
+      const originalTransactions = await manager
+        .getRepository(StockTransaction)
+        .find({
+          where: {
+            referenceId: dispensing.id,
+            transactionType: 'PharmacyDispense',
+          },
+        });
 
       const balanceRepository = manager.getRepository(StockBalance);
       const transactionRepository = manager.getRepository(StockTransaction);
@@ -435,7 +517,9 @@ export class PharmacyDispensingService {
               `while reversing dispensing ${id}`,
           );
         }
-        balance.availableQuantity = String(Number(balance.availableQuantity) + Number(original.quantity));
+        balance.availableQuantity = String(
+          Number(balance.availableQuantity) + Number(original.quantity),
+        );
         await balanceRepository.save(balance);
 
         await transactionRepository.save(
@@ -450,14 +534,12 @@ export class PharmacyDispensingService {
         );
       }
 
-      if (dispensing.orderItemId === null) {
-        await this.invoicesService.voidWalkInPharmacySaleCharge(manager, dispensing.id);
-      }
-
       dispensing.status = 'Reversed';
       dispensing.reversedBy = reversedBy;
       dispensing.reversedAt = new Date();
       dispensing.reversalReason = input.reversalReason ?? null;
+      // Saving the Reversed walk-in row triggers billing's WalkInPharmacyChargeSubscriber, which
+      // voids the charge in this same transaction (fail-loud on a paid invoice).
       return dispensingRepository.save(dispensing);
     });
   }
@@ -469,41 +551,54 @@ export class PharmacyDispensingService {
    * it needs to be attached to the packet.
    */
   async renderDispensingLabelPdf(id: string): Promise<Buffer> {
-    const item = await this.tenantConnection.runInTenantSchema(async (manager) => {
-      const dispensing = await manager.getRepository(PharmacyDispensing).findOne({ where: { id } });
-      if (!dispensing) {
-        throw new NotFoundException(`Pharmacy dispensing ${id} not found`);
-      }
+    const item = await this.tenantConnection.runInTenantSchema(
+      async (manager) => {
+        const dispensing = await manager
+          .getRepository(PharmacyDispensing)
+          .findOne({ where: { id } });
+        if (!dispensing) {
+          throw new NotFoundException(`Pharmacy dispensing ${id} not found`);
+        }
 
-      const inventoryItem = await this.inventoryCatalogService.getItem(dispensing.inventoryItemId);
-
-      // A walk-in dispensing has no orderItemId to join through — its patient comes directly off
-      // the dispensing row instead (populated only on that path; see the entity's comment).
-      let patientId: string | null = dispensing.patientId;
-      if (patientId === null && dispensing.orderItemId !== null) {
-        const orderRows = await manager.query(
-          `SELECT o."patientId" FROM orders o JOIN order_items oi ON oi."orderId" = o.id WHERE oi.id = $1`,
-          [dispensing.orderItemId],
+        const inventoryItem = await this.inventoryCatalogService.getItem(
+          dispensing.inventoryItemId,
         );
-        patientId = orderRows.length > 0 ? orderRows[0].patientId : null;
-      }
-      const patient = patientId !== null
-        ? await manager.query(`SELECT "firstName", "lastName", "patientNo" FROM patients WHERE id = $1`, [patientId])
-        : [];
-      const patientName = patient.length > 0 ? `${patient[0].firstName} ${patient[0].lastName}` : 'Unknown';
-      const patientNo = patient[0]?.patientNo ?? '';
 
-      return buildPharmacyDispensingLabelDocument({
-        dispensingId: dispensing.id,
-        dispensingNumber: dispensing.dispensingNumber,
-        patientName,
-        patientNo,
-        drugName: inventoryItem.name,
-        quantity: dispensing.quantity,
-        unitOfMeasure: inventoryItem.unitOfMeasure,
-        dispensedAt: dispensing.dispensedAt?.toISOString() ?? null,
-      });
-    });
+        // A walk-in dispensing has no orderItemId to join through — its patient comes directly off
+        // the dispensing row instead (populated only on that path; see the entity's comment).
+        let patientId: string | null = dispensing.patientId;
+        if (patientId === null && dispensing.orderItemId !== null) {
+          const orderRows = await manager.query(
+            `SELECT o."patientId" FROM orders o JOIN order_items oi ON oi."orderId" = o.id WHERE oi.id = $1`,
+            [dispensing.orderItemId],
+          );
+          patientId = orderRows.length > 0 ? orderRows[0].patientId : null;
+        }
+        const patient =
+          patientId !== null
+            ? await manager.query(
+                `SELECT "firstName", "lastName", "patientNo" FROM patients WHERE id = $1`,
+                [patientId],
+              )
+            : [];
+        const patientName =
+          patient.length > 0
+            ? `${patient[0].firstName} ${patient[0].lastName}`
+            : 'Unknown';
+        const patientNo = patient[0]?.patientNo ?? '';
+
+        return buildPharmacyDispensingLabelDocument({
+          dispensingId: dispensing.id,
+          dispensingNumber: dispensing.dispensingNumber,
+          patientName,
+          patientNo,
+          drugName: inventoryItem.name,
+          quantity: dispensing.quantity,
+          unitOfMeasure: inventoryItem.unitOfMeasure,
+          dispensedAt: dispensing.dispensedAt?.toISOString() ?? null,
+        });
+      },
+    );
 
     return this.pdfService.render(item);
   }
