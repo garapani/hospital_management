@@ -64,6 +64,7 @@ export interface FieldContractResult {
   responsesChecked: number;
   responseFieldsChecked: number;
   responseSchemasMissing: number;
+  responseSchemasEmpty: number;
   skippedCalls: number;
   schemasChecked: number;
   violations: FieldContractViolation[];
@@ -424,6 +425,7 @@ export function checkApiContractFields(
   let responsesChecked = 0;
   let responseFieldsChecked = 0;
   let responseSchemasMissing = 0;
+  let responseSchemasEmpty = 0;
   let skippedCalls = 0;
 
   for (const file of serviceFiles) {
@@ -485,27 +487,37 @@ export function checkApiContractFields(
           if (responseType) {
             if (!responseSchema) {
               responseSchemasMissing += 1;
+              report(
+                `${method.toUpperCase()} ${path} has a typed frontend response but no Swagger response schema — add an explicit response DTO and @ApiOkResponse/@ApiCreatedResponse`,
+              );
             } else {
               const resolvedResponse = resolveSchema(
                 responseSchema.schema,
                 document,
               );
-              const label = `${method.toUpperCase()} ${path} response ${
-                resolvedResponse.name ?? '(inline)'
-              }`;
-              const checked = compareObjectToSchema(
-                document,
-                checker,
-                responseSchema.schema,
-                responseType,
-                node,
-                label,
-                0,
-                report,
-              );
-              if (checked > 0) {
-                responsesChecked += 1;
-                responseFieldsChecked += checked;
+              if (!schemaHasContent(resolvedResponse.schema)) {
+                responseSchemasEmpty += 1;
+                report(
+                  `${method.toUpperCase()} ${path} has an empty Swagger response schema — add @ApiProperty fields or an explicit non-object schema`,
+                );
+              } else {
+                const label = `${method.toUpperCase()} ${path} response ${
+                  resolvedResponse.name ?? '(inline)'
+                }`;
+                const checked = compareObjectToSchema(
+                  document,
+                  checker,
+                  responseSchema.schema,
+                  responseType,
+                  node,
+                  label,
+                  0,
+                  report,
+                );
+                if (checked > 0) {
+                  responsesChecked += 1;
+                  responseFieldsChecked += checked;
+                }
               }
             }
           }
@@ -563,6 +575,7 @@ export function checkApiContractFields(
     responsesChecked,
     responseFieldsChecked,
     responseSchemasMissing,
+    responseSchemasEmpty,
     skippedCalls,
     schemasChecked,
     violations,

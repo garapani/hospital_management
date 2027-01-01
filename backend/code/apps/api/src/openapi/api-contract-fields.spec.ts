@@ -357,4 +357,42 @@ describe('OpenAPI field-level frontend contract', () => {
       ]),
     );
   });
+
+  it('fails when a typed frontend response has no Swagger response schema', () => {
+    writeFixture();
+    const document = buildDocument() as any;
+    delete document.paths['/api/things/{id}'].get.responses['200'].content;
+
+    const result = checkApiContractFields(root, document);
+
+    expect(result.responseSchemasMissing).toBeGreaterThan(0);
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          method: 'GET',
+          message: expect.stringContaining('no Swagger response schema'),
+        }),
+      ]),
+    );
+  });
+
+  it('fails when a typed frontend response schema is empty', () => {
+    writeFixture();
+    const document = buildDocument() as any;
+    document.paths['/api/things/{id}'].patch.responses['200'].content[
+      'application/json'
+    ].schema = { type: 'object' };
+
+    const result = checkApiContractFields(root, document);
+
+    expect(result.responseSchemasEmpty).toBeGreaterThan(0);
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          method: 'PATCH',
+          message: expect.stringContaining('empty Swagger response schema'),
+        }),
+      ]),
+    );
+  });
 });

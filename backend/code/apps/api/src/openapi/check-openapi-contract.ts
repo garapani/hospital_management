@@ -92,7 +92,8 @@ function main() {
     `OpenAPI contract OK: ${result.callsChecked} frontend API calls across ${sources.length} API services match ${result.operationsChecked} Swagger operations; ` +
       `field-level check covered ${fields.requestFieldsChecked} request fields across ${fields.requestsChecked} requests and ` +
       `${fields.responseFieldsChecked} response fields across ${fields.responsesChecked} responses, with ${fields.schemasChecked} non-empty schemas. ` +
-      `${fields.responseSchemasMissing} typed frontend responses have no Swagger response schema (not field-checked).`,
+      `${fields.responseSchemasMissing} typed frontend responses have no Swagger response schema and ` +
+      `${fields.responseSchemasEmpty} have an empty response schema (both fail the check).`,
   );
 }
 

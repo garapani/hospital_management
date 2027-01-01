@@ -90,12 +90,16 @@ describe('OpenAPI contract (NestJS Swagger → frontend API services and TS mode
     expect(result.servicesChecked).toBeGreaterThanOrEqual(41);
     expect(result.callsChecked).toBeGreaterThanOrEqual(362);
     expect(result.schemasChecked).toBeGreaterThan(0);
-    expect(result.schemasChecked).toBeGreaterThanOrEqual(203);
+    expect(result.schemasChecked).toBeGreaterThanOrEqual(481);
     expect(result.requestsChecked).toBeGreaterThan(0);
     expect(result.requestsChecked).toBeGreaterThanOrEqual(137);
     expect(result.requestFieldsChecked).toBeGreaterThanOrEqual(634);
-    expect(result.responsesChecked).toBeGreaterThanOrEqual(34);
-    expect(result.responseFieldsChecked).toBeGreaterThanOrEqual(548);
+    // Phase 7.8 coverage pin: every typed frontend response carries an explicit response DTO
+    // and non-empty Swagger schema, so the field-level check covers them all.
+    expect(result.responsesChecked).toBeGreaterThanOrEqual(336);
+    expect(result.responseFieldsChecked).toBeGreaterThanOrEqual(4194);
+    expect(result.responseSchemasMissing).toBe(0);
+    expect(result.responseSchemasEmpty).toBe(0);
     expect(result.skippedCalls).toBe(0);
   });
 });
