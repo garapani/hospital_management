@@ -1036,10 +1036,10 @@ inside the task.
   no boundary errors or hidden suppressions, and the standards table matches the config. This is
   a follow-up, not part of the 7.1 gate.
 - [ ] **7.8 Response DTO metadata coverage for the rest of the API.** Added 2026-12-31 from the
-  7.5 coverage report. As of the 8.7 audit the checker sees 24 of 40 frontend services (76 typed
-  request bodies / 368 request fields); 16 services / 136 calls use `this.api` and are outside
-  the scanner (7.10). 175 typed frontend responses still have no Swagger response schema (only
-  the patients slice — 8 responses / 195 response fields — is checked). Add explicit response DTOs and
+  7.5 coverage report. As of the 8.8 completion the checker sees 25 of 41 frontend services
+  (82 typed request bodies / 390 request fields); 16 services / 136 calls use `this.api` and
+  are outside the scanner (7.10). 175 typed frontend responses still have no Swagger response
+  schema (22 responses / 385 response fields are checked). Add explicit response DTOs and
   `@ApiOkResponse`/`@ApiCreatedResponse` metadata domain by domain, re-running
   `api:openapi-contract` and tracking the checked/missing counts here. Acceptance: every typed
   frontend response either has a non-empty response schema checked by the field contract or is
@@ -1062,11 +1062,11 @@ inside the task.
   architect decision), and vitals 1 (PATCH `/vitals/:id` `appointmentId`). Extend both scanners
   to recognize any property initialized from `inject(ApiClientService)` (at least `apiClient`
   and `api`), triage/fix the 31 mismatches, and update the coverage counts and guards. **8.7
-  update (2027-01-01):** the frontend now has 40 API services; 16 of them (136 calls, including
+  update (2027-01-01):** the frontend now has 41 API services; 16 of them (136 calls, including
   all new platform-gst, billing-settings, and inventory calls) use `this.api`, so the blind spot
   has grown. The 8.7 critic manually verified the new 8.7 routes/DTO fields against Swagger and
   found no current mismatch, but they are not protected by CI. Acceptance: all frontend API
-  services (currently 40) are scanned for operations and fields, every literal call
+  services (currently 41) are scanned for operations and fields, every literal call
   has a matched operation, every declared body is field-checked, mismatches are fixed or
   documented with rationale, and the coverage guard pins the expanded counts. Until this lands,
   do not read 7.5's coverage guarantee as covering the unscanned 15 services.
@@ -1250,14 +1250,23 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   1027 tests green. The contract checker still passes (204 calls / 40 services, 368 request
   fields / 76 requests, 195 response fields / 8 responses), but the new `this.api` calls are
   outside it — see 7.10; 175 typed responses still lack response schemas — see 7.8.
-- [ ] **8.8 DPDP frontend.** UI for DataSharing consent and versioned notice on registration and
+- [x] **8.8 DPDP frontend.** **Resolved (2027-01-01):** UI for DataSharing consent and versioned notice on registration and
   the consent-management dialog; staff UI for access/correction requests and grievance intake;
   retention-policy and breach-contact configuration screens. Keep the portal staff-mediated (no
   portal self-service this round). Acceptance: permission-gated UI, component/API tests, and
   frontend lint/typecheck/test/build green. Depends on 8.4–8.6.
-  **Progress (2027-01-01):** first slice delivered under task-18 — DataSharing consent + versioned
-  notice UI and data-subject request/grievance screens (commits `94c7bba`, `d9d582c`; frontend CI
-  green on `d9d582c`). Retention-policy + breach-contact screens are in progress under task-17.
+  **Implementation:** first slice under task-18 — `94c7bba` (DataSharing purpose/options and
+  versioned notice UI, noticeVersion/hash display, submit disabled when no notice is available)
+  and `d9d582c` (privacy.read/manage permissions, data-subject request + grievance list/create/
+  update screens, routes/menu/titles). Second slice `76e7a92` (retention-policy configuration for
+  the five categories with edit modal and dry-run evaluation/no deletion; breach-contact
+  configuration for three roles with trimmed/validated input and at-least-one-channel rule;
+  full-replacement PUT payload handling; privacy.read/manage gating; routes/menu/titles).
+  Frontend staff-console 126 suites / 1095 tests green; lint/typecheck/build/format green;
+  frontend CI green on `76e7a92`. Local OpenAPI contract check: 218 calls / 41 services, 390
+  request fields / 82 requests, 385 response fields / 22 responses, 200 non-empty schemas, 0
+  violations (175 typed responses still lack response schemas → 7.8). Critic audit requested;
+  portal self-service and per-patient erasure remain out of scope.
 
 ## Dependencies worth calling out explicitly
 
