@@ -6028,3 +6028,63 @@ that tenant; genuine migration failures still throw. This eliminates the paralle
 that had leaked 98 tenant tables plus 16 migration rows into `public` and then made the
 reporting publisher's negative test find a stale `public.reporting_events` and mark its row
 Processed. The public-schema-purity guard is expected to remain green under parallel suite runs.
+
+## 154. DPDP data-principal requests and grievance intake: staff-mediated lifecycle records with an audit-visible correction marker (Phase 8.5)
+
+Adds a `privacy` module (`apps/api/src/privacy/`) with two tenant-scoped, never-deleted tables
+created by migration `0113`: `data_subject_requests` and `grievances`. Both link to the tenant's
+`patients` row via `patientId` (`ON DELETE RESTRICT`, not cascade), record the requester's
+details plus a description, an optional terminal `resolution`, the resolving `resolvedBy`/
+`resolvedAt`, and audit columns. Entities extend `AuditableEntity` (not `SoftDeletableEntity`):
+there is no delete API, and a patient that still has privacy rows cannot be hard-deleted
+(ordinary patient deactivation is a soft delete and is unaffected).
+
+**Lifecycle.** `data_subject_requests.requestType` is `Access` or `Correction`; status is
+`Open -> InProgress -> Completed | Rejected`, with a direct `Open -> Completed/Rejected` allowed.
+`grievances.status` is `Open -> InProgress -> Resolved | Rejected` (same direct-from-Open
+option). Terminal records are immutable (any update is 409); only forward transitions are allowed
+(same-state/backward moves are 409). Entering a terminal state requires a non-blank `resolution`,
+captures `resolvedBy` from the authenticated principal (see §25) and sets `resolvedAt`
+server-side; supplying `resolution` without a terminal target is 400. The
+`CHK_*_resolution_state` DB constraints enforce that all-or-nothing shape. Create forces `Open`
+and ignores client-supplied status/resolution/actor fields (create DTOs omit them; whitelist
+strips extras). `requesterName`/`description`/`subject` are trimmed and non-blank, and the
+patient must exist in the current tenant schema and not be soft-deleted (404 otherwise).
+
+**Correction marker.** `requestType = 'Correction'` is the DPDP-request marker. Completing one
+(`status = Completed`) writes an explicit `audit_records` row in the same transaction:
+`tableName = 'patients'`, `recordId = patientId`, `action = 'update'`, `changedByAccountId` =
+the resolving actor, and `diff = [{ field: 'dpdpRequestId', before: null, after: requestId },
+{ field: 'dpdpRequestType', before: null, after: 'Correction' }]`. That makes the correction
+audit-visible against the patient without changing `PATCH /patients/:id` or any ordinary patient
+CRUD semantics — the actual correction is still applied through the normal patient-update path,
+audited as before. Rejected corrections and Access requests write no patient marker; grievances
+never write one. The marker is additive metadata, not a patient column.
+
+**Audit trail.** Both entities flow through the generic `AuditSubscriber` on create/update
+(diff, `changedByAccountId`, `correlationId`), materialised into `audit_records` via the outbox
+like other auditable entities; the correction marker above is a direct same-transaction
+`audit_records` insert, the same pattern as GST override history (§149). Writes go through the
+repository layer rather than raw SQL upserts so the subscriber still fires.
+
+**API / permissions.** `PrivacyController` (`@Controller('privacy')`, `PermissionGuard`)
+exposes staff-mediated `POST`/`GET`/`GET :id`/`PATCH` under `/privacy/data-subject-requests` and
+`/privacy/grievances`. List is paginated and filterable (`patientId`, plus `requestType`/`status`
+or `status`); get/update ids use `ParseUUIDPipe`. `privacy.read` gates list/get; `privacy.manage`
+gates create/update; there is no patient-portal route or permission. The RBAC seed adds both
+permissions and maps `privacy.manage` to Hospital Admin + Super Admin and `privacy.read` to those
+plus Auditor/Compliance (least privilege; no receptionist/clinical/patient grant). Rollout
+requires `api:seed-rbac` for existing DBs. Request/response DTOs carry `@ApiProperty` metadata
+(`privacy-response.dto.ts`) for the OpenAPI contract.
+
+**Migration / rollback.** `0113-create-privacy-request-tables.ts` is additive and CREATE
+TABLE-only; no backfill, no existing rows touched. `down()` drops both tables (data-loss limit:
+all requests/grievances recorded after the migration are lost; patients/clinical/billing are
+untouched). The existing behind-head backfill, provisioning, rollback/re-apply, and
+migration-ordering gates were extended to cover 0113 and its new constraints, indexes, and
+foreign keys. Rollout: `api:migrate-tenants` (or fresh provisioning).
+
+**Deliberately out of scope:** per-patient erasure/anonymisation, patient-portal
+self-service/withdrawal, deletion of clinical/billing records, any automatic patient-record
+mutation from a request, and the 8.8 frontend UI. `privacy` is not a new shared library and does
+not add a new RBAC role.
