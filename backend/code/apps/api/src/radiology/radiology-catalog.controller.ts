@@ -1,15 +1,25 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { PermissionGuard, RequirePermission } from '@hospital/auth-guards';
 import { RadiologyCatalogService } from './radiology-catalog.service.js';
 import { CreateRadiologyImagingTypeDto } from './dto/create-radiology-imaging-type.dto.js';
 import { CreateRadiologyImagingItemDto } from './dto/create-radiology-imaging-item.dto.js';
 import { UpdateRadiologyImagingItemDto } from './dto/update-radiology-imaging-item.dto.js';
-import { UpdatePriceDto } from './dto/update-price.dto.js';
+import { UpdateRadiologyItemPriceDto } from './dto/update-price.dto.js';
 
 @Controller('radiology')
 @UseGuards(PermissionGuard)
 export class RadiologyCatalogController {
-  constructor(private readonly radiologyCatalogService: RadiologyCatalogService) {}
+  constructor(
+    private readonly radiologyCatalogService: RadiologyCatalogService,
+  ) {}
 
   @Post('types')
   @RequirePermission('radiology.catalog.manage')
@@ -55,13 +65,19 @@ export class RadiologyCatalogController {
 
   @Patch('items/:id')
   @RequirePermission('radiology.catalog.manage')
-  async updateItem(@Param('id') id: string, @Body() dto: UpdateRadiologyImagingItemDto) {
+  async updateItem(
+    @Param('id') id: string,
+    @Body() dto: UpdateRadiologyImagingItemDto,
+  ) {
     return this.radiologyCatalogService.updateItem(id, dto);
   }
 
   @Patch('items/:id/price')
   @RequirePermission('radiology.catalog.manage')
-  async updateItemPrice(@Param('id') id: string, @Body() dto: UpdatePriceDto) {
+  async updateItemPrice(
+    @Param('id') id: string,
+    @Body() dto: UpdateRadiologyItemPriceDto,
+  ) {
     return this.radiologyCatalogService.updateItemPrice(id, dto.price);
   }
 

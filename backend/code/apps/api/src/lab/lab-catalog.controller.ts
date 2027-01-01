@@ -1,11 +1,19 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { PermissionGuard, RequirePermission } from '@hospital/auth-guards';
 import { LabCatalogService } from './lab-catalog.service.js';
 import { CreateLabTestCategoryDto } from './dto/create-lab-test-category.dto.js';
 import { CreateLabTestDto } from './dto/create-lab-test.dto.js';
 import { CreateLabTestComponentDto } from './dto/create-lab-test-component.dto.js';
 import { UpdateLabTestDto } from './dto/update-lab-test.dto.js';
-import { UpdatePriceDto } from './dto/update-price.dto.js';
+import { UpdateLabTestPriceDto } from './dto/update-price.dto.js';
 
 @Controller('lab')
 @UseGuards(PermissionGuard)
@@ -62,7 +70,10 @@ export class LabCatalogController {
 
   @Patch('tests/:id/price')
   @RequirePermission('lab.catalog.manage')
-  async updateTestPrice(@Param('id') id: string, @Body() dto: UpdatePriceDto) {
+  async updateTestPrice(
+    @Param('id') id: string,
+    @Body() dto: UpdateLabTestPriceDto,
+  ) {
     return this.labCatalogService.updateTestPrice(id, dto.price);
   }
 
@@ -80,7 +91,10 @@ export class LabCatalogController {
 
   @Post('tests/:testId/components')
   @RequirePermission('lab.catalog.manage')
-  async createComponent(@Param('testId') testId: string, @Body() dto: CreateLabTestComponentDto) {
+  async createComponent(
+    @Param('testId') testId: string,
+    @Body() dto: CreateLabTestComponentDto,
+  ) {
     return this.labCatalogService.createComponent(testId, dto);
   }
 

@@ -28,6 +28,32 @@ const SERVICE_SOURCE = [
   '}',
 ].join('\n');
 
+const ALIASED_SERVICE_SOURCE = [
+  "import { Thing } from './model.js';",
+  'export class ThingApiService {',
+  '  private readonly api = inject(ApiClientService);',
+  '  get(id: string) {',
+  '    return this.api.get<Thing>(`/things/${id}`);',
+  '  }',
+  '  update(id: string, data: { name?: string }) {',
+  '    return this.api.patch<Thing>(`/things/${id}`, data);',
+  '  }',
+  '}',
+].join('\n');
+
+const CONSTRUCTOR_INJECTED_SERVICE_SOURCE = [
+  "import { Thing } from './model.js';",
+  'export class ThingApiService {',
+  '  constructor(private readonly client: ApiClientService) {}',
+  '  get(id: string) {',
+  '    return this.client.get<Thing>(`/things/${id}`);',
+  '  }',
+  '  update(id: string, data: { name?: string }) {',
+  '    return this.client.patch<Thing>(`/things/${id}`, data);',
+  '  }',
+  '}',
+].join('\n');
+
 type TestSchema = {
   type?: string;
   properties?: Record<string, TestSchema>;
@@ -137,6 +163,79 @@ describe('OpenAPI field-level frontend contract', () => {
     expect(result.requestFieldsChecked).toBeGreaterThan(0);
     expect(result.responseFieldsChecked).toBeGreaterThan(0);
     expect(result.schemasChecked).toBe(3);
+  });
+
+  it('checks calls on ApiClientService injected as `api`', () => {
+    writeFixture(ALIASED_SERVICE_SOURCE);
+
+    const result = checkApiContractFields(root, buildDocument());
+
+    expect(result.violations).toEqual([]);
+    expect(result.servicesChecked).toBe(1);
+    expect(result.callsChecked).toBe(2);
+    expect(result.requestsChecked).toBe(1);
+    expect(result.responsesChecked).toBe(2);
+  });
+
+  it('checks calls on a constructor-injected ApiClientService under any property name', () => {
+    writeFixture(CONSTRUCTOR_INJECTED_SERVICE_SOURCE);
+
+    const result = checkApiContractFields(root, buildDocument());
+
+    expect(result.violations).toEqual([]);
+    expect(result.servicesChecked).toBe(1);
+    expect(result.callsChecked).toBe(2);
+    expect(result.requestsChecked).toBe(1);
+    expect(result.responsesChecked).toBe(2);
+  });
+
+  it('reports field mismatches through an aliased client property', () => {
+    writeFixture(
+      ALIASED_SERVICE_SOURCE.replace(
+        'data: { name?: string }',
+        'data: { title?: string }',
+      ),
+    );
+
+    const result = checkApiContractFields(root, buildDocument());
+
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          method: 'PATCH',
+          path: '/things/{}',
+          message: expect.stringContaining(
+            "frontend field 'title' is not present",
+          ),
+        }),
+      ]),
+    );
+  });
+
+  it('flags a service that references ApiClientService without a recognisable property or literal call', () => {
+    writeFixture(
+      [
+        "import { Thing } from './model.js';",
+        'export class ThingApiService {',
+        "  run(client: ApiClientService) { return this.http.get('/things'); }",
+        '}',
+      ].join('\n'),
+    );
+
+    const result = checkApiContractFields(root, buildDocument());
+
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          message: expect.stringContaining(
+            'no property holding it could be identified',
+          ),
+        }),
+        expect.objectContaining({
+          message: expect.stringContaining('no literal API call'),
+        }),
+      ]),
+    );
   });
 
   it('fails when a frontend request field is missing or renamed in the backend schema', () => {

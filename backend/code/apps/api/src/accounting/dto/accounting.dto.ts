@@ -15,7 +15,7 @@ import { PaginationQueryDto } from '@hospital/pagination';
 import { ApiProperty } from '@nestjs/swagger';
 import type { AccountType } from '../entities/ledger-account.entity.js';
 
-export class CreateAccountDto {
+export class CreateLedgerAccountDto {
   @ApiProperty({ type: String })
   @IsString()
   accountCode!: string;
@@ -34,7 +34,7 @@ export class CreateAccountDto {
   parentAccountId?: string;
 }
 
-export class UpdateAccountDto {
+export class UpdateLedgerAccountDto {
   @ApiProperty({ type: String, required: false })
   @IsOptional()
   @IsString()
@@ -113,7 +113,7 @@ export class ListJournalsQueryDto extends PaginationQueryDto {
   to?: string;
 }
 
-export class DateRangeQueryDto {
+export class AccountingDateRangeQueryDto {
   @ApiProperty({ type: String, required: false })
   @IsOptional()
   @IsISO8601()

@@ -2,8 +2,10 @@ import { readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import * as ts from 'typescript';
 import {
+  findApiClientPropertyNames,
   normalizeFrontendApiPath,
   normalizeOpenApiPath,
+  resolveApiClientPropertyNames,
 } from './api-contract.js';
 
 const IGNORED_DIRECTORIES = new Set([
@@ -17,6 +19,7 @@ const IGNORED_DIRECTORIES = new Set([
 ]);
 
 const FIELD_HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete']);
+const FIELD_CALL_METHODS = new Set([...FIELD_HTTP_METHODS, 'getBlob']);
 
 interface SchemaObject {
   type?: string | string[];
@@ -55,6 +58,7 @@ export interface FieldContractViolation {
 
 export interface FieldContractResult {
   callsChecked: number;
+  servicesChecked: number;
   requestsChecked: number;
   requestFieldsChecked: number;
   responsesChecked: number;
@@ -348,15 +352,18 @@ function getCallPath(node: ts.CallExpression): string | undefined {
   return undefined;
 }
 
-function getApiClientMethod(node: ts.CallExpression): string | undefined {
+function getApiClientMethod(
+  node: ts.CallExpression,
+  apiClientProperties: readonly string[],
+): string | undefined {
   if (!ts.isPropertyAccessExpression(node.expression)) return undefined;
   const method = node.expression.name.text;
-  if (!FIELD_HTTP_METHODS.has(method)) return undefined;
+  if (!FIELD_CALL_METHODS.has(method)) return undefined;
   const target = node.expression.expression;
-  if (ts.isIdentifier(target) && target.text === 'apiClient') return method;
   if (
     ts.isPropertyAccessExpression(target) &&
-    target.name.text === 'apiClient'
+    target.expression.kind === ts.SyntaxKind.ThisKeyword &&
+    apiClientProperties.includes(target.name.text)
   ) {
     return method;
   }
@@ -411,6 +418,7 @@ export function checkApiContractFields(
   const program = createFrontendProgram(serviceFiles);
   const checker = program.getTypeChecker();
   let callsChecked = 0;
+  let servicesChecked = 0;
   let requestsChecked = 0;
   let requestFieldsChecked = 0;
   let responsesChecked = 0;
@@ -422,12 +430,30 @@ export function checkApiContractFields(
     const sourceFile = program.getSourceFile(file);
     if (!sourceFile) continue;
     const sourceFileLabel = relative(frontendRoot, file).split(sep).join('/');
+    const usage = findApiClientPropertyNames(sourceFile.text);
+    const apiClientProperties = resolveApiClientPropertyNames(usage);
+    servicesChecked += 1;
+    if (
+      /\bApiClientService\b/.test(sourceFile.text) &&
+      usage.propertyNames.length === 0
+    ) {
+      violations.push({
+        sourceFile: sourceFileLabel,
+        method: '*',
+        path: '*',
+        message:
+          'ApiClientService is injected but no property holding it could be identified; the service is outside the field-level check',
+      });
+    }
+    let fileCalls = 0;
 
     const visit = (node: ts.Node): void => {
-      const method = ts.isCallExpression(node)
-        ? getApiClientMethod(node)
+      const callMethod = ts.isCallExpression(node)
+        ? getApiClientMethod(node, apiClientProperties)
         : undefined;
-      if (method && ts.isCallExpression(node)) {
+      if (callMethod && ts.isCallExpression(node)) {
+        const method = callMethod === 'getBlob' ? 'get' : callMethod;
+        fileCalls += 1;
         callsChecked += 1;
         const rawPath = getCallPath(node);
         const path = rawPath ? normalizeFrontendApiPath(rawPath) : undefined;
@@ -518,10 +544,20 @@ export function checkApiContractFields(
       ts.forEachChild(node, visit);
     };
     visit(sourceFile);
+    if (fileCalls === 0) {
+      violations.push({
+        sourceFile: sourceFileLabel,
+        method: '*',
+        path: '*',
+        message:
+          'service makes no literal API call the field-level check can verify; every frontend API service must call ApiClientService with a literal path',
+      });
+    }
   }
 
   return {
     callsChecked,
+    servicesChecked,
     requestsChecked,
     requestFieldsChecked,
     responsesChecked,

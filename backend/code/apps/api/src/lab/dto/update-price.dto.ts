@@ -1,7 +1,7 @@
 import { IsNumber, Min } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
-export class UpdatePriceDto {
+export class UpdateLabTestPriceDto {
   @ApiProperty({ type: Number })
   @IsNumber()
   @Min(0)

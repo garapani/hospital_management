@@ -1,14 +1,25 @@
-import { Body, Controller, Get, Header, Param, Patch, Post, Query, StreamableFile, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Param,
+  Patch,
+  Post,
+  Query,
+  StreamableFile,
+  UseGuards,
+} from '@nestjs/common';
 import { PermissionGuard, RequirePermission } from '@hospital/auth-guards';
 import { AccountingService } from './accounting.service.js';
 import { AccountingExportService } from './accounting-export.service.js';
 import {
   AsOfQueryDto,
-  CreateAccountDto,
+  CreateLedgerAccountDto,
   CreateJournalDto,
-  DateRangeQueryDto,
+  AccountingDateRangeQueryDto,
   ListJournalsQueryDto,
-  UpdateAccountDto,
+  UpdateLedgerAccountDto,
 } from './dto/accounting.dto.js';
 
 @Controller('accounting')
@@ -22,7 +33,7 @@ export class AccountingController {
   // Chart of accounts
   @Post('accounts')
   @RequirePermission('accounting.manage')
-  async createAccount(@Body() dto: CreateAccountDto) {
+  async createAccount(@Body() dto: CreateLedgerAccountDto) {
     return this.accountingService.createAccount(dto);
   }
 
@@ -34,7 +45,10 @@ export class AccountingController {
 
   @Patch('accounts/:id')
   @RequirePermission('accounting.manage')
-  async updateAccount(@Param('id') id: string, @Body() dto: UpdateAccountDto) {
+  async updateAccount(
+    @Param('id') id: string,
+    @Body() dto: UpdateLedgerAccountDto,
+  ) {
     return this.accountingService.updateAccount(id, dto);
   }
 
@@ -78,13 +92,13 @@ export class AccountingController {
   // Reports
   @Get('reports/trial-balance')
   @RequirePermission('accounting.read')
-  async trialBalance(@Query() query: DateRangeQueryDto) {
+  async trialBalance(@Query() query: AccountingDateRangeQueryDto) {
     return this.accountingService.trialBalance(query.from, query.to);
   }
 
   @Get('reports/income-statement')
   @RequirePermission('accounting.read')
-  async incomeStatement(@Query() query: DateRangeQueryDto) {
+  async incomeStatement(@Query() query: AccountingDateRangeQueryDto) {
     return this.accountingService.incomeStatement(query.from, query.to);
   }
 
@@ -100,25 +114,41 @@ export class AccountingController {
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="trial-balance.csv"')
   @RequirePermission('accounting.read')
-  async exportTrialBalanceCsv(@Query() query: DateRangeQueryDto) {
-    return this.accountingExportService.exportTrialBalanceCsv(query.from, query.to);
+  async exportTrialBalanceCsv(@Query() query: AccountingDateRangeQueryDto) {
+    return this.accountingExportService.exportTrialBalanceCsv(
+      query.from,
+      query.to,
+    );
   }
 
   @Get('reports/trial-balance/export.pdf')
   @Header('Content-Type', 'application/pdf')
   @Header('Content-Disposition', 'attachment; filename="trial-balance.pdf"')
   @RequirePermission('accounting.read')
-  async exportTrialBalancePdf(@Query() query: DateRangeQueryDto): Promise<StreamableFile> {
-    const buffer = await this.accountingExportService.exportTrialBalancePdf(query.from, query.to);
+  async exportTrialBalancePdf(
+    @Query() query: AccountingDateRangeQueryDto,
+  ): Promise<StreamableFile> {
+    const buffer = await this.accountingExportService.exportTrialBalancePdf(
+      query.from,
+      query.to,
+    );
     return new StreamableFile(buffer);
   }
 
   @Get('reports/trial-balance/export.xlsx')
-  @Header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  @Header(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  )
   @Header('Content-Disposition', 'attachment; filename="trial-balance.xlsx"')
   @RequirePermission('accounting.read')
-  async exportTrialBalanceExcel(@Query() query: DateRangeQueryDto): Promise<StreamableFile> {
-    const buffer = await this.accountingExportService.exportTrialBalanceExcel(query.from, query.to);
+  async exportTrialBalanceExcel(
+    @Query() query: AccountingDateRangeQueryDto,
+  ): Promise<StreamableFile> {
+    const buffer = await this.accountingExportService.exportTrialBalanceExcel(
+      query.from,
+      query.to,
+    );
     return new StreamableFile(buffer);
   }
 
@@ -126,25 +156,42 @@ export class AccountingController {
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="income-statement.csv"')
   @RequirePermission('accounting.read')
-  async exportIncomeStatementCsv(@Query() query: DateRangeQueryDto) {
-    return this.accountingExportService.exportIncomeStatementCsv(query.from, query.to);
+  async exportIncomeStatementCsv(@Query() query: AccountingDateRangeQueryDto) {
+    return this.accountingExportService.exportIncomeStatementCsv(
+      query.from,
+      query.to,
+    );
   }
 
   @Get('reports/income-statement/export.pdf')
   @Header('Content-Type', 'application/pdf')
   @Header('Content-Disposition', 'attachment; filename="income-statement.pdf"')
   @RequirePermission('accounting.read')
-  async exportIncomeStatementPdf(@Query() query: DateRangeQueryDto): Promise<StreamableFile> {
-    const buffer = await this.accountingExportService.exportIncomeStatementPdf(query.from, query.to);
+  async exportIncomeStatementPdf(
+    @Query() query: AccountingDateRangeQueryDto,
+  ): Promise<StreamableFile> {
+    const buffer = await this.accountingExportService.exportIncomeStatementPdf(
+      query.from,
+      query.to,
+    );
     return new StreamableFile(buffer);
   }
 
   @Get('reports/income-statement/export.xlsx')
-  @Header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  @Header(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  )
   @Header('Content-Disposition', 'attachment; filename="income-statement.xlsx"')
   @RequirePermission('accounting.read')
-  async exportIncomeStatementExcel(@Query() query: DateRangeQueryDto): Promise<StreamableFile> {
-    const buffer = await this.accountingExportService.exportIncomeStatementExcel(query.from, query.to);
+  async exportIncomeStatementExcel(
+    @Query() query: AccountingDateRangeQueryDto,
+  ): Promise<StreamableFile> {
+    const buffer =
+      await this.accountingExportService.exportIncomeStatementExcel(
+        query.from,
+        query.to,
+      );
     return new StreamableFile(buffer);
   }
 
@@ -160,17 +207,28 @@ export class AccountingController {
   @Header('Content-Type', 'application/pdf')
   @Header('Content-Disposition', 'attachment; filename="balance-sheet.pdf"')
   @RequirePermission('accounting.read')
-  async exportBalanceSheetPdf(@Query() query: AsOfQueryDto): Promise<StreamableFile> {
-    const buffer = await this.accountingExportService.exportBalanceSheetPdf(query.asOf);
+  async exportBalanceSheetPdf(
+    @Query() query: AsOfQueryDto,
+  ): Promise<StreamableFile> {
+    const buffer = await this.accountingExportService.exportBalanceSheetPdf(
+      query.asOf,
+    );
     return new StreamableFile(buffer);
   }
 
   @Get('reports/balance-sheet/export.xlsx')
-  @Header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  @Header(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  )
   @Header('Content-Disposition', 'attachment; filename="balance-sheet.xlsx"')
   @RequirePermission('accounting.read')
-  async exportBalanceSheetExcel(@Query() query: AsOfQueryDto): Promise<StreamableFile> {
-    const buffer = await this.accountingExportService.exportBalanceSheetExcel(query.asOf);
+  async exportBalanceSheetExcel(
+    @Query() query: AsOfQueryDto,
+  ): Promise<StreamableFile> {
+    const buffer = await this.accountingExportService.exportBalanceSheetExcel(
+      query.asOf,
+    );
     return new StreamableFile(buffer);
   }
 }

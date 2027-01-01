@@ -22,7 +22,9 @@ describe('Global ValidationPipe (integration)', () => {
   let token: string;
 
   beforeAll(async () => {
-    ctx = await setupTenantTestContext({ namePrefix: 'global_validation_pipe' });
+    ctx = await setupTenantTestContext({
+      namePrefix: 'global_validation_pipe',
+    });
     token = await signTestToken({
       sub: 'validation-pipe-spec-user',
       hospitalId: ctx.tenantId,
@@ -59,7 +61,7 @@ describe('Global ValidationPipe (integration)', () => {
   // (defense in depth, predates this pipe), so these two don't by themselves prove the pipe is
   // doing new work — the array-typed patientId case below does. Kept as basic wiring sanity: the
   // route responds the same way end to end with the pipe active.
-  it('rejects a negative price on UpdatePriceDto with 400', async () => {
+  it('rejects a negative price on UpdateLabTestPriceDto with 400', async () => {
     const response = await request(app.getHttpServer())
       .patch('/lab/tests/00000000-0000-0000-0000-000000000000/price')
       .set('Authorization', `Bearer ${token}`)

@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import {
   checkApiContract,
@@ -53,6 +53,11 @@ function main() {
       `OpenAPI document not found at ${specPath}. Run the api:openapi target first.`,
     );
   }
+  if (!existsSync(frontendRoot)) {
+    throw new Error(
+      `Frontend repository not found at ${frontendRoot}. The OpenAPI operation and field contract is a combined-workspace check: check out the frontend repository next to this one (or pass --frontend-root=...).`,
+    );
+  }
 
   const document = JSON.parse(
     readFileSync(specPath, 'utf8'),
@@ -78,7 +83,7 @@ function main() {
       );
     }
     console.error(
-      `Checked ${result.callsChecked} frontend API calls against ${result.operationsChecked} Swagger operations.`,
+      `Checked ${result.callsChecked} frontend API calls across ${result.servicesChecked} API services against ${result.operationsChecked} Swagger operations.`,
     );
     process.exit(1);
   }

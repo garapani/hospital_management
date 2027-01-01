@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { PermissionGuard, RequirePermission } from '@hospital/auth-guards';
 import { PaginationQueryDto } from '@hospital/pagination';
 import { InventoryCatalogService } from './inventory-catalog.service.js';
@@ -7,12 +16,14 @@ import { CreateInventoryItemSubCategoryDto } from './dto/create-inventory-item-s
 import { CreateInventoryItemDto } from './dto/create-inventory-item.dto.js';
 import { CreateInventoryVendorDto } from './dto/create-inventory-vendor.dto.js';
 import { UpdateInventoryItemDto } from './dto/update-inventory-item.dto.js';
-import { UpdatePriceDto } from './dto/update-price.dto.js';
+import { UpdateInventoryItemPriceDto } from './dto/update-price.dto.js';
 
 @Controller('inventory')
 @UseGuards(PermissionGuard)
 export class InventoryCatalogController {
-  constructor(private readonly inventoryCatalogService: InventoryCatalogService) {}
+  constructor(
+    private readonly inventoryCatalogService: InventoryCatalogService,
+  ) {}
 
   @Post('categories')
   @RequirePermission('inventory.catalog.manage')
@@ -38,7 +49,10 @@ export class InventoryCatalogController {
     @Param('categoryId') categoryId: string,
     @Query() query: PaginationQueryDto,
   ) {
-    return this.inventoryCatalogService.listSubCategoriesByCategory(categoryId, query);
+    return this.inventoryCatalogService.listSubCategoriesByCategory(
+      categoryId,
+      query,
+    );
   }
 
   @Post('items')
@@ -53,7 +67,10 @@ export class InventoryCatalogController {
     @Param('subCategoryId') subCategoryId: string,
     @Query() query: PaginationQueryDto,
   ) {
-    return this.inventoryCatalogService.listItemsBySubCategory(subCategoryId, query);
+    return this.inventoryCatalogService.listItemsBySubCategory(
+      subCategoryId,
+      query,
+    );
   }
 
   @Get('items/:id')
@@ -64,13 +81,19 @@ export class InventoryCatalogController {
 
   @Patch('items/:id/price')
   @RequirePermission('inventory.catalog.manage')
-  async updateItemSalePrice(@Param('id') id: string, @Body() dto: UpdatePriceDto) {
+  async updateItemSalePrice(
+    @Param('id') id: string,
+    @Body() dto: UpdateInventoryItemPriceDto,
+  ) {
     return this.inventoryCatalogService.updateItemSalePrice(id, dto.price);
   }
 
   @Patch('items/:id')
   @RequirePermission('inventory.catalog.manage')
-  async updateItem(@Param('id') id: string, @Body() dto: UpdateInventoryItemDto) {
+  async updateItem(
+    @Param('id') id: string,
+    @Body() dto: UpdateInventoryItemDto,
+  ) {
     return this.inventoryCatalogService.updateItem(id, dto);
   }
 

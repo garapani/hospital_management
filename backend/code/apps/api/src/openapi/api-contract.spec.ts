@@ -42,10 +42,53 @@ describe('OpenAPI frontend contract helpers', () => {
     ]);
   });
 
+  it('recognises ApiClientService injected under any property name, including line-broken calls', () => {
+    const result = scanFrontendApiSource(
+      [
+        'export class ThingApiService {',
+        '  private readonly api = inject(ApiClientService);',
+        '  private client: ApiClientService = inject(ApiClientService);',
+        '  list() {',
+        '    return this.api',
+        "      .get<Thing[]>('/things');",
+        '  }',
+        "  create(dto: Thing) { return this.client.post('/things', dto); }",
+        '  exportCsv() { return this.api.getBlob(`/things/${id}.csv`); }',
+        '}',
+      ].join('\n'),
+      'thing-api.service.ts',
+    );
+
+    expect(result.declaresApiClientProperty).toBe(true);
+    expect(result.apiClientProperties).toEqual(['api', 'client']);
+    expect(result.unresolvedCount).toBe(0);
+    expect(result.unrecognisedClientCalls).toEqual([]);
+    expect(result.calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+      'GET /things',
+      'POST /things',
+      'GET /things/{}.csv',
+    ]);
+  });
+
   it('counts non-literal path calls as unresolved instead of silently skipping them', () => {
     const result = scanFrontendApiSource(
       'return this.apiClient.get<Patient>(url);',
       'patients-api.service.ts',
+    );
+
+    expect(result.calls).toEqual([]);
+    expect(result.unresolvedCount).toBe(1);
+  });
+
+  it('counts non-literal paths through an aliased client property as unresolved', () => {
+    const result = scanFrontendApiSource(
+      [
+        'export class ThingApiService {',
+        '  private readonly api = inject(ApiClientService);',
+        '  detail(url: string) { return this.api.get<Thing>(url); }',
+        '}',
+      ].join('\n'),
+      'thing-api.service.ts',
     );
 
     expect(result.calls).toEqual([]);
@@ -111,5 +154,62 @@ describe('OpenAPI frontend contract helpers', () => {
         message: expect.stringContaining('non-literal path'),
       }),
     ]);
+  });
+
+  it('flags calls on an unrecognised property and services that never call the client', () => {
+    const result = checkApiContract(
+      [
+        {
+          sourceFile: 'thing-api.service.ts',
+          source: [
+            'export class ThingApiService {',
+            '  private readonly api = inject(ApiClientService);',
+            "  viaOtherClient() { return this.other.get('/things'); }",
+            '  neverCalls() { return this.api; }',
+            '}',
+          ].join('\n'),
+        },
+      ],
+      { paths: { '/api/things': { get: {} } } },
+    );
+
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          message: expect.stringContaining(
+            'this.other.get is not made through a recognised ApiClientService property',
+          ),
+        }),
+        expect.objectContaining({
+          message: expect.stringContaining('no literal API call'),
+        }),
+      ]),
+    );
+  });
+
+  it('flags a service that references ApiClientService without a recognisable injected property', () => {
+    const result = checkApiContract(
+      [
+        {
+          sourceFile: 'thing-api.service.ts',
+          source: [
+            'export class ThingApiService {',
+            "  run(client: ApiClientService) { return this.http.get('/things'); }",
+            '}',
+          ].join('\n'),
+        },
+      ],
+      { paths: { '/api/things': { get: {} } } },
+    );
+
+    expect(result.violations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          message: expect.stringContaining(
+            'no property holding it could be identified',
+          ),
+        }),
+      ]),
+    );
   });
 });
