@@ -1035,15 +1035,57 @@ inside the task.
   Acceptance: every top-level domain folder has a boundary tag or documented exclusion, lint has
   no boundary errors or hidden suppressions, and the standards table matches the config. This is
   a follow-up, not part of the 7.1 gate.
-- [ ] **7.8 Response DTO metadata coverage for the rest of the API.** Added 2026-12-31 from the
+  **Implementation (2027-01-02, pending critic audit):** commits `bab2df2` (fixtures through
+  platform helpers), `d2e8d2d` (pharmacy→billing), `e6973d1` (inventory→master-data), `f9552d3`
+  (lab→patients), `64dda2d` (all-domain boundary lint, Tech Lead approval recorded) and
+  `2423818` (DS §7/§23 + §160); CI run `53184303646` green (163 passed/1 skipped suites, 1397
+  passed/1 skipped tests; typecheck/lint 9 projects, format). The three production edges were
+  refactored with **no allow-list**: pharmacy walk-in charge capture is now a billing-owned
+  subscriber on `pharmacy_dispensings` (insert→capture, update→Reversed→void, caller
+  transaction/fail-loud, no `BillingModule` import from pharmacy); inventory's department check
+  is a tenant-scoped `departments` read with the same 404; lab's report-patient read is a
+  tenant-scoped projection with the same `isActive`/`deletedAt` filters and 404 message.
+  All 26 remaining domain folders are tagged (37 domain element types covering all 35 folders),
+  `common`/`openapi`/`outbox` and top-level `src/*.ts` are `scope:platform`, and `src/assets/`
+  is the only documented non-code exclusion. The allow-list plus 10 path-scoped cross-module
+  integration specs match the standards table; no new suppressions (181 pre-existing warnings).
+  Enforcement probes confirmed the removed edges now fail. Targeted tests: 5 suites/55 tests
+  and 33 suites/292 tests in refactored fixture domains green; local full suite had 3
+  shared-DB/parallel-load failures that passed focused and in CI. Follow-ups: inventory/lab
+  direct reads must be revisited if departments/patients change shape; the
+  clinical-vitals→patients spec-only allow-list entry remains; no migration/RBAC/permission/DTO/
+  OpenAPI/frontend changes. Critic audit in progress.
+- [x] **7.8 Response DTO metadata coverage for the rest of the API.** **Resolved (2027-01-02):** Added 2026-12-31 from the
   7.5 coverage report. As of the 7.10 implementation (2027-01-01) the checker scans all 41
   frontend API services (362 literal calls; 634 request fields across 137 requests) and checks 34
-  responses / 548 response fields; 305 typed frontend responses still have no Swagger response
-  schema. Add explicit response DTOs and
+  responses / 548 response fields; 305 typed frontend responses had no Swagger response schema
+  (all resolved by the implementation below). Add explicit response DTOs and
   `@ApiOkResponse`/`@ApiCreatedResponse` metadata domain by domain, re-running
   `api:openapi-contract` and tracking the checked/missing counts here. Acceptance: every typed
   frontend response either has a non-empty response schema checked by the field contract or is
   documented as an exception, and the checker stays field-level and green.
+  **Implementation:** commits `de70f6a` (47 new response DTO files, 278 classes, metadata on
+  47 controllers covering all 304 unique operations / 305 typed calls), `16d784a` (checker fails
+  on missing or empty typed response schemas, with unit tests and integration pins), `ecd0683`
+  (DS §159 and Module-Reference), and `59efd83` (nullable flags + §159 correction). Coverage:
+  305 → 0 typed responses without a schema; checked responses 34 → 336; response fields
+  548 → 4194; schemas 203 → 481; requests 634/137 and calls 362/41 unchanged; 0 exceptions and
+  0 missing/empty schemas. All 4194 frontend fields are present in the schemas, 0 schema-only
+  fields, and no sensitive server-only columns were exposed. Metadata-only: no runtime
+  serialization, validation, permission, tenant or controller behavior changes. After an
+  initial critic FAIL on nullability (B1), `59efd83` added `nullable: true` to 444 unique fields
+  across 41 new DTO files (6 had no nullable frontend fields); required flags/types/field names
+  unchanged; strict-null re-audit found 0 mismatches in the new DTO schemas (the 1052 vs 1050
+  field count is the duplicate `GET /audit` call; 444 annotations expand through class reuse).
+  CI runs `53173852166` and `53179571572` green; full CI 163 passed/1 skipped suites, 1397
+  passed/1 skipped tests. **Critic audit PASS** on re-audit (no blockers). Documented
+  limitations/follow-ups: the checker compares field names only (not primitive types,
+  nullability, or frontend-optional → schema-required); 3 `void`-typed calls
+  (`PATCH /notifications/:id/read`, `POST /notifications/mark-all-read`,
+  `DELETE /accounts/:id/roles/:accountRoleId`) have real non-empty route schemas but contribute
+  0 field-checked fields; pre-existing DTO gaps remain (4 required mismatches in
+  `PatientConsentResponseDto`; 57 schema-nullable/frontend-non-null fields in patient/GST-history
+  DTOs); adding a nullability guard is a future hardening option.
 - [x] **7.9 Alerting rules for API health, database, outbox, and backups.** **Resolved (2027-01-01):** Added 2026-12-31 from
   7.4: `deploy/` has Prometheus scrape configuration plus Grafana dashboards/provisioning but no
   alert rules. Add and verify alert rules (API liveness/readiness failure, database unavailable,
