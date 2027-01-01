@@ -6,7 +6,7 @@ export class CreateDoctorSchedulesAndLeaves3000000000010 implements MigrationInt
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
       CREATE TABLE doctor_schedules (
-        id uuid DEFAULT uuid_generate_v4() NOT NULL,
+        id uuid DEFAULT gen_random_uuid() NOT NULL,
         "doctorId" uuid NOT NULL,
         "dayOfWeek" smallint NOT NULL,
         "startTime" character varying(5) NOT NULL,
@@ -27,7 +27,7 @@ export class CreateDoctorSchedulesAndLeaves3000000000010 implements MigrationInt
 
     await queryRunner.query(`
       CREATE TABLE doctor_leaves (
-        id uuid DEFAULT uuid_generate_v4() NOT NULL,
+        id uuid DEFAULT gen_random_uuid() NOT NULL,
         "doctorId" uuid NOT NULL,
         "leaveDate" date NOT NULL,
         "startTime" character varying(5),

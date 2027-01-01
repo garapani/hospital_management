@@ -11,11 +11,11 @@ import { Tenant } from '../tenants/entities/tenant.entity.js';
  * per-schema operation.
  *
  * Purged tenants (status='purged', see migration 0056) are tombstone rows: purgeTenant() drops
- * their schema/role but keeps the registry row to block hospitalId reuse. Without a guard here,
- * createTenantMigrationDataSource's `-c search_path=<schema>,public` falls through to `public`
- * for a tombstone (the schema no longer exists), so TypeORM would create its migrations tracking
- * table in `public` and replay every tenant migration against it until one fails on a table that
- * doesn't exist there. Active/suspended/archived tenants all keep their schema and data (see
+ * their schema/role but keeps the registry row to block hospitalId reuse. The migration
+ * DataSource now sets `search_path` to the tenant schema only (no `public` fallback), so a
+ * missing/dropped schema fails loudly instead of creating the tenant baseline in `public`.
+ * The guards below still skip tombstones and missing schemas cleanly and avoid opening a
+ * DataSource for them. Active/suspended/archived tenants all keep their schema and data (see
  * Tenant.archivedAt / Tenant.purgedAt doc comments) and so still receive pending migrations.
  *
  * Guarded three ways, because status='purged' is not the only way a schema can go missing and a

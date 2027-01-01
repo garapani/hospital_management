@@ -15,6 +15,13 @@ import { TENANT_MIGRATIONS } from './migrations/index.js';
  * specific schema hasn't seen yet. Safe to interpolate unquoted: `schemaName` is always
  * `tenant_<id>` where `<id>` was already validated against `/^[a-z0-9_]+$/` by the caller.
  *
+ * `public` is deliberately NOT in this search_path. If a tenant schema is dropped concurrently
+ * after the caller's existence check, an unqualified `CREATE TABLE` must fail loudly instead of
+ * falling through into `public` and recreating the entire tenant baseline there (the race that
+ * made the public-schema purity guard flaky under the parallel suite). The only tenant migration
+ * that used a public-schema extension function (0105/0106 `uuid_generate_v4()` from pgcrypto) now
+ * uses the built-in `gen_random_uuid()`.
+ *
  * @param migrations Defaults to the full `TENANT_MIGRATIONS` list. The migrate-tenants-backfill
  * gate spec overrides this with a truncated prefix to provision a schema stuck at an older
  * migration point, then runs the real `runTenantMigrations()` against it.
@@ -34,7 +41,7 @@ export function createTenantMigrationDataSource(
     synchronize: false,
     extra: {
       connectionTimeoutMillis: 5000,
-      options: `-c search_path=${schemaName},public`,
+      options: `-c search_path=${schemaName}`,
     },
   });
 }

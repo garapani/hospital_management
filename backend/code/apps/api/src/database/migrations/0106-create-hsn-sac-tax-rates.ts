@@ -6,7 +6,7 @@ export class CreateHsnSacTaxRates3000000000011 implements MigrationInterface {
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
       CREATE TABLE "hsn_sac_tax_rates" (
-        "id" uuid NOT NULL DEFAULT uuid_generate_v4(),
+        "id" uuid NOT NULL DEFAULT gen_random_uuid(),
         "code" character varying(20) NOT NULL,
         "description" character varying(255) NOT NULL,
         "ratePercent" numeric(5,2) NOT NULL DEFAULT 0,
