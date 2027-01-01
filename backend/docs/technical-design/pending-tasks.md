@@ -1022,7 +1022,7 @@ inside the task.
   without Tech Lead sign-off. Also record the Tech Lead's risk acceptance and a remediation date
   for running the EOL/CVE-affected image as a time-boxed interim, and note the dappros mirror's
   provenance trust.
-- [ ] **7.7 Module-boundary coverage for untagged domains.** Added 2026-12-31 from the 7.1 lint
+- [x] **7.7 Module-boundary coverage for untagged domains.** **Resolved (2027-01-02):** Added 2026-12-31 from the 7.1 lint
   adjudication: `eslint.config.mjs` tags only 11 domains, so lab, radiology, pharmacy, inventory
   and 23 other top-level `apps/api/src` folders are outside `boundaries/*` enforcement despite
   Development-Standards §23 saying the four were tagged. Measuring the four missing tags plus
@@ -1035,7 +1035,7 @@ inside the task.
   Acceptance: every top-level domain folder has a boundary tag or documented exclusion, lint has
   no boundary errors or hidden suppressions, and the standards table matches the config. This is
   a follow-up, not part of the 7.1 gate.
-  **Implementation (2027-01-02, pending critic audit):** commits `bab2df2` (fixtures through
+  **Implementation:** commits `bab2df2` (fixtures through
   platform helpers), `d2e8d2d` (pharmacy→billing), `e6973d1` (inventory→master-data), `f9552d3`
   (lab→patients), `64dda2d` (all-domain boundary lint, Tech Lead approval recorded) and
   `2423818` (DS §7/§23 + §160); CI run `53184303646` green (163 passed/1 skipped suites, 1397
@@ -1046,7 +1046,9 @@ inside the task.
   is a tenant-scoped `departments` read with the same 404; lab's report-patient read is a
   tenant-scoped projection with the same `isActive`/`deletedAt` filters and 404 message.
   All 26 remaining domain folders are tagged (37 domain element types covering all 35 folders),
-  `common`/`openapi`/`outbox` and top-level `src/*.ts` are `scope:platform`, and `src/assets/`
+  `common`/`openapi`/`outbox` are `scope:platform`; the five top-level `src/*.ts` files are
+  classified through `boundaries/files` (`scope:platform-root`, plus
+  `scope:cross-module-spec-root` for `catalog-pricing.integration-spec.ts`), and `src/assets/`
   is the only documented non-code exclusion. The allow-list plus 10 path-scoped cross-module
   integration specs match the standards table; no new suppressions (181 pre-existing warnings).
   Enforcement probes confirmed the removed edges now fail. Targeted tests: 5 suites/55 tests
@@ -1054,7 +1056,17 @@ inside the task.
   shared-DB/parallel-load failures that passed focused and in CI. Follow-ups: inventory/lab
   direct reads must be revisited if departments/patients change shape; the
   clinical-vitals→patients spec-only allow-list entry remains; no migration/RBAC/permission/DTO/
-  OpenAPI/frontend changes. Critic audit in progress.
+  OpenAPI/frontend changes. **Re-audit remediation:** the first independent audit found the
+  three clinical tags mapped to non-existent `src/clinical-*/**` patterns; commits `9d596d3`
+  (explicit `src/clinical/<subdomain>/**` mapping + 7-test config-coverage spec), `eacb90f`
+  (FEFO stock locks before the walk-in insert), `0af73d5` (paid-conflict rollback, department
+  404 and patient 404 tests), and `659afbc` (DS §7/§23/§160 corrections) fixed it. CI run
+  `53194285754` green (164 passed/1 skipped suites, 1409 passed/1 skipped tests). Re-audit
+  verified 770 TS files, 0 unclassified (clinical 14/11/9 = 34), a non-vacuous config spec
+  (reverting the mapping fails 4/7 tests), top-level file enforcement, and the plugin warning
+  gone. **Critic audit PASS** (no blockers). One non-blocking stale count (36 vs 34 clinical
+  files, from two temporary probe files) was corrected in DS and the spec comment after the
+  audit.
 - [x] **7.8 Response DTO metadata coverage for the rest of the API.** **Resolved (2027-01-02):** Added 2026-12-31 from the
   7.5 coverage report. As of the 7.10 implementation (2027-01-01) the checker scans all 41
   frontend API services (362 literal calls; 634 request fields across 137 requests) and checks 34

@@ -8,7 +8,7 @@ import * as path from 'node:path';
  * Lint itself can only fail on files it classifies. Two coverage holes were previously silent:
  * a tag whose element pattern pointed at a folder that does not exist (the clinical-* tags were
  * derived from their suffix as `src/clinical-encounters/**` instead of
- * `src/clinical/encounters/**`, leaving 36 TS files unclassified — Phase 7.7 re-audit B1), and
+ * `src/clinical/encounters/**`, leaving 34 TS files unclassified — Phase 7.7 re-audit B1), and
  * top-level `src/*.ts` files, which match no folder element and were therefore skipped. This
  * spec reads the real ESLint config (via the ESLint API in a child Node process — Jest's VM
  * cannot load the ESM config directly) and asserts every domain folder has a matching

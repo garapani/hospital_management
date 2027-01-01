@@ -1090,8 +1090,9 @@ verification.
 **Re-audit correction (2027-01-02):** the first 7.7 commit generated the three clinical element
 patterns from their tag suffix (`src/clinical-encounters/**`, `src/clinical-triage/**`,
 `src/clinical-vitals/**`), which do not match the real `src/clinical/{encounters,triage,vitals}`
-folders — the 36 clinical TS files remained unclassified and therefore unenforced (the same class
-of blind spot this section's original note was about). Fixed with explicit
+folders — the 34 clinical TS files (14 encounters, 11 triage, 9 vitals; the earlier count of 36
+included two temporary probe files) remained unclassified and therefore unenforced (the same
+class of blind spot this section's original note was about). Fixed with explicit
 `src/clinical/<subdomain>/**` patterns for the existing `domain:clinical-*` tags, a
 `boundaries/files` classification for the five top-level `src/*.ts` files, and
 `src/testing/module-boundaries-config.spec.ts` (a regression check that fails if any domain
