@@ -5663,3 +5663,142 @@ a restored scratch database and probing both endpoints; Runbook §5 records the 
 Both probes are public and `@SkipThrottle()`: keep liveness dependency-free and remember readiness
 runs one DB query per unauthenticated request — expose it only to the load balancer/probe network
 and apply ingress rate limiting if that network is not trusted.
+
+## 149. GST rate governance: platform-global effective-dated catalog, tenant overrides, and explicit date precedence (Phase 8.1)
+
+The Tech Lead decision (pending-tasks Phase 8) is a platform-global HSN/SAC catalog editable by
+Super Admin, optional per-tenant overrides, effective-dated versions with history, and invoice
+lines keeping their tax snapshots. The prior tenant-scoped `hsn_sac_tax_rates` table (migration
+0106) was the starting point; its rows are migrated into tenant overrides, not promoted to global.
+
+**Data model.**
+
+- Public schema (platform-global, migration `0108-create-platform-hsn-sac-catalog`):
+  `hsn_sac_catalog` (code/description/category/isActive), `hsn_sac_rate_versions`
+  (`catalogId`, `ratePercent`, `effectiveFrom` date; unique `(catalogId, effectiveFrom)`), and
+  `hsn_sac_rate_audit_log` (append-only platform audit trail for catalog/version changes).
+  `GRANT SELECT` on catalog + versions is given to `PUBLIC` because effective-rate resolution
+  runs inside the tenant-role transaction (`SET LOCAL ROLE tenant_x`, search_path
+  `tenant_x, public`); the audit log is not readable by tenants and nothing is writable by them.
+  The global catalog starts empty — seeding it with statutory/illustrative rates would be an
+  invented product decision.
+- Tenant schema (migration `0109-create-hsn-sac-overrides`): `hsn_sac_rate_overrides`
+  (code/description/category/isActive, unique code) and `hsn_sac_rate_override_versions`
+  (`overrideId`, `ratePercent`, `effectiveFrom` date; unique `(overrideId, effectiveFrom)`).
+  Overrides are per-tenant schema data, never a shared table, so one tenant's rate cannot leak
+  to another. An override is optional and may target a code that has no global entry (legacy
+  tenant rates are not required to exist globally).
+
+**Effective-date precedence (the one resolver).** `resolveEffectiveGstRate(manager, code, date)`
+in `billing/gst-rate-resolver.util.ts` is the single implementation:
+
+1. tenant override — an **active** override entry whose version with the greatest
+   `effectiveFrom <= date` exists (tenant schema);
+2. platform-global catalog — an **active** global entry whose version with the greatest
+   `effectiveFrom <= date` exists (`public.hsn_sac_catalog` / `public.hsn_sac_rate_versions`);
+3. no catalog match → `null` (manual invoice lookup keeps its old `0` fallback; item 8.2 layers
+   per-item HSN/SAC auto-capture and the `defaultTaxPercent` fallback on the same resolver).
+
+`effectiveFrom` is inclusive: a version applies on its own date and every later date until the
+next version's effective date (no `effectiveTo`; history is ordered rows). An override whose
+versions all start after the invoice date does **not** shadow the global rate for that earlier
+date; a deactivated/inactive override entry (or inactive global entry) is ignored and resolution
+falls through to the next layer. "Today" is the Indian business date (`todayInIndia()` with
+`Asia/Kolkata`), not the server's UTC/local date — `effectiveFrom` date-only columns go through
+`dateOnlyTransformer` so node-postgres's local-midnight `Date` cannot shift a day backwards.
+`InvoicesService.resolveHsnSacTaxRatePercent()` now calls the resolver for the invoice's creation
+date (manual-line lookup); existing invoices keep their per-line `taxPercent` snapshots untouched.
+
+**Editability / history.** Versions whose `effectiveFrom` is before today are immutable history
+(editing returns 409; a change is a new version from today forward). Versions effective today or
+later are editable (rate and/or effective date, unique per parent, date cannot move into the
+past). New versions must be effective today or later and duplicate effective dates return 409.
+Creating a catalog entry (or legacy-style override) may supply a past initial `effectiveFrom`
+to establish a baseline. Global catalog metadata (description/category/isActive) is editable any
+time. There is no delete/cancel endpoint — deactivation is the isActive flag, and a future version
+is corrected by editing it. `HsnSacCatalogService` locks the catalog row and
+`HsnSacTaxRatesService` locks the override row (`pessimistic_write`) inside the transaction while
+adding/editing versions.
+
+**Permissions / RBAC.** New permissions in `seed-rbac-catalog.ts`:
+
+- `billing.gst-catalog.manage` — platform-global catalog/version writes **and** the global history
+  + audit trail; mapped to **Super Admin only** (hospital admins deliberately never hold it).
+- `billing.gst-override.manage` — tenant override writes, version routes and override
+  history/audit trail; mapped to **Hospital Admin and Super Admin only**. Counter staff holding
+  only `billing.manage` can no longer change tenant rates (the old endpoints were under
+  `billing.manage`); reads (`GET /billing/hsn-sac-rates`, `/resolve`) still use `billing.read`.
+
+The legacy routes keep their existing request/response shape for the current frontend (rebuild is
+item 8.7), adding optional `effectiveFrom` on create/update. Legacy `POST/PATCH
+/billing/hsn-sac-rates` now operate on the tenant override layer: an omitted `effectiveFrom`
+defaults to today; a legacy PATCH with a rate change updates/creates today's version (without
+touching a scheduled future version), so same-day corrections work. The flat list shows the rate
+currently effective today, or the latest scheduled version when none is effective yet.
+
+Endpoints added:
+
+- `/platform/gst/hsn-sac-catalog` — `GET` (billing.read; optional `effectiveOn`), `POST`
+  (create entry + first version), `PATCH /:id` (metadata/active flag), `GET /:id/history`
+  (versions + audit trail), `POST /:id/versions`, `PATCH /:id/versions/:versionId`.
+- `/billing/hsn-sac-rates` — `GET` (flat override list), `POST`, `PATCH /:id` (legacy-compatible
+  override management), `GET /resolve?code=&effectiveOn=`, `GET /:id/history`,
+  `POST /:id/versions`, `PATCH /:id/versions/:versionId`.
+
+All new DTOs carry `@ApiProperty`, one class per file; new route responses use
+`@ApiOkResponse`/`@ApiCreatedResponse`. UUID path params use `ParseUUIDPipe`.
+
+**Audit.** Global catalog/version mutations write an `hsn_sac_rate_audit_log` row in the same
+transaction (`action` = `catalog.create` / `catalog.update` / `version.create` /
+`version.update`, `actorAccountId`, `correlationId`, before/after snapshots; `occurredAt` uses
+`clock_timestamp()` so rows in one transaction order deterministically). The generic tenant outbox
+`AuditSubscriber` cannot write public-schema rows (its publisher explicitly skips non-tenant
+schemas), so these entities are `@AuditExcludeEntity()` and audited explicitly. Tenant override
+entries/versions are also `@AuditExcludeEntity()` and write explicit tenant `audit_records` rows
+in the same transaction (`.tableName = 'hsn_sac_rate_overrides'` or
+`'hsn_sac_rate_override_versions'`, `recordId` = the changed row id, standard
+`{field, before, after}` diff via `buildAuditDiff`, actor from `TenantContextService`), so the
+trail is immediately visible through `/billing/hsn-sac-rates/:id/history` and the existing audit
+search instead of waiting for the outbox dispatcher. History endpoints read newest-first.
+
+**Migration / backfill / rollback (docs + drills).**
+
+- Rollout: run platform `api:migrate` (0108 creates the public tables) **before** deploying code
+  that resolves rates; then `api:migrate-tenants` (0109 applies to every live tenant schema). New
+  tenants get 0109 from `TenantProvisioningService`. Order matters: old code never reads the new
+  tables, and new code requires both. Roll back code only while the deployed schema matches;
+  otherwise fix forward.
+- Backfill: 0109 renames the legacy table to `hsn_sac_tax_rates_legacy` (rows untouched, including
+  soft-deleted ones) and copies every non-deleted legacy row into one override entry + one
+  version effective from `1970-01-01` (the legacy model had no date; the epoch preserves existing
+  resolution for every lookup). Codes are trimmed/uppercased; legacy soft-deleted rows are
+  intentionally not migrated but remain in the safety copy. Existing tenant rates are **not**
+  promoted to the global catalog — one hospital's rate must never silently become another
+  hospital's tax rate; the global catalog starts empty and Super Admin manages it via the API.
+- Tenant rollback (`undoLastMigration()` after 0109 is current head): drops
+  `hsn_sac_rate_override_versions` and `hsn_sac_rate_overrides` (losing overrides/versions created
+  since the migration), then renames `hsn_sac_tax_rates_legacy` back to `hsn_sac_tax_rates` with
+  its pre-migration rows intact. A full rollback through 0106 also drops the legacy table and
+  loses 0105–0109 table rows (backup/PITR only); pre-existing tables such as `patients` survive.
+- Platform rollback: 0108 `down()` drops `hsn_sac_rate_audit_log`, `hsn_sac_rate_versions`,
+  `hsn_sac_catalog` (global catalog + versions + audit history lost; take a `pg_dump` first).
+- Drills (all green in Phase 8.1): `migrations-0108-platform-gst-catalog.integration-spec.ts`
+  (scratch-schema up/down/re-apply, constraints and PUBLIC SELECT grants);
+  `migrations-0105-0107-rollback.integration-spec.ts` (0109 → 0107 → 0106 → 0105 rollback, legacy
+  row preserved on 0109 rollback, re-apply, data-loss limit);
+  `migrate-tenants-backfill.integration-spec.ts` (behind-head 0104→head plus 0109 legacy→override
+  backfill, soft-deleted exclusion, legacy retention, idempotent second pass);
+  `tenant-provisioning.service.integration-spec.ts` (fresh tables/constraints/indexes, tenant-role
+  read/write, and PUBLIC SELECT but no audit-log access).
+- Demo seed: `ensureDemoHsnSacRates` now creates demo tenant overrides (effective today) instead
+  of legacy rows; per-code idempotency preserved.
+
+**Coverage / leaving out.** `gst-rate-governance.integration-spec.ts` covers date boundaries,
+future-version scheduling, editability/immutability, inactive entries, override precedence and
+deactivation, cross-tenant isolation, legacy flat shape, and both audit trails;
+`gst-rate-governance.controller.integration-spec.ts` covers RBAC (Super Admin vs Hospital Admin /
+billing staff), endpoint permissions, and HTTP tenant isolation; `gst-date.util.spec.ts` pins the
+IST business-date boundary. Deliberately not in 8.1: the Super Admin/tenant UI (8.7), per-item
+HSN/SAC codes and `defaultTaxPercent` fallback in auto-capture (8.2), GST outward-supply reporting
+exports (8.3), version deletion/cancellation, and promotion of legacy tenant rates into the
+global catalog.
