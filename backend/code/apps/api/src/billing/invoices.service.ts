@@ -1,4 +1,10 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { EntityManager, In } from 'typeorm';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
 import { TenantContextService } from '@hospital/tenant-context';
@@ -11,8 +17,15 @@ import { Return } from './entities/return.entity.js';
 import { roundMoney } from './money.util.js';
 import { splitGstTax } from './gst-tax-split.util.js';
 import { todayInIndia } from './gst-date.util.js';
-import { normalizeHsnSacCode, resolveEffectiveGstRate } from './gst-rate-resolver.util.js';
-import { paginate, PaginatedResponseDto, PaginationQueryDto } from '@hospital/pagination';
+import {
+  normalizeHsnSacCode,
+  resolveEffectiveGstRate,
+} from './gst-rate-resolver.util.js';
+import {
+  paginate,
+  PaginatedResponseDto,
+  PaginationQueryDto,
+} from '@hospital/pagination';
 import { withAdvisoryLock } from '../database/advisory-lock.util.js';
 import { AccountingService } from '../accounting/accounting.service.js';
 import { LEDGER_ACCOUNT_IDS } from '../accounting/ledger-account-codes.js';
@@ -95,9 +108,18 @@ export class InvoicesService {
     return this.tenantContext.getAccountId() ?? (fallback as string);
   }
 
-  private static readonly PAYMENT_MODES = ['Cash', 'Card', 'UPI', 'Cheque', 'Deposit', 'Insurance'] as const;
+  private static readonly PAYMENT_MODES = [
+    'Cash',
+    'Card',
+    'UPI',
+    'Cheque',
+    'Deposit',
+    'Insurance',
+  ] as const;
 
-  private async generateInvoiceNumber(manager: EntityManager): Promise<{ invoiceNumber: number; financialYear: string }> {
+  private async generateInvoiceNumber(
+    manager: EntityManager,
+  ): Promise<{ invoiceNumber: number; financialYear: string }> {
     const startYear = getFinancialYearStart(new Date());
     const result = await manager.query(
       `
@@ -109,46 +131,68 @@ export class InvoicesService {
       `,
       ['INV', startYear],
     );
-    return { invoiceNumber: result[0].lastSequence as number, financialYear: formatFinancialYear(startYear) };
+    return {
+      invoiceNumber: result[0].lastSequence as number,
+      financialYear: formatFinancialYear(startYear),
+    };
   }
 
   async create(
     input: CreateInvoiceInput,
-  ): Promise<Invoice & { items: InvoiceItem[]; payments: Payment[]; returns: Return[] }> {
+  ): Promise<
+    Invoice & { items: InvoiceItem[]; payments: Payment[]; returns: Return[] }
+  > {
     if (input.sourceAppointmentId && input.sourceAdmissionId) {
       throw new BadRequestException(
         'An invoice can have at most one source: sourceAppointmentId or sourceAdmissionId, not both',
       );
     }
     if (!input.items || input.items.length === 0) {
-      throw new BadRequestException('An invoice must include at least one item');
+      throw new BadRequestException(
+        'An invoice must include at least one item',
+      );
     }
 
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const patient = await manager.getRepository(Patient).findOne({ where: { id: input.patientId } });
+      const patient = await manager
+        .getRepository(Patient)
+        .findOne({ where: { id: input.patientId } });
       if (!patient) {
         throw new NotFoundException(`Patient ${input.patientId} not found`);
       }
 
       for (const item of input.items) {
         if (item.unitPrice < 0) {
-          throw new BadRequestException(`Item "${item.description}" has a negative unitPrice`);
+          throw new BadRequestException(
+            `Item "${item.description}" has a negative unitPrice`,
+          );
         }
         if (item.quantity !== undefined && item.quantity <= 0) {
-          throw new BadRequestException(`Item "${item.description}" must have a positive quantity`);
+          throw new BadRequestException(
+            `Item "${item.description}" must have a positive quantity`,
+          );
         }
         const lineGross = item.unitPrice * (item.quantity ?? 1);
         if ((item.discountAmount ?? 0) > lineGross) {
-          throw new BadRequestException(`Item "${item.description}" has a discountAmount exceeding its line subtotal`);
+          throw new BadRequestException(
+            `Item "${item.description}" has a discountAmount exceeding its line subtotal`,
+          );
         }
       }
 
-      const { invoiceNumber, financialYear } = await this.generateInvoiceNumber(manager);
+      const { invoiceNumber, financialYear } =
+        await this.generateInvoiceNumber(manager);
       // One place-of-supply per invoice, not per line: every line on this invoice is for the same
       // patient, so they share the same inter-state determination (see isInterStateSupply's doc
       // comment for what "unknown" defaults to).
-      const isInterState = await this.isInterStateSupply(manager, input.patientId);
-      const subsidyPercent = await this.resolveActiveSsuSubsidyPercent(manager, input.patientId);
+      const isInterState = await this.isInterStateSupply(
+        manager,
+        input.patientId,
+      );
+      const subsidyPercent = await this.resolveActiveSsuSubsidyPercent(
+        manager,
+        input.patientId,
+      );
 
       let subtotal = 0;
       let discountAmount = 0;
@@ -162,7 +206,10 @@ export class InvoicesService {
           const lineSubtotal = roundMoney(item.unitPrice * quantity);
           const manualDiscount = roundMoney(item.discountAmount ?? 0);
           const netAfterManual = roundMoney(lineSubtotal - manualDiscount);
-          const ssuDiscount = subsidyPercent > 0 ? roundMoney(netAfterManual * (subsidyPercent / 100)) : 0;
+          const ssuDiscount =
+            subsidyPercent > 0
+              ? roundMoney(netAfterManual * (subsidyPercent / 100))
+              : 0;
           const lineDiscount = roundMoney(manualDiscount + ssuDiscount);
           const lineTaxable = roundMoney(lineSubtotal - lineDiscount);
           const normalizedHsnSacCode = item.hsnSacCode
@@ -172,10 +219,16 @@ export class InvoicesService {
             item.taxPercent !== undefined && item.taxPercent !== null
               ? item.taxPercent
               : normalizedHsnSacCode
-                ? await this.resolveHsnSacTaxRatePercent(manager, normalizedHsnSacCode)
+                ? await this.resolveHsnSacTaxRatePercent(
+                    manager,
+                    normalizedHsnSacCode,
+                  )
                 : 0;
           const lineTax = roundMoney(lineTaxable * (taxPercent / 100));
-          const { cgstAmount, sgstAmount, igstAmount } = splitGstTax(lineTax, isInterState);
+          const { cgstAmount, sgstAmount, igstAmount } = splitGstTax(
+            lineTax,
+            isInterState,
+          );
           const lineTotal = roundMoney(lineTaxable + lineTax);
 
           subtotal = roundMoney(subtotal + lineSubtotal);
@@ -223,7 +276,9 @@ export class InvoicesService {
 
       const itemRepository = manager.getRepository(InvoiceItem);
       const items = await itemRepository.save(
-        itemsToInsert.map((item) => itemRepository.create({ ...item, invoiceId: invoice.id })),
+        itemsToInsert.map((item) =>
+          itemRepository.create({ ...item, invoiceId: invoice.id }),
+        ),
       );
 
       return { ...invoice, items, payments: [], returns: [] };
@@ -236,14 +291,22 @@ export class InvoicesService {
    * completed). Runs captureChargeForOrderItem in its own transaction, so a re-run is safe to
    * repeat; idempotency (already-charged) still applies.
    */
-  async reRunChargeCapture(orderItemId: string): Promise<{ captured: boolean; reason?: string }> {
+  async reRunChargeCapture(
+    orderItemId: string,
+  ): Promise<{ captured: boolean; reason?: string }> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const rows: { id: string; "orderId": string; itemType: string; itemDescription: string; status: string; "completedBy": string | null }[] =
-        await manager.query(
-          `SELECT id, "orderId", "itemType", "itemDescription", status, "completedBy"
+      const rows: {
+        id: string;
+        orderId: string;
+        itemType: string;
+        itemDescription: string;
+        status: string;
+        completedBy: string | null;
+      }[] = await manager.query(
+        `SELECT id, "orderId", "itemType", "itemDescription", status, "completedBy"
            FROM order_items WHERE id = $1`,
-          [orderItemId],
-        );
+        [orderItemId],
+      );
       if (rows.length === 0) {
         throw new NotFoundException(`Order item ${orderItemId} not found`);
       }
@@ -280,11 +343,18 @@ export class InvoicesService {
    */
   async captureChargeForOrderItem(
     manager: EntityManager,
-    orderItem: { id: string; orderId: string; itemType: string; itemDescription: string; completedBy?: string },
+    orderItem: {
+      id: string;
+      orderId: string;
+      itemType: string;
+      itemDescription: string;
+      completedBy?: string;
+    },
   ): Promise<{ captured: boolean; reason?: string }> {
-    const orderRows = await manager.query(`SELECT "patientId" FROM orders WHERE id = $1`, [
-      orderItem.orderId,
-    ]);
+    const orderRows = await manager.query(
+      `SELECT "patientId" FROM orders WHERE id = $1`,
+      [orderItem.orderId],
+    );
     if (orderRows.length === 0) {
       return { captured: false, reason: 'order-not-found' };
     }
@@ -347,7 +417,10 @@ export class InvoicesService {
         hsnSacCode = rows[0].hsnSacCode ?? null;
       }
     } else {
-      return { captured: false, reason: `unsupported itemType ${orderItem.itemType}` };
+      return {
+        captured: false,
+        reason: `unsupported itemType ${orderItem.itemType}`,
+      };
     }
 
     if (price === null) {
@@ -396,7 +469,9 @@ export class InvoicesService {
       // Unreachable in practice — dispensingId is a freshly generated uuid every call — but a
       // walk-in sale must never leave stock uncharged, so this can't silently no-op like the
       // best-effort order-routed path does for the same condition.
-      throw new ConflictException(`Dispensing ${input.dispensingId} already has a captured charge`);
+      throw new ConflictException(
+        `Dispensing ${input.dispensingId} already has a captured charge`,
+      );
     }
 
     const rows = await manager.query(
@@ -404,7 +479,9 @@ export class InvoicesService {
       [input.inventoryItemId],
     );
     if (rows.length === 0) {
-      throw new NotFoundException(`Inventory item ${input.inventoryItemId} not found`);
+      throw new NotFoundException(
+        `Inventory item ${input.inventoryItemId} not found`,
+      );
     }
     const price = rows[0].salePrice === null ? null : Number(rows[0].salePrice);
     if (price === null) {
@@ -436,7 +513,10 @@ export class InvoicesService {
    * invoice just to undo one line. Scoped narrowly: only ever called for a line this same service
    * created via captureChargeForWalkInPharmacySale, found by the same sourceOrderItemId key.
    */
-  async voidWalkInPharmacySaleCharge(manager: EntityManager, dispensingId: string): Promise<void> {
+  async voidWalkInPharmacySaleCharge(
+    manager: EntityManager,
+    dispensingId: string,
+  ): Promise<void> {
     const invoiceItem = await manager.getRepository(InvoiceItem).findOne({
       where: { sourceOrderItemId: dispensingId },
     });
@@ -450,7 +530,9 @@ export class InvoicesService {
       lock: { mode: 'pessimistic_write' },
     });
     if (!invoice) {
-      throw new Error(`Invariant violation: invoice ${invoiceItem.invoiceId} for invoice item ${invoiceItem.id} not found`);
+      throw new Error(
+        `Invariant violation: invoice ${invoiceItem.invoiceId} for invoice item ${invoiceItem.id} not found`,
+      );
     }
     if (invoice.paidAmount > 0) {
       throw new ConflictException(
@@ -460,15 +542,24 @@ export class InvoicesService {
 
     await manager.getRepository(InvoiceItem).delete({ id: invoiceItem.id });
 
-    const lineSubtotal = roundMoney(invoiceItem.unitPrice * invoiceItem.quantity);
+    const lineSubtotal = roundMoney(
+      invoiceItem.unitPrice * invoiceItem.quantity,
+    );
     const lineTaxable = roundMoney(lineSubtotal - invoiceItem.discountAmount);
     invoice.subtotal = roundMoney(invoice.subtotal - lineSubtotal);
-    invoice.discountAmount = roundMoney(invoice.discountAmount - invoiceItem.discountAmount);
+    invoice.discountAmount = roundMoney(
+      invoice.discountAmount - invoiceItem.discountAmount,
+    );
     invoice.taxableAmount = roundMoney(invoice.taxableAmount - lineTaxable);
     invoice.taxAmount = roundMoney(
-      invoice.taxAmount - (invoiceItem.cgstAmount + invoiceItem.sgstAmount + invoiceItem.igstAmount),
+      invoice.taxAmount -
+        (invoiceItem.cgstAmount +
+          invoiceItem.sgstAmount +
+          invoiceItem.igstAmount),
     );
-    invoice.totalAmount = roundMoney(invoice.subtotal - invoice.discountAmount + invoice.taxAmount);
+    invoice.totalAmount = roundMoney(
+      invoice.subtotal - invoice.discountAmount + invoice.taxAmount,
+    );
     await invoiceRepository.save(invoice);
 
     // Distinct sourceType/sourceId from the original charge-capture journal (which was keyed
@@ -479,21 +570,41 @@ export class InvoicesService {
     // ('InvoiceCancellation', 'Return'). Skip zero-amount lines (e.g. 100% SSU subsidy).
     if (invoiceItem.totalAmount > 0) {
       const voidTax = roundMoney(
-        invoiceItem.cgstAmount + invoiceItem.sgstAmount + invoiceItem.igstAmount,
+        invoiceItem.cgstAmount +
+          invoiceItem.sgstAmount +
+          invoiceItem.igstAmount,
       );
       const voidRevenue = roundMoney(invoiceItem.totalAmount - voidTax);
-      const splitGst = voidTax > 0 && (await this.hasGstLiabilityAccount(manager));
+      const splitGst =
+        voidTax > 0 && (await this.hasGstLiabilityAccount(manager));
       const lines = splitGst
         ? [
             ...(voidRevenue > 0
-              ? [{ accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, debit: voidRevenue }]
+              ? [
+                  {
+                    accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE,
+                    debit: voidRevenue,
+                  },
+                ]
               : []),
-            { accountId: LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY, debit: voidTax },
-            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: invoiceItem.totalAmount },
+            {
+              accountId: LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY,
+              debit: voidTax,
+            },
+            {
+              accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE,
+              credit: invoiceItem.totalAmount,
+            },
           ]
         : [
-            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, debit: invoiceItem.totalAmount },
-            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: invoiceItem.totalAmount },
+            {
+              accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE,
+              debit: invoiceItem.totalAmount,
+            },
+            {
+              accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE,
+              credit: invoiceItem.totalAmount,
+            },
           ];
       await this.accountingService.postAutoJournal(manager, {
         sourceType: 'WalkInSaleVoid',
@@ -542,7 +653,10 @@ export class InvoicesService {
     // protect an already-existing invoice's row against a concurrent payment/return/cancel.
     const invoiceRepository = manager.getRepository(Invoice);
     const openInvoice = await invoiceRepository.findOne({
-      where: { patientId: input.patientId, status: In(['Unpaid', 'PartiallyPaid']) },
+      where: {
+        patientId: input.patientId,
+        status: In(['Unpaid', 'PartiallyPaid']),
+      },
       order: { createdAt: 'DESC' },
       lock: { mode: 'pessimistic_write' },
     });
@@ -563,8 +677,14 @@ export class InvoicesService {
     const unitPrice = roundMoney(input.priceRaw);
     const quantity = input.quantity ?? 1;
     const lineSubtotal = roundMoney(unitPrice * quantity);
-    const subsidyPercent = await this.resolveActiveSsuSubsidyPercent(manager, input.patientId);
-    const lineDiscount = subsidyPercent > 0 ? roundMoney(lineSubtotal * (subsidyPercent / 100)) : 0;
+    const subsidyPercent = await this.resolveActiveSsuSubsidyPercent(
+      manager,
+      input.patientId,
+    );
+    const lineDiscount =
+      subsidyPercent > 0
+        ? roundMoney(lineSubtotal * (subsidyPercent / 100))
+        : 0;
     const lineTaxable = roundMoney(lineSubtotal - lineDiscount);
 
     // Phase 8.2: the line's tax is resolved for the invoice date from the item's per-item HSN/SAC
@@ -586,7 +706,10 @@ export class InvoicesService {
       input.hsnSacCode,
     );
     const lineTax = roundMoney((lineTaxable * taxPercent) / 100);
-    const { cgstAmount, sgstAmount, igstAmount } = splitGstTax(lineTax, invoice.isInterStateSupply);
+    const { cgstAmount, sgstAmount, igstAmount } = splitGstTax(
+      lineTax,
+      invoice.isInterStateSupply,
+    );
     const lineTotal = roundMoney(lineTaxable + lineTax);
 
     const invoiceItem = await manager.getRepository(InvoiceItem).save(
@@ -612,7 +735,9 @@ export class InvoicesService {
     // subsidy discount, so taxableAmount tracks (subtotal - discountAmount) accurately.
     invoice.taxableAmount = roundMoney(invoice.taxableAmount + lineTaxable);
     invoice.taxAmount = roundMoney(invoice.taxAmount + lineTax);
-    invoice.totalAmount = roundMoney(invoice.subtotal - invoice.discountAmount + invoice.taxAmount);
+    invoice.totalAmount = roundMoney(
+      invoice.subtotal - invoice.discountAmount + invoice.taxAmount,
+    );
     invoice.status =
       invoice.paidAmount >= invoice.totalAmount
         ? 'Paid'
@@ -638,18 +763,36 @@ export class InvoicesService {
     // GST-liability model is net-new accounting work, not this fix).
     if (lineTotal > 0) {
       try {
-        const splitGst = lineTax > 0 && (await this.hasGstLiabilityAccount(manager));
+        const splitGst =
+          lineTax > 0 && (await this.hasGstLiabilityAccount(manager));
         const lines = splitGst
           ? [
-              { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, debit: lineTotal },
+              {
+                accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE,
+                debit: lineTotal,
+              },
               ...(lineTaxable > 0
-                ? [{ accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, credit: lineTaxable }]
+                ? [
+                    {
+                      accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE,
+                      credit: lineTaxable,
+                    },
+                  ]
                 : []),
-              { accountId: LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY, credit: lineTax },
+              {
+                accountId: LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY,
+                credit: lineTax,
+              },
             ]
           : [
-              { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, debit: lineTotal },
-              { accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, credit: lineTotal },
+              {
+                accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE,
+                debit: lineTotal,
+              },
+              {
+                accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE,
+                credit: lineTotal,
+              },
             ];
         await this.accountingService.postAutoJournal(manager, {
           sourceType: 'InvoiceItem',
@@ -689,41 +832,59 @@ export class InvoicesService {
   ): Promise<{ hsnSacCode: string | null; taxPercent: number }> {
     const code = normalizeHsnSacCode(rawHsnSacCode ?? '');
     if (code) {
-      const resolved = await resolveEffectiveGstRate(manager, code, invoiceDate);
+      const resolved = await resolveEffectiveGstRate(
+        manager,
+        code,
+        invoiceDate,
+      );
       if (resolved) {
         return { hsnSacCode: code, taxPercent: resolved.ratePercent };
       }
     }
+    const defaultTaxPercent = await this.getDefaultTaxPercent(manager);
+    return {
+      hsnSacCode: code || null,
+      taxPercent: defaultTaxPercent,
+    };
+  }
+
+  /** The tenant's configured fallback GST rate (billing_settings.defaultTaxPercent, else 0). */
+  private async getDefaultTaxPercent(manager: EntityManager): Promise<number> {
     const settingsRows = await manager.query(
       `SELECT "defaultTaxPercent" FROM billing_settings WHERE id = 'default'`,
     );
     const rawDefault =
       settingsRows.length > 0 ? Number(settingsRows[0].defaultTaxPercent) : 0;
-    return {
-      hsnSacCode: code || null,
-      taxPercent: Number.isFinite(rawDefault) ? rawDefault : 0,
-    };
+    return Number.isFinite(rawDefault) ? rawDefault : 0;
   }
 
   /**
    * Resolves the HSN/SAC GST rate effective on the invoice date through the governance
    * precedence: active tenant override effective for the date → active platform-global catalog
-   * rate effective for the date → no catalog match (returns 0, preserving the manual-invoice
-   * default; item 8.2 layers per-item auto-capture and the `defaultTaxPercent` fallback on top).
+   * rate effective for the date → billing_settings.defaultTaxPercent fallback when the code has
+   * no effective catalog rate (Tech Lead decision 2027-01-01: manual and auto-captured lines use
+   * the same fallback). A manual line without any code still has no catalog lookup and keeps 0
+   * unless the user supplies an explicit taxPercent.
    */
   private async resolveHsnSacTaxRatePercent(
     manager: EntityManager,
     code: string,
   ): Promise<number> {
-    const resolved = await resolveEffectiveGstRate(manager, code, todayInIndia());
-    return resolved ? resolved.ratePercent : 0;
+    const resolved = await resolveEffectiveGstRate(
+      manager,
+      code,
+      todayInIndia(),
+    );
+    return resolved ? resolved.ratePercent : this.getDefaultTaxPercent(manager);
   }
 
   /**
    * Checks whether the GST Output Tax Liability system account is present in the current tenant
    * schema so older un-reseeded test schemas fall back gracefully to rolling tax into revenue.
    */
-  private async hasGstLiabilityAccount(manager: EntityManager): Promise<boolean> {
+  private async hasGstLiabilityAccount(
+    manager: EntityManager,
+  ): Promise<boolean> {
     const rows: unknown[] = await manager.query(
       `SELECT 1 FROM ledger_accounts WHERE id = $1 LIMIT 1`,
       [LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY],
@@ -767,7 +928,10 @@ export class InvoicesService {
    * whenever either side is unknown — a hospital or patient without a state code on file is
    * unpriced-tax territory the same way an item with no price is unpriced, not a reason to guess.
    */
-  private async isInterStateSupply(manager: EntityManager, patientId: string): Promise<boolean> {
+  private async isInterStateSupply(
+    manager: EntityManager,
+    patientId: string,
+  ): Promise<boolean> {
     const settingsRows: { stateCode: string | null }[] = await manager.query(
       `SELECT "stateCode" FROM billing_settings WHERE id = 'default'`,
     );
@@ -802,12 +966,14 @@ export class InvoicesService {
     isInterStateSupply: boolean,
     completedBy?: string,
   ): Promise<Invoice> {
-    const { invoiceNumber, financialYear } = await this.generateInvoiceNumber(manager);
+    const { invoiceNumber, financialYear } =
+      await this.generateInvoiceNumber(manager);
     // createdBy must never be null: it is a NOT NULL uuid column, and a failed INSERT inside the
     // completing workflow's transaction would roll the whole thing back. The authenticated
     // principal wins; the completing actor (order item completedBy) is the fallback for
     // non-HTTP callers that set one.
-    const createdBy = this.tenantContext.getAccountId() ?? completedBy ?? ('' as string);
+    const createdBy =
+      this.tenantContext.getAccountId() ?? completedBy ?? ('' as string);
     return manager.getRepository(Invoice).save(
       manager.getRepository(Invoice).create({
         patientId,
@@ -826,8 +992,15 @@ export class InvoicesService {
     );
   }
 
-  async findOne(id: string): Promise<Invoice & { items: InvoiceItem[]; payments: Payment[]; returns: Return[] }> {    return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const invoice = await manager.getRepository(Invoice).findOne({ where: { id } });
+  async findOne(
+    id: string,
+  ): Promise<
+    Invoice & { items: InvoiceItem[]; payments: Payment[]; returns: Return[] }
+  > {
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const invoice = await manager
+        .getRepository(Invoice)
+        .findOne({ where: { id } });
       if (!invoice) {
         throw new NotFoundException(`Invoice ${id} not found`);
       }
@@ -847,12 +1020,16 @@ export class InvoicesService {
     });
   }
 
-  async list(query: PaginationQueryDto & { patientId?: string }): Promise<PaginatedResponseDto<Invoice>> {
+  async list(
+    query: PaginationQueryDto & { patientId?: string },
+  ): Promise<PaginatedResponseDto<Invoice>> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       const qb = manager.getRepository(Invoice).createQueryBuilder('invoice');
-      
+
       if (query.patientId) {
-        qb.andWhere('invoice.patientId = :patientId', { patientId: query.patientId });
+        qb.andWhere('invoice.patientId = :patientId', {
+          patientId: query.patientId,
+        });
       }
 
       qb.orderBy('invoice.createdAt', 'DESC');
@@ -863,7 +1040,10 @@ export class InvoicesService {
   async cancel(id: string): Promise<Invoice> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       const repository = manager.getRepository(Invoice);
-      const invoice = await repository.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      const invoice = await repository.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!invoice) {
         throw new NotFoundException(`Invoice ${id} not found`);
       }
@@ -871,10 +1051,14 @@ export class InvoicesService {
         throw new ConflictException(`Invoice ${id} is already cancelled`);
       }
       if (invoice.status === 'Paid') {
-        throw new ConflictException(`Invoice ${id} is already paid and cannot be cancelled`);
+        throw new ConflictException(
+          `Invoice ${id} is already paid and cannot be cancelled`,
+        );
       }
       if (invoice.paidAmount > 0) {
-        throw new ConflictException(`Invoice ${id} cannot be cancelled because it has recorded payments`);
+        throw new ConflictException(
+          `Invoice ${id} cannot be cancelled because it has recorded payments`,
+        );
       }
       invoice.status = 'Cancelled';
       const cancelled = await repository.save(invoice);
@@ -900,18 +1084,36 @@ export class InvoicesService {
       const capturedTax = roundMoney(Number(capturedRows[0].tax));
       if (capturedAmount > 0) {
         const capturedRevenue = roundMoney(capturedAmount - capturedTax);
-        const splitGst = capturedTax > 0 && (await this.hasGstLiabilityAccount(manager));
+        const splitGst =
+          capturedTax > 0 && (await this.hasGstLiabilityAccount(manager));
         const lines = splitGst
           ? [
               ...(capturedRevenue > 0
-                ? [{ accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, debit: capturedRevenue }]
+                ? [
+                    {
+                      accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE,
+                      debit: capturedRevenue,
+                    },
+                  ]
                 : []),
-              { accountId: LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY, debit: capturedTax },
-              { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: capturedAmount },
+              {
+                accountId: LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY,
+                debit: capturedTax,
+              },
+              {
+                accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE,
+                credit: capturedAmount,
+              },
             ]
           : [
-              { accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE, debit: capturedAmount },
-              { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: capturedAmount },
+              {
+                accountId: LEDGER_ACCOUNT_IDS.PATIENT_SERVICE_REVENUE,
+                debit: capturedAmount,
+              },
+              {
+                accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE,
+                credit: capturedAmount,
+              },
             ];
         await this.accountingService.postAutoJournal(manager, {
           sourceType: 'InvoiceCancellation',
@@ -926,43 +1128,70 @@ export class InvoicesService {
     });
   }
 
-  async recordPayment(invoiceId: string, input: RecordPaymentInput): Promise<Payment> {
-    if (!InvoicesService.PAYMENT_MODES.includes(input.paymentMode as (typeof InvoicesService.PAYMENT_MODES)[number])) {
-      throw new BadRequestException(`Unsupported paymentMode: ${input.paymentMode}`);
+  async recordPayment(
+    invoiceId: string,
+    input: RecordPaymentInput,
+  ): Promise<Payment> {
+    if (
+      !InvoicesService.PAYMENT_MODES.includes(
+        input.paymentMode as (typeof InvoicesService.PAYMENT_MODES)[number],
+      )
+    ) {
+      throw new BadRequestException(
+        `Unsupported paymentMode: ${input.paymentMode}`,
+      );
     }
     if (input.amount <= 0) {
       throw new BadRequestException('Payment amount must be greater than zero');
     }
     if (input.paymentMode === 'Deposit' && !input.sourceDepositId) {
-      throw new BadRequestException('sourceDepositId is required when paymentMode is Deposit');
+      throw new BadRequestException(
+        'sourceDepositId is required when paymentMode is Deposit',
+      );
     }
 
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       const invoiceRepository = manager.getRepository(Invoice);
-      const invoice = await invoiceRepository.findOne({ where: { id: invoiceId }, lock: { mode: 'pessimistic_write' } });
+      const invoice = await invoiceRepository.findOne({
+        where: { id: invoiceId },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!invoice) {
         throw new NotFoundException(`Invoice ${invoiceId} not found`);
       }
       if (invoice.status === 'Cancelled') {
-        throw new ConflictException(`Invoice ${invoiceId} is cancelled and cannot accept payments`);
+        throw new ConflictException(
+          `Invoice ${invoiceId} is cancelled and cannot accept payments`,
+        );
       }
 
       const outstanding = roundMoney(invoice.totalAmount - invoice.paidAmount);
       if (input.amount > outstanding) {
-        throw new BadRequestException(`Payment amount ${input.amount} exceeds outstanding balance ${outstanding}`);
+        throw new BadRequestException(
+          `Payment amount ${input.amount} exceeds outstanding balance ${outstanding}`,
+        );
       }
 
       if (input.paymentMode === 'Deposit') {
         const depositRepository = manager.getRepository(Deposit);
-        const deposit = await depositRepository.findOne({ where: { id: input.sourceDepositId }, lock: { mode: 'pessimistic_write' } });
+        const deposit = await depositRepository.findOne({
+          where: { id: input.sourceDepositId },
+          lock: { mode: 'pessimistic_write' },
+        });
         if (!deposit) {
-          throw new NotFoundException(`Deposit ${input.sourceDepositId} not found`);
+          throw new NotFoundException(
+            `Deposit ${input.sourceDepositId} not found`,
+          );
         }
         if (deposit.patientId !== invoice.patientId) {
-          throw new BadRequestException(`Deposit ${input.sourceDepositId} does not belong to patient ${invoice.patientId}`);
+          throw new BadRequestException(
+            `Deposit ${input.sourceDepositId} does not belong to patient ${invoice.patientId}`,
+          );
         }
         if (input.amount > deposit.balance) {
-          throw new ConflictException(`Deposit ${input.sourceDepositId} has insufficient balance for this payment`);
+          throw new ConflictException(
+            `Deposit ${input.sourceDepositId} has insufficient balance for this payment`,
+          );
         }
         deposit.balance = roundMoney(deposit.balance - input.amount);
         await depositRepository.save(deposit);
@@ -974,7 +1203,10 @@ export class InvoicesService {
           invoiceId,
           amount: input.amount,
           paymentMode: input.paymentMode,
-          sourceDepositId: input.paymentMode === 'Deposit' ? (input.sourceDepositId as string) : null,
+          sourceDepositId:
+            input.paymentMode === 'Deposit'
+              ? (input.sourceDepositId as string)
+              : null,
           transactionReference: input.transactionReference ?? null,
           bankName: input.bankName ?? null,
           receivedBy: this.resolveActor(input.receivedBy),
@@ -982,7 +1214,8 @@ export class InvoicesService {
       );
 
       invoice.paidAmount = roundMoney(invoice.paidAmount + input.amount);
-      invoice.status = invoice.paidAmount >= invoice.totalAmount ? 'Paid' : 'PartiallyPaid';
+      invoice.status =
+        invoice.paidAmount >= invoice.totalAmount ? 'Paid' : 'PartiallyPaid';
       await invoiceRepository.save(invoice);
 
       // Cash/bank (or the deposit liability, for a Deposit-sourced payment) settles what the
@@ -1003,7 +1236,10 @@ export class InvoicesService {
                 : LEDGER_ACCOUNT_IDS.CASH_AND_BANK,
             debit: input.amount,
           },
-          { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: input.amount },
+          {
+            accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE,
+            credit: input.amount,
+          },
         ],
       });
 
@@ -1011,14 +1247,20 @@ export class InvoicesService {
     });
   }
 
-  async createReturn(invoiceId: string, input: CreateReturnInput): Promise<Return> {
+  async createReturn(
+    invoiceId: string,
+    input: CreateReturnInput,
+  ): Promise<Return> {
     if (!Number.isFinite(input.amount) || input.amount <= 0) {
       throw new BadRequestException('Return amount must be a positive number');
     }
 
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       const invoiceRepository = manager.getRepository(Invoice);
-      const invoice = await invoiceRepository.findOne({ where: { id: invoiceId }, lock: { mode: 'pessimistic_write' } });
+      const invoice = await invoiceRepository.findOne({
+        where: { id: invoiceId },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!invoice) {
         throw new NotFoundException(`Invoice ${invoiceId} not found`);
       }
@@ -1028,7 +1270,9 @@ export class InvoicesService {
         );
       }
       if (input.amount > invoice.paidAmount) {
-        throw new BadRequestException(`Return amount ${input.amount} exceeds invoice paidAmount ${invoice.paidAmount}`);
+        throw new BadRequestException(
+          `Return amount ${input.amount} exceeds invoice paidAmount ${invoice.paidAmount}`,
+        );
       }
 
       const returnRepository = manager.getRepository(Return);
@@ -1052,31 +1296,52 @@ export class InvoicesService {
       // invoice-level split is what keeps tax reporting honest.
       const totalBefore = invoice.totalAmount;
       const taxShare =
-        totalBefore > 0 ? roundMoney((invoice.taxAmount * input.amount) / totalBefore) : 0;
+        totalBefore > 0
+          ? roundMoney((invoice.taxAmount * input.amount) / totalBefore)
+          : 0;
       const taxableShare = roundMoney(input.amount - taxShare);
       invoice.subtotal = roundMoney(invoice.subtotal - taxableShare);
       invoice.taxableAmount = roundMoney(invoice.taxableAmount - taxableShare);
       invoice.taxAmount = roundMoney(invoice.taxAmount - taxShare);
       invoice.totalAmount = roundMoney(invoice.totalAmount - input.amount);
       invoice.paidAmount = roundMoney(invoice.paidAmount - input.amount);
-      invoice.status = invoice.paidAmount >= invoice.totalAmount ? 'Paid' : 'PartiallyPaid';
+      invoice.status =
+        invoice.paidAmount >= invoice.totalAmount ? 'Paid' : 'PartiallyPaid';
       await invoiceRepository.save(invoice);
 
       // Contra-revenue entry: reverses the amount originally recognized at charge-capture against
       // Patient AR (splitting GST Output Tax Liability out when present). Fails loud, same as
       // recordPayment above.
-      const splitGst = taxShare > 0 && (await this.hasGstLiabilityAccount(manager));
+      const splitGst =
+        taxShare > 0 && (await this.hasGstLiabilityAccount(manager));
       const lines = splitGst
         ? [
             ...(taxableShare > 0
-              ? [{ accountId: LEDGER_ACCOUNT_IDS.SALES_RETURNS, debit: taxableShare }]
+              ? [
+                  {
+                    accountId: LEDGER_ACCOUNT_IDS.SALES_RETURNS,
+                    debit: taxableShare,
+                  },
+                ]
               : []),
-            { accountId: LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY, debit: taxShare },
-            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: input.amount },
+            {
+              accountId: LEDGER_ACCOUNT_IDS.GST_OUTPUT_TAX_LIABILITY,
+              debit: taxShare,
+            },
+            {
+              accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE,
+              credit: input.amount,
+            },
           ]
         : [
-            { accountId: LEDGER_ACCOUNT_IDS.SALES_RETURNS, debit: input.amount },
-            { accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE, credit: input.amount },
+            {
+              accountId: LEDGER_ACCOUNT_IDS.SALES_RETURNS,
+              debit: input.amount,
+            },
+            {
+              accountId: LEDGER_ACCOUNT_IDS.PATIENT_ACCOUNTS_RECEIVABLE,
+              credit: input.amount,
+            },
           ];
       await this.accountingService.postAutoJournal(manager, {
         sourceType: 'Return',

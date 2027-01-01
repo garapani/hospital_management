@@ -43,14 +43,17 @@ describe('InvoicesService (integration)', () => {
        WHERE "catalogId" IN (SELECT id FROM public.hsn_sac_catalog WHERE code LIKE $1)`,
       [`${GST_CODE_PREFIX}%`],
     );
-    await ctx.dataSource.query(`DELETE FROM public.hsn_sac_catalog WHERE code LIKE $1`, [
-      `${GST_CODE_PREFIX}%`,
-    ]);
+    await ctx.dataSource.query(
+      `DELETE FROM public.hsn_sac_catalog WHERE code LIKE $1`,
+      [`${GST_CODE_PREFIX}%`],
+    );
   }
 
   function addDays(date: string, days: number): string {
     const [year, month, day] = date.split('-').map(Number);
-    return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+    return new Date(Date.UTC(year, month - 1, day + days))
+      .toISOString()
+      .slice(0, 10);
   }
 
   beforeAll(async () => {
@@ -82,7 +85,10 @@ describe('InvoicesService (integration)', () => {
       accountingService,
     );
     billingSettingsService = new BillingSettingsService(ctx.tenantConnection);
-    hsnSacCatalogService = new HsnSacCatalogService(ctx.dataSource, ctx.tenantContext);
+    hsnSacCatalogService = new HsnSacCatalogService(
+      ctx.dataSource,
+      ctx.tenantContext,
+    );
     hsnSacTaxRatesService = new HsnSacTaxRatesService(
       ctx.tenantConnection,
       ctx.tenantContext,
@@ -226,7 +232,13 @@ describe('InvoicesService (integration)', () => {
         invoicesService.create({
           patientId: patient.id,
           createdBy: STAFF_ID,
-          items: [{ description: 'Diagnostic panel', unitPrice: 100, hsnSacCode: code }],
+          items: [
+            {
+              description: 'Diagnostic panel',
+              unitPrice: 100,
+              hsnSacCode: code,
+            },
+          ],
         }),
       );
 
@@ -241,7 +253,7 @@ describe('InvoicesService (integration)', () => {
       expect(resolved).toMatchObject({ ratePercent: 5, source: 'tenant' });
     });
 
-    it('keeps an explicit taxPercent authoritative and keeps the legacy 0 fallback when no catalog rate is effective', async () => {
+    it('keeps an explicit taxPercent authoritative and falls back to defaultTaxPercent when no catalog rate is effective', async () => {
       const explicitCode = `${GST_CODE_PREFIX}-EXPLICIT`;
       await ctx.inTenant(() =>
         hsnSacCatalogService.createEntry({
@@ -264,6 +276,13 @@ describe('InvoicesService (integration)', () => {
       );
       const unknownCode = `${GST_CODE_PREFIX}-UNKNOWN`;
       const patient = await makePatient(ctx, '5550000203');
+      const priorDefault = await ctx.inTenant(async () => {
+        const existing = await billingSettingsService.get();
+        return Number(existing?.defaultTaxPercent ?? 0);
+      });
+      await ctx.inTenant(() =>
+        billingSettingsService.update({ defaultTaxPercent: 18 }),
+      );
 
       const invoice = await ctx.inTenant(() =>
         invoicesService.create({
@@ -290,14 +309,23 @@ describe('InvoicesService (integration)', () => {
         }),
       );
 
-      const explicitLine = invoice.items.find((item) => item.description === 'Explicit tax line')!;
+      const explicitLine = invoice.items.find(
+        (item) => item.description === 'Explicit tax line',
+      )!;
       expect(explicitLine.taxPercent).toBe(7);
-      const futureLine = invoice.items.find((item) => item.description === 'Future rate line')!;
-      expect(futureLine.taxPercent).toBe(0);
+      const futureLine = invoice.items.find(
+        (item) => item.description === 'Future rate line',
+      )!;
+      expect(futureLine.taxPercent).toBe(18);
       expect(futureLine.hsnSacCode).toBe(futureCode);
-      const unknownLine = invoice.items.find((item) => item.description === 'Unknown code line')!;
-      expect(unknownLine.taxPercent).toBe(0);
+      const unknownLine = invoice.items.find(
+        (item) => item.description === 'Unknown code line',
+      )!;
+      expect(unknownLine.taxPercent).toBe(18);
       expect(unknownLine.hsnSacCode).toBe(unknownCode);
+      await ctx.inTenant(() =>
+        billingSettingsService.update({ defaultTaxPercent: priorDefault }),
+      );
     });
 
     it('keeps historical invoice line tax snapshots unchanged when the catalog rate changes', async () => {
@@ -316,7 +344,13 @@ describe('InvoicesService (integration)', () => {
         invoicesService.create({
           patientId: firstPatient.id,
           createdBy: STAFF_ID,
-          items: [{ description: 'Snapshot service', unitPrice: 100, hsnSacCode: code }],
+          items: [
+            {
+              description: 'Snapshot service',
+              unitPrice: 100,
+              hsnSacCode: code,
+            },
+          ],
         }),
       );
       expect(firstInvoice.items[0].taxPercent).toBe(10);
@@ -333,12 +367,20 @@ describe('InvoicesService (integration)', () => {
         invoicesService.create({
           patientId: secondPatient.id,
           createdBy: STAFF_ID,
-          items: [{ description: 'Snapshot service', unitPrice: 100, hsnSacCode: code }],
+          items: [
+            {
+              description: 'Snapshot service',
+              unitPrice: 100,
+              hsnSacCode: code,
+            },
+          ],
         }),
       );
       expect(secondInvoice.items[0].taxPercent).toBe(18);
 
-      const reloaded = await ctx.inTenant(() => invoicesService.findOne(firstInvoice.id));
+      const reloaded = await ctx.inTenant(() =>
+        invoicesService.findOne(firstInvoice.id),
+      );
       expect(reloaded.items[0].hsnSacCode).toBe(code);
       expect(reloaded.items[0].taxPercent).toBe(10);
       expect(reloaded.items[0].cgstAmount).toBe(5);
