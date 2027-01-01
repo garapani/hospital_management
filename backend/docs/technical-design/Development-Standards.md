@@ -5487,9 +5487,11 @@ UI, `api:openapi` (writes the ignored `backend/code/swagger.json`), and the cont
 the UI and check on the same builder avoids the common drift where a hand-maintained `swagger.json`
 is "the contract" while the served document has changed. `api:openapi-contract` depends on
 `api:openapi`, then scans every `*-api.service.ts` under the sibling `frontend/` workspace for
-literal `this.apiClient.<method>('...')` calls. `getBlob` maps to `GET`; template placeholders
-and Express path placeholders normalize to the same shape; the `/api` global prefix is stripped
-because `API_BASE_URL` adds it on the frontend. Non-literal path arguments count as unresolved
+literal calls made through any property holding `ApiClientService` (`this.apiClient.*`,
+`this.api.*`, or any other name declared via `inject(ApiClientService)` / a typed constructor
+property — see §157). `getBlob` maps to `GET`; template placeholders and Express path
+placeholders normalize to the same shape; the `/api` global prefix is stripped because
+`API_BASE_URL` adds it on the frontend. Non-literal path arguments count as unresolved
 violations instead of being silently skipped, so a new indirect wrapper cannot bypass the check.
 
 **Field-level hardening (Phase 7.5, 2026-12-31).** All request DTOs now carry explicit
@@ -5503,18 +5505,21 @@ operation's request/response schema. It fails when a frontend field is missing/r
 Swagger schema, when a required Swagger field is missing from the frontend type, and when any
 component schema has empty `properties` (an explicit schema-coverage guard). Negative cases are
 pinned in `api-contract-fields.spec.ts` (missing/renamed fields in both directions, required
-fields, nested/array fields, empty schemas). At the recorded run the live check covered 346
-request fields across 72 requests and 191 response fields across 8 responses. **Coverage
-caveat:** the scanners only recognize `this.apiClient.*` today; 15 of the 39 frontend API
-services inject the same client as `this.api` (124 calls) and are outside both checks — a
-temporary generalized-matcher probe surfaced 31 request-field mismatches there. Tracked as
-pending-tasks 7.10; the 200-call/39-service, 72-request and 346-field numbers describe the 24
-services the scanner actually recognizes. Responses are only
+fields, nested/array fields, empty schemas). The Phase 7.5 recorded run covered 346 request
+fields across 72 requests and 191 response fields across 8 responses for the then-24 recognised
+services. **Phase 7.10 (2027-01-01) closed the coverage caveat** that only `this.apiClient.*`
+was scanned: both scanners now discover `ApiClientService` properties dynamically (any property
+name, `inject(...)` or typed constructor parameter), so all 41 frontend API services / 362
+literal calls are covered; at the 7.10 run the live check covered 634 request fields across 137
+requests, 548 response fields across 34 responses, and rejected 36 real mismatches (see §157
+for the guards, the fixes, and the DTO schema-name collision rule). Responses are only
 field-checked where Swagger has a response schema: all 179 typed frontend responses initially had
 none, so the patients slice (Patient, nested address/kin, paginated list, consents, portal-invite)
 now carries explicit response DTO metadata (`patients/dto/patient-response.dto.ts` plus
-`@ApiOkResponse`/`@ApiCreatedResponse` on `patients.controller.ts`), and the remaining 171 typed
-responses are tracked as pending-tasks 7.8. The check is a combined-workspace check: the contract
+`@ApiOkResponse`/`@ApiCreatedResponse` on `patients.controller.ts`), and the remaining typed
+responses are tracked as pending-tasks 7.8 (305 at the 7.10 run; the rise from 175 is the 16
+previously-unscanned `this.api` services becoming visible, not a new regression). The check is a
+combined-workspace check: the contract
 integration spec now throws (not skips) when the sibling `frontend/` checkout is absent, and the
 root backend CI workflow checks out the public frontend repo at `frontend/` before running tests.
 The frontend and backend repos must be pushed together for CI to see matching types. The check
@@ -6114,13 +6119,14 @@ requires `billing.read`; `PATCH /billing/settings` remains `master-data.manage`.
 edits the global catalog only; tenant overrides remain Hospital Admin's. Route and menu behavior
 is pinned by `app.routes.spec.ts`, `app-shell.spec.ts`, and `billing-settings.spec.ts`.
 
-**Contract-checker blind spot:** both OpenAPI scanners still recognize only `this.apiClient.*`.
-As of 8.7, 16 of the 40 frontend `*-api.service.ts` files (136 calls — including all new
-platform-gst, billing-settings, and inventory calls) use `this.api.*` and are not scanned. The
-8.7 critic manually verified the new routes and DTO fields against Swagger and found no current
-mismatch, but a path/field drift in those services would not be caught by CI. This is tracked as
-pending-tasks 7.10; a green `api:openapi-contract` is not proof of coverage for `this.api`
-services. (175 typed frontend responses still lack Swagger response schemas — 7.8.)
+**Contract-checker blind spot (resolved by pending-tasks 7.10, 2027-01-01):** as of 8.7 both
+OpenAPI scanners recognized only `this.apiClient.*`, and 16 of the 40 frontend
+`*-api.service.ts` files (136 same-line calls — including all new platform-gst,
+billing-settings, and inventory calls) used `this.api.*` and were not scanned; the 8.7 critic
+verified the new routes/DTO fields manually. Phase 7.10 generalized both scanners to discover
+`ApiClientService` by injection and added structural coverage guards, so all 41 frontend API
+services (362 literal calls, including line-broken calls) are now checked in CI — see §157.
+(Typed frontend responses still lacking Swagger response schemas: 305 at the 7.10 run — 7.8.)
 
 ## 156. DPDP retention configuration is an admin setting with dry-run flagging only; named breach contacts are stored per role (Phase 8.6)
 
@@ -6204,3 +6210,63 @@ records, an execution/enforcement job, statutory-duration defaults, per-patient
 erasure/anonymisation, and the 8.8 frontend configuration screens. Retention remains a documented
 tenant admin setting; nothing in this round acts on flagged candidates beyond returning them and
 recording the audit flag.
+
+## 157. Contract scanners discover `ApiClientService` by injection, and Swagger DTO class names must be unique per domain (Phase 7.10)
+
+Both OpenAPI scanners (`api-contract.ts` for operations/paths, `api-contract-fields.ts` for
+request/response fields) now resolve the properties holding `ApiClientService` instead of
+hard-coding `apiClient` (`findApiClientPropertyNames` + `resolveApiClientPropertyNames`):
+`field = inject(ApiClientService)` under any name (`api`, `apiClient`, `client`, ...), typed
+`ApiClientService` constructor parameter properties, and typed field declarations. Calls
+`this.<prop>.<httpMethod>(...)` and `getBlob` are matched for every discovered property,
+including line-broken `this.api\n .get(...)` calls that a line-based count misses. When a source
+declares no recognisable property (for example a minimal test fixture typed `any`), scanning
+falls back to the historical `apiClient` name so existing coverage is not dropped; this is not an
+escape hatch because the structural guards below still run.
+
+**Structural coverage guards (all fail `api:openapi-contract`):**
+
+- a `*-api.service.ts` that mentions `ApiClientService` but exposes no recognisable property;
+- any `this.<other>.get|post|patch|put|delete|getBlob(` call not made through a recognised
+  `ApiClientService` property — a renamed or aliased client cannot be silently skipped;
+- a service with no literal API call either scanner can verify (zero-call guard);
+- a non-literal path argument (counted as unresolved, as before).
+
+`api-contract.integration-spec.ts` pins the live coverage: 41 frontend `*-api.service.ts` files,
+362 literal calls (218 `apiClient` + 144 `api`, including the line-broken calls), every service
+declaring its client property and contributing at least one literal call, 634 request fields
+across 137 requests, 548 response fields across 34 responses, 203 non-empty component schemas.
+Lower bounds are `41 services`, `362 calls`, `137 requests`, `634 request fields`,
+`34 responses`, `548 response fields`, `203 schemas`; `skippedCalls` stays 0.
+`check-openapi-contract.ts` fails loudly when the sibling `frontend/` checkout is absent (explicit
+existence check; the integration spec also throws).
+
+**Frontend write/response models mirror the backend DTO, not the domain entity.** A
+`Partial<Entity>` parameter lets server-managed fields (`id`, `isActive`, audit columns) leak
+into the declared request body while hiding the real required fields. `master-data-api.service.ts`
+now uses explicit `CreateDepartmentDto`, `CreateWardDto`, `CreateBedDto`, `UpdateRoleDto`, and
+`UpdateDepartmentCatalogDto`; `vitals-api.service.ts`'s `UpdateVitalDto` omits `appointmentId`
+(and `patientId`) because `PATCH /vitals/:id` intentionally cannot re-link a vital to a patient
+or appointment; `billing-settings.model.ts`'s `BillingSettings` response includes the required
+`id`, audit, and nullable fields of `BillingSettingsResponseDto`, and its PATCH uses a separate
+`UpdateBillingSettingsDto`. Fixed mismatches (no blanket exceptions): 23 master-data/role/catalog
+request fields, 1 vitals request field, and 12 billing-settings response required fields.
+
+**Swagger schema names are DTO class names.** `@nestjs/swagger` keys `components.schemas` by class
+name, so two DTO classes with the same name in different modules silently overwrite each other
+and a route gets checked against the wrong schema. The `POST /accounts` mismatch was exactly
+this: `accounting/dto/accounting.dto.ts` also exported `CreateAccountDto` (ledger account:
+`accountCode`/`name`/`type`), shadowing the staff-account `CreateAccountDto` used by
+`POST /accounts` (`username`/`email`/`displayName`/`password`/`roleName`). The route has no
+product conflict — it correctly accepts the staff-account payload — so the accounting DTOs were
+renamed `CreateLedgerAccountDto`, `UpdateLedgerAccountDto`, and `AccountingDateRangeQueryDto`.
+The identical-shape `UpdatePriceDto` classes in lab/radiology/inventory were also renamed per
+domain (`UpdateLabTestPriceDto`, `UpdateRadiologyItemPriceDto`, `UpdateInventoryItemPriceDto`)
+so future divergence cannot be masked. Rule: DTO class names must be unique across the API;
+prefix generic names with the domain/entity. No permissions, validation, or tenant filters were
+loosened.
+
+**Coverage consequence for 7.8.** With the 16 previously-unscanned services visible, typed
+frontend responses without a Swagger response schema rise from 175 to 305 (response-field checks
+now cover 34 responses / 548 fields instead of 22 / 385). That is work for pending-tasks 7.8,
+not a regression from this change.

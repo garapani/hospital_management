@@ -261,10 +261,15 @@ All seed entrypoints are nx targets on the `api` project (defined in `apps/api/p
 
 OpenAPI targets on `api` (not seeds): `api:openapi` builds the live NestJS Swagger document from
 `openapi/openapi-document.ts` and writes the ignored `backend/code/swagger.json`;
-`api:openapi-contract` depends on it, scans every `*-api.service.ts` under the sibling
-`frontend/` workspace for literal `apiClient` calls, and fails on a missing method+path operation
-or a non-literal path. It is an operation-level check, not a schema-field diff (Swagger DTO
-schemas are currently empty without `@ApiProperty()` metadata). See Dev Standards §145.
+`api:openapi-contract` depends on it and scans every `*-api.service.ts` under the sibling
+`frontend/` workspace for literal calls made through any property holding `ApiClientService`
+(`this.apiClient.*`, `this.api.*`, or any injected name), failing on a missing method+path
+operation, a non-literal path, an unrecognised client call, or a service with no literal call.
+It also field-checks request/response types against the Swagger schemas (recursively) and rejects
+empty component schemas; typed responses without a response schema are tracked under 7.8. DTO
+class names must be unique across modules because Swagger schema names are class names (7.10
+renamed the accounting ledger DTOs and the per-domain price DTOs). See Dev Standards §145 and
+§157.
 
 Demo/dev accounts (defaults in code, overridable): `superadmin` / `demoadmin` and per-role demo
 accounts with passwords such as `DemoAdmin@123!`, `SuperAdmin@123!`, `Doctoruser@123!`,
