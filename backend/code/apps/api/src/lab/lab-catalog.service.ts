@@ -17,6 +17,8 @@ export interface CreateLabTestInput {
   specimenType: string;
   /** Selling price in INR; null = not priced yet. */
   price?: number;
+  /** HSN/SAC code used to resolve the GST rate at charge-capture; null/blank = not set. */
+  hsnSacCode?: string | null;
 }
 
 export interface UpdateLabTestInput {
@@ -25,6 +27,8 @@ export interface UpdateLabTestInput {
   specimenType?: string;
   /** Selling price in INR; null = not priced yet. */
   price?: number;
+  /** HSN/SAC code; null or blank clears it. */
+  hsnSacCode?: string | null;
 }
 
 export interface CreateLabTestComponentInput {
@@ -34,6 +38,23 @@ export interface CreateLabTestComponentInput {
   referenceRangeHigh?: number;
   referenceRangeText?: string;
   displaySequence?: number;
+}
+
+// Mirrored locally (mirror-don't-extract): the billing module's HSN/SAC normalizer is not
+// imported so lab stays independent of billing. Codes are trimmed/uppercased for matching;
+// blank clears the value. Max length matches the varchar(20) column and the request DTO.
+function normalizeOptionalHsnSacCode(value: string | null | undefined): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  const code = String(value).trim().toUpperCase();
+  if (!code) {
+    return null;
+  }
+  if (code.length > 20) {
+    throw new BadRequestException('hsnSacCode must be at most 20 characters');
+  }
+  return code;
 }
 
 @Injectable()
@@ -108,6 +129,7 @@ export class LabCatalogService {
             code: input.code,
             specimenType: input.specimenType,
             price: input.price ?? null,
+            hsnSacCode: normalizeOptionalHsnSacCode(input.hsnSacCode),
           }),
         );
       } catch (error) {
@@ -158,6 +180,9 @@ export class LabCatalogService {
       }
       if (input.price !== undefined) {
         test.price = input.price;
+      }
+      if (input.hsnSacCode !== undefined) {
+        test.hsnSacCode = normalizeOptionalHsnSacCode(input.hsnSacCode);
       }
       return repository.save(test);
     });

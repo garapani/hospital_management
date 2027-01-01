@@ -79,4 +79,39 @@ describe('BillingSettingsController (e2e)', () => {
       .expect(200);
     expect(res.body.gstin).toBe('27AAAAA0000A1Z5');
   });
+
+  it('exposes defaultTaxPercent on PATCH and GET', async () => {
+    const patched = await request(app.getHttpServer())
+      .patch('/billing/settings')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        gstin: '27AAAAA0000A1Z5',
+        stateCode: '27',
+        hospitalLegalName: 'Test Hospital',
+        defaultTaxPercent: 18,
+      })
+      .expect(200);
+    expect(patched.body.defaultTaxPercent).toBe(18);
+
+    const fetched = await request(app.getHttpServer())
+      .get('/billing/settings')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+    expect(fetched.body.id).toBe('default');
+    expect(fetched.body.gstin).toBe('27AAAAA0000A1Z5');
+    expect(fetched.body.hospitalLegalName).toBe('Test Hospital');
+    expect(fetched.body.defaultTaxPercent).toBe(18);
+
+    // Restore an exempt default for any later assertion on this shared tenant.
+    await request(app.getHttpServer())
+      .patch('/billing/settings')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        gstin: '27AAAAA0000A1Z5',
+        stateCode: '27',
+        hospitalLegalName: 'Test Hospital',
+        defaultTaxPercent: 0,
+      })
+      .expect(200);
+  });
 });

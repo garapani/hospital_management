@@ -5,6 +5,10 @@ import {
 } from '@nestjs/common';
 import { InvoicesService, getFinancialYearStart } from './invoices.service.js';
 import { BillingSettingsService } from './billing-settings.service.js';
+import { HsnSacCatalogService } from './hsn-sac-catalog.service.js';
+import { HsnSacTaxRatesService } from './hsn-sac-tax-rates.service.js';
+import { GstRateResolverService } from './gst-rate-resolver.service.js';
+import { todayInIndia } from './gst-date.util.js';
 import { PatientsService } from '../patients/patients.service.js';
 import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
 import { DepositsService } from './deposits.service.js';
@@ -27,6 +31,27 @@ describe('InvoicesService (integration)', () => {
   let depositsService: DepositsService;
   let accountingService: AccountingService;
   let billingSettingsService: BillingSettingsService;
+  let hsnSacCatalogService: HsnSacCatalogService;
+  let hsnSacTaxRatesService: HsnSacTaxRatesService;
+  let gstRateResolverService: GstRateResolverService;
+
+  const GST_CODE_PREFIX = 'MANUAL8';
+
+  async function cleanGlobalCatalog(): Promise<void> {
+    await ctx.dataSource.query(
+      `DELETE FROM public.hsn_sac_rate_audit_log
+       WHERE "catalogId" IN (SELECT id FROM public.hsn_sac_catalog WHERE code LIKE $1)`,
+      [`${GST_CODE_PREFIX}%`],
+    );
+    await ctx.dataSource.query(`DELETE FROM public.hsn_sac_catalog WHERE code LIKE $1`, [
+      `${GST_CODE_PREFIX}%`,
+    ]);
+  }
+
+  function addDays(date: string, days: number): string {
+    const [year, month, day] = date.split('-').map(Number);
+    return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+  }
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'invoices_svc' });
@@ -57,9 +82,19 @@ describe('InvoicesService (integration)', () => {
       accountingService,
     );
     billingSettingsService = new BillingSettingsService(ctx.tenantConnection);
+    hsnSacCatalogService = new HsnSacCatalogService(ctx.dataSource, ctx.tenantContext);
+    hsnSacTaxRatesService = new HsnSacTaxRatesService(
+      ctx.tenantConnection,
+      ctx.tenantContext,
+    );
+    gstRateResolverService = new GstRateResolverService(ctx.tenantConnection);
+    await cleanGlobalCatalog();
   });
 
-  afterAll(() => teardownTenantTestContext(ctx));
+  afterAll(async () => {
+    await cleanGlobalCatalog();
+    await teardownTenantTestContext(ctx);
+  });
 
   async function makePatient(
     tenantCtx: TenantTestContext,
@@ -116,6 +151,201 @@ describe('InvoicesService (integration)', () => {
     expect(exemptItem.cgstAmount).toBe(0);
     expect(exemptItem.sgstAmount).toBe(0);
     expect(exemptItem.totalAmount).toBe(500);
+  });
+
+  describe('manual invoice HSN/SAC lookup (Phase 8.2)', () => {
+    it('resolves an omitted taxPercent from the active global catalog and agrees with the lookup resolver', async () => {
+      const code = `${GST_CODE_PREFIX}-GLOBAL`;
+      await ctx.inTenant(() =>
+        hsnSacCatalogService.createEntry({
+          code,
+          description: 'Manual global rate',
+          category: 'SAC',
+          ratePercent: 12,
+          effectiveFrom: '2020-01-01',
+        }),
+      );
+      const patient = await makePatient(ctx, '5550000201');
+
+      const invoice = await ctx.inTenant(() =>
+        invoicesService.create({
+          patientId: patient.id,
+          createdBy: STAFF_ID,
+          items: [
+            {
+              description: 'Diagnostic panel',
+              unitPrice: 100,
+              hsnSacCode: ` ${code.toLowerCase()} `,
+            },
+          ],
+        }),
+      );
+
+      expect(invoice.items).toHaveLength(1);
+      expect(invoice.items[0].hsnSacCode).toBe(code);
+      expect(invoice.items[0].taxPercent).toBe(12);
+      expect(invoice.items[0].cgstAmount).toBe(6);
+      expect(invoice.items[0].sgstAmount).toBe(6);
+      expect(invoice.items[0].totalAmount).toBe(112);
+      expect(invoice.taxAmount).toBe(12);
+
+      const resolved = await ctx.inTenant(() =>
+        gstRateResolverService.resolveForDate(code),
+      );
+      expect(resolved).toEqual({
+        code,
+        ratePercent: 12,
+        source: 'global',
+        effectiveFrom: '2020-01-01',
+      });
+    });
+
+    it('prefers an active tenant override over the global catalog', async () => {
+      const code = `${GST_CODE_PREFIX}-OVERRIDE`;
+      await ctx.inTenant(() =>
+        hsnSacCatalogService.createEntry({
+          code,
+          description: 'Manual override global rate',
+          category: 'SAC',
+          ratePercent: 12,
+          effectiveFrom: '2020-01-01',
+        }),
+      );
+      await ctx.inTenant(() =>
+        hsnSacTaxRatesService.create({
+          code,
+          description: 'Manual override tenant rate',
+          ratePercent: 5,
+          category: 'SAC',
+          effectiveFrom: '2020-01-01',
+        }),
+      );
+      const patient = await makePatient(ctx, '5550000202');
+
+      const invoice = await ctx.inTenant(() =>
+        invoicesService.create({
+          patientId: patient.id,
+          createdBy: STAFF_ID,
+          items: [{ description: 'Diagnostic panel', unitPrice: 100, hsnSacCode: code }],
+        }),
+      );
+
+      expect(invoice.items[0].taxPercent).toBe(5);
+      expect(invoice.items[0].cgstAmount).toBe(2.5);
+      expect(invoice.items[0].sgstAmount).toBe(2.5);
+      expect(invoice.taxAmount).toBe(5);
+
+      const resolved = await ctx.inTenant(() =>
+        gstRateResolverService.resolveForDate(code),
+      );
+      expect(resolved).toMatchObject({ ratePercent: 5, source: 'tenant' });
+    });
+
+    it('keeps an explicit taxPercent authoritative and keeps the legacy 0 fallback when no catalog rate is effective', async () => {
+      const explicitCode = `${GST_CODE_PREFIX}-EXPLICIT`;
+      await ctx.inTenant(() =>
+        hsnSacCatalogService.createEntry({
+          code: explicitCode,
+          description: 'Explicit tax test',
+          category: 'SAC',
+          ratePercent: 12,
+          effectiveFrom: '2020-01-01',
+        }),
+      );
+      const futureCode = `${GST_CODE_PREFIX}-FUTURE`;
+      await ctx.inTenant(() =>
+        hsnSacCatalogService.createEntry({
+          code: futureCode,
+          description: 'Future-dated rate',
+          category: 'SAC',
+          ratePercent: 18,
+          effectiveFrom: addDays(todayInIndia(), 1),
+        }),
+      );
+      const unknownCode = `${GST_CODE_PREFIX}-UNKNOWN`;
+      const patient = await makePatient(ctx, '5550000203');
+
+      const invoice = await ctx.inTenant(() =>
+        invoicesService.create({
+          patientId: patient.id,
+          createdBy: STAFF_ID,
+          items: [
+            {
+              description: 'Explicit tax line',
+              unitPrice: 100,
+              hsnSacCode: explicitCode,
+              taxPercent: 7,
+            },
+            {
+              description: 'Future rate line',
+              unitPrice: 100,
+              hsnSacCode: futureCode,
+            },
+            {
+              description: 'Unknown code line',
+              unitPrice: 100,
+              hsnSacCode: unknownCode,
+            },
+          ],
+        }),
+      );
+
+      const explicitLine = invoice.items.find((item) => item.description === 'Explicit tax line')!;
+      expect(explicitLine.taxPercent).toBe(7);
+      const futureLine = invoice.items.find((item) => item.description === 'Future rate line')!;
+      expect(futureLine.taxPercent).toBe(0);
+      expect(futureLine.hsnSacCode).toBe(futureCode);
+      const unknownLine = invoice.items.find((item) => item.description === 'Unknown code line')!;
+      expect(unknownLine.taxPercent).toBe(0);
+      expect(unknownLine.hsnSacCode).toBe(unknownCode);
+    });
+
+    it('keeps historical invoice line tax snapshots unchanged when the catalog rate changes', async () => {
+      const code = `${GST_CODE_PREFIX}-SNAP`;
+      const entry = await ctx.inTenant(() =>
+        hsnSacCatalogService.createEntry({
+          code,
+          description: 'Snapshot rate',
+          category: 'SAC',
+          ratePercent: 10,
+          effectiveFrom: '2020-01-01',
+        }),
+      );
+      const firstPatient = await makePatient(ctx, '5550000204');
+      const firstInvoice = await ctx.inTenant(() =>
+        invoicesService.create({
+          patientId: firstPatient.id,
+          createdBy: STAFF_ID,
+          items: [{ description: 'Snapshot service', unitPrice: 100, hsnSacCode: code }],
+        }),
+      );
+      expect(firstInvoice.items[0].taxPercent).toBe(10);
+
+      await ctx.inTenant(() =>
+        hsnSacCatalogService.addVersion(entry.id, {
+          ratePercent: 18,
+          effectiveFrom: todayInIndia(),
+        }),
+      );
+
+      const secondPatient = await makePatient(ctx, '5550000205');
+      const secondInvoice = await ctx.inTenant(() =>
+        invoicesService.create({
+          patientId: secondPatient.id,
+          createdBy: STAFF_ID,
+          items: [{ description: 'Snapshot service', unitPrice: 100, hsnSacCode: code }],
+        }),
+      );
+      expect(secondInvoice.items[0].taxPercent).toBe(18);
+
+      const reloaded = await ctx.inTenant(() => invoicesService.findOne(firstInvoice.id));
+      expect(reloaded.items[0].hsnSacCode).toBe(code);
+      expect(reloaded.items[0].taxPercent).toBe(10);
+      expect(reloaded.items[0].cgstAmount).toBe(5);
+      expect(reloaded.items[0].sgstAmount).toBe(5);
+      expect(reloaded.taxAmount).toBe(10);
+      expect(reloaded.totalAmount).toBe(110);
+    });
   });
 
   describe('GST place of supply: IGST vs CGST+SGST', () => {

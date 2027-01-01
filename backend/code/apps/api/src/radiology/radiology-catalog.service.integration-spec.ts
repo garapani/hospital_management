@@ -256,4 +256,57 @@ describe('RadiologyCatalogService catalog update/deactivate (integration)', () =
       expect(requisition.status).toBe('Pending');
     });
   });
+
+  describe('HSN/SAC code', () => {
+    it('normalizes the code on create and lets update set, replace and clear it', async () => {
+      const type = await makeType('hsn-code');
+      const created = await ctx.inTenant(() =>
+        catalogService.createItem({
+          imagingTypeId: type.id,
+          name: 'HSN Item',
+          price: 250,
+          hsnSacCode: ' 30049099 ',
+        }),
+      );
+      expect(created.hsnSacCode).toBe('30049099');
+
+      const replaced = await ctx.inTenant(() =>
+        catalogService.updateItem(created.id, { hsnSacCode: ' 998314 ' }),
+      );
+      expect(replaced.hsnSacCode).toBe('998314');
+
+      const cleared = await ctx.inTenant(() =>
+        catalogService.updateItem(created.id, { hsnSacCode: null }),
+      );
+      expect(cleared.hsnSacCode).toBeNull();
+
+      const blank = await ctx.inTenant(() =>
+        catalogService.updateItem(created.id, { hsnSacCode: '   ' }),
+      );
+      expect(blank.hsnSacCode).toBeNull();
+    });
+
+    it('defaults to null when omitted and rejects a code longer than 20 characters', async () => {
+      const type = await makeType('hsn-code-null');
+      const created = await ctx.inTenant(() =>
+        catalogService.createItem({ imagingTypeId: type.id, name: 'No HSN Item', price: 250 }),
+      );
+      expect(created.hsnSacCode).toBeNull();
+
+      await expect(
+        ctx.inTenant(() =>
+          catalogService.updateItem(created.id, { hsnSacCode: 'A'.repeat(21) }),
+        ),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        ctx.inTenant(() =>
+          catalogService.createItem({
+            imagingTypeId: type.id,
+            name: 'Too Long',
+            hsnSacCode: 'B'.repeat(21),
+          }),
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
 });

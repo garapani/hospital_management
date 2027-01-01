@@ -304,4 +304,68 @@ describe('LabCatalogService catalog update/deactivate (integration)', () => {
       ).rejects.toThrow('is already in use');
     });
   });
+
+  describe('HSN/SAC code', () => {
+    it('normalizes the code on create and lets update set, replace and clear it', async () => {
+      const category = await makeCategory('hsn-code');
+      const created = await ctx.inTenant(() =>
+        catalogService.createTest({
+          categoryId: category.id,
+          name: 'HSN Test',
+          code: 'HSN-TEST-1',
+          specimenType: 'Blood',
+          price: 100,
+          hsnSacCode: ' 30049099 ',
+        }),
+      );
+      expect(created.hsnSacCode).toBe('30049099');
+
+      const replaced = await ctx.inTenant(() =>
+        catalogService.updateTest(created.id, { hsnSacCode: ' 998314 ' }),
+      );
+      expect(replaced.hsnSacCode).toBe('998314');
+      expect(replaced.price).toBe(100);
+
+      const cleared = await ctx.inTenant(() =>
+        catalogService.updateTest(created.id, { hsnSacCode: null }),
+      );
+      expect(cleared.hsnSacCode).toBeNull();
+
+      const blank = await ctx.inTenant(() =>
+        catalogService.updateTest(created.id, { hsnSacCode: '   ' }),
+      );
+      expect(blank.hsnSacCode).toBeNull();
+    });
+
+    it('defaults to null when omitted and rejects a code longer than 20 characters', async () => {
+      const category = await makeCategory('hsn-code-null');
+      const created = await ctx.inTenant(() =>
+        catalogService.createTest({
+          categoryId: category.id,
+          name: 'No HSN Test',
+          code: 'HSN-TEST-2',
+          specimenType: 'Blood',
+          price: 100,
+        }),
+      );
+      expect(created.hsnSacCode).toBeNull();
+
+      await expect(
+        ctx.inTenant(() =>
+          catalogService.updateTest(created.id, { hsnSacCode: 'A'.repeat(21) }),
+        ),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        ctx.inTenant(() =>
+          catalogService.createTest({
+            categoryId: category.id,
+            name: 'Too Long',
+            code: 'HSN-TEST-3',
+            specimenType: 'Blood',
+            hsnSacCode: 'B'.repeat(21),
+          }),
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
 });

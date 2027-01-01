@@ -137,6 +137,7 @@ const NEW_MIGRATION_NAMES = [
   'CreatePatientConsents3000000000012',
   'CreateHsnSacOverrides3000000000013',
   'AddDataSharingPurposeAndNoticeCapture3000000000014',
+  'AddHsnSacCodeToCatalogItems3000000000015',
 ] as const;
 
 // Alphabetical, matching the ORDER BY in newTableNames().
@@ -247,9 +248,9 @@ describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant 
           migration.name === 'CreateDoctorSchedulesAndLeaves3000000000010',
       ),
     );
-    // 0105–0107 plus 0109 (CreateHsnSacOverrides) and 0110 (DataSharing + notice capture) are the
-    // migrations after the prefix.
-    expect(prefix).toHaveLength(TENANT_MIGRATIONS.length - 5);
+    // 0105–0107 plus 0109 (CreateHsnSacOverrides), 0110 (DataSharing + notice capture) and 0112
+    // (per-item HSN/SAC code) are the migrations after the prefix.
+    expect(prefix).toHaveLength(TENANT_MIGRATIONS.length - 6);
 
     await tenantProvisioning.provisionTenantSchema(hospitalId, prefix);
     await dataSource.getRepository(Tenant).save({
@@ -274,6 +275,18 @@ describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant 
     await withTenantSchema(async (ds) => {
       expect(await newTableNames(ds)).toEqual(NEW_TABLES);
       expect(await newMigrationNames(ds)).toEqual([...NEW_MIGRATION_NAMES]);
+      const hsnColumns: { table_name: string }[] = await ds.query(
+        `SELECT table_name FROM information_schema.columns
+         WHERE table_schema = $1 AND column_name = 'hsnSacCode'
+           AND table_name = ANY($2)
+         ORDER BY table_name`,
+        [schemaName, ['inventory_items', 'lab_tests', 'radiology_imaging_items']],
+      );
+      expect(hsnColumns).toEqual([
+        { table_name: 'inventory_items' },
+        { table_name: 'lab_tests' },
+        { table_name: 'radiology_imaging_items' },
+      ]);
 
       // With no legacy hsn_sac_tax_rates rows, the new override tables stay empty; the legacy
       // table is retained (renamed) and the pre-existing patient row is unchanged.

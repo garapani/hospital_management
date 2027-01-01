@@ -1,4 +1,4 @@
-import { IsNumber, IsOptional, IsString, Min, IsUUID } from 'class-validator';
+import { IsNumber, IsOptional, IsString, MaxLength, Min, IsUUID } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreateInventoryItemDto {
@@ -35,4 +35,16 @@ export class CreateInventoryItemDto {
   @IsNumber()
   @Min(0)
   salePrice?: number;
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    nullable: true,
+    maxLength: 20,
+    description: 'HSN/SAC code used to resolve the GST rate at charge-capture (trimmed/uppercased).',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  hsnSacCode?: string | null;
 }

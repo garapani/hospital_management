@@ -1,4 +1,4 @@
-import { IsNumber, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsNumber, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreateLabTestDto {
@@ -23,4 +23,16 @@ export class CreateLabTestDto {
   @IsOptional()
   @IsNumber()
   price?: number;
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    nullable: true,
+    maxLength: 20,
+    description: 'HSN/SAC code used to resolve the GST rate at charge-capture (trimmed/uppercased).',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  hsnSacCode?: string | null;
 }

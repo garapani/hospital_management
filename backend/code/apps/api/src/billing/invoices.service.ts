@@ -11,7 +11,7 @@ import { Return } from './entities/return.entity.js';
 import { roundMoney } from './money.util.js';
 import { splitGstTax } from './gst-tax-split.util.js';
 import { todayInIndia } from './gst-date.util.js';
-import { resolveEffectiveGstRate } from './gst-rate-resolver.util.js';
+import { normalizeHsnSacCode, resolveEffectiveGstRate } from './gst-rate-resolver.util.js';
 import { paginate, PaginatedResponseDto, PaginationQueryDto } from '@hospital/pagination';
 import { withAdvisoryLock } from '../database/advisory-lock.util.js';
 import { AccountingService } from '../accounting/accounting.service.js';
@@ -165,11 +165,14 @@ export class InvoicesService {
           const ssuDiscount = subsidyPercent > 0 ? roundMoney(netAfterManual * (subsidyPercent / 100)) : 0;
           const lineDiscount = roundMoney(manualDiscount + ssuDiscount);
           const lineTaxable = roundMoney(lineSubtotal - lineDiscount);
+          const normalizedHsnSacCode = item.hsnSacCode
+            ? normalizeHsnSacCode(item.hsnSacCode) || null
+            : null;
           const taxPercent =
             item.taxPercent !== undefined && item.taxPercent !== null
               ? item.taxPercent
-              : item.hsnSacCode
-                ? await this.resolveHsnSacTaxRatePercent(manager, item.hsnSacCode)
+              : normalizedHsnSacCode
+                ? await this.resolveHsnSacTaxRatePercent(manager, normalizedHsnSacCode)
                 : 0;
           const lineTax = roundMoney(lineTaxable * (taxPercent / 100));
           const { cgstAmount, sgstAmount, igstAmount } = splitGstTax(lineTax, isInterState);
@@ -184,7 +187,7 @@ export class InvoicesService {
           return {
             sourceOrderItemId: item.sourceOrderItemId ?? null,
             description: item.description,
-            hsnSacCode: item.hsnSacCode ?? null,
+            hsnSacCode: normalizedHsnSacCode,
             quantity,
             unitPrice: item.unitPrice,
             discountAmount: lineDiscount,
@@ -305,32 +308,35 @@ export class InvoicesService {
     let price: number | null = null;
     let description = orderItem.itemDescription;
     let quantity = 1;
+    let hsnSacCode: string | null = null;
     if (orderItem.itemType === 'Lab') {
       const rows = await manager.query(
-        `SELECT t.price, t.name FROM lab_requisitions r JOIN lab_tests t ON t.id = r."testId"
+        `SELECT t.price, t.name, t."hsnSacCode" FROM lab_requisitions r JOIN lab_tests t ON t.id = r."testId"
          WHERE r."orderItemId" = $1 AND r.status != 'Cancelled' ORDER BY r."createdAt" DESC LIMIT 1`,
         [orderItem.id],
       );
       if (rows.length > 0) {
         price = rows[0].price === null ? null : Number(rows[0].price);
         description = rows[0].name;
+        hsnSacCode = rows[0].hsnSacCode ?? null;
       }
     } else if (orderItem.itemType === 'Radiology') {
       const rows = await manager.query(
-        `SELECT i.price, i.name FROM radiology_requisitions rr JOIN radiology_imaging_items i ON i.id = rr."imagingItemId"
+        `SELECT i.price, i.name, i."hsnSacCode" FROM radiology_requisitions rr JOIN radiology_imaging_items i ON i.id = rr."imagingItemId"
          WHERE rr."orderItemId" = $1 AND rr.status != 'Cancelled' ORDER BY rr."createdAt" DESC LIMIT 1`,
         [orderItem.id],
       );
       if (rows.length > 0) {
         price = rows[0].price === null ? null : Number(rows[0].price);
         description = rows[0].name;
+        hsnSacCode = rows[0].hsnSacCode ?? null;
       }
     } else if (orderItem.itemType === 'Pharmacy') {
       // Quantity flows into the charge (not just the price): dispensing a strip of 10 tablets
       // must bill for 10, not 1 — pd.quantity is the actual dispensed amount, unlike Lab/
       // Radiology where a requisition/study is always a single billable unit.
       const rows = await manager.query(
-        `SELECT i."salePrice", i.name, pd.quantity FROM pharmacy_dispensings pd JOIN inventory_items i ON i.id = pd."inventoryItemId"
+        `SELECT i."salePrice", i.name, pd.quantity, i."hsnSacCode" FROM pharmacy_dispensings pd JOIN inventory_items i ON i.id = pd."inventoryItemId"
          WHERE pd."orderItemId" = $1 AND pd.status != 'Cancelled' ORDER BY pd."createdAt" DESC LIMIT 1`,
         [orderItem.id],
       );
@@ -338,6 +344,7 @@ export class InvoicesService {
         price = rows[0].salePrice === null ? null : Number(rows[0].salePrice);
         description = rows[0].name;
         quantity = Number(rows[0].quantity);
+        hsnSacCode = rows[0].hsnSacCode ?? null;
       }
     } else {
       return { captured: false, reason: `unsupported itemType ${orderItem.itemType}` };
@@ -353,6 +360,7 @@ export class InvoicesService {
       description,
       priceRaw: price,
       quantity,
+      hsnSacCode,
       completedBy: orderItem.completedBy,
     });
   }
@@ -391,9 +399,10 @@ export class InvoicesService {
       throw new ConflictException(`Dispensing ${input.dispensingId} already has a captured charge`);
     }
 
-    const rows = await manager.query(`SELECT "salePrice", name FROM inventory_items WHERE id = $1`, [
-      input.inventoryItemId,
-    ]);
+    const rows = await manager.query(
+      `SELECT "salePrice", name, "hsnSacCode" FROM inventory_items WHERE id = $1`,
+      [input.inventoryItemId],
+    );
     if (rows.length === 0) {
       throw new NotFoundException(`Inventory item ${input.inventoryItemId} not found`);
     }
@@ -410,6 +419,7 @@ export class InvoicesService {
       description: rows[0].name as string,
       priceRaw: price,
       quantity: input.quantity,
+      hsnSacCode: rows[0].hsnSacCode ?? null,
       completedBy: input.completedBy,
       failLoud: true,
     });
@@ -510,6 +520,8 @@ export class InvoicesService {
       description: string;
       priceRaw: number;
       quantity?: number;
+      /** Per-item HSN/SAC code (Lab/Radiology/Pharmacy catalog item); null/omitted = no catalog lookup. */
+      hsnSacCode?: string | null;
       completedBy?: string;
       /**
        * Order-routed captures are best-effort: a ledger-post failure is logged and swallowed
@@ -555,15 +567,24 @@ export class InvoicesService {
     const lineDiscount = subsidyPercent > 0 ? roundMoney(lineSubtotal * (subsidyPercent / 100)) : 0;
     const lineTaxable = roundMoney(lineSubtotal - lineDiscount);
 
-    // Charge capture no longer hardcodes 0% tax: the line carries the tenant's configured
-    // default GST rate from billing_settings (0 = exempt, and the pre-settings behavior) —
-    // code-review-findings-2026-08-25 P2. The tax is rolled into the AR/revenue journal below,
-    // matching how every other money movement in this codebase treats tax (no GST-liability
-    // account exists; see the journal comment).
-    const settingsRows = await manager.query(
-      `SELECT "defaultTaxPercent" FROM billing_settings WHERE id = 'default'`,
+    // Phase 8.2: the line's tax is resolved for the invoice date from the item's per-item HSN/SAC
+    // code through the effective catalog (tenant override → platform-global), falling back to
+    // billing_settings.defaultTaxPercent only when the item has no code or no matching rate.
+    // The invoice date is the invoice's creation date in India (Asia/Kolkata), matching the GST
+    // business-date convention used by manual invoices and the GST summary; a line appended to an
+    // existing open invoice uses that invoice's date, never the current day. The tax is rolled
+    // into the AR/revenue journal below, matching how every other money movement in this codebase
+    // treats tax (no GST-liability account exists; see the journal comment).
+    const invoiceDateRows: { invoiceDate: string }[] = await manager.query(
+      `SELECT ("createdAt" AT TIME ZONE 'Asia/Kolkata')::date::text AS "invoiceDate" FROM invoices WHERE id = $1`,
+      [invoice.id],
     );
-    const taxPercent = settingsRows.length > 0 ? Number(settingsRows[0].defaultTaxPercent) : 0;
+    const invoiceDate = invoiceDateRows[0]?.invoiceDate ?? todayInIndia();
+    const { hsnSacCode, taxPercent } = await this.resolveAutoCaptureTaxPercent(
+      manager,
+      invoiceDate,
+      input.hsnSacCode,
+    );
     const lineTax = roundMoney((lineTaxable * taxPercent) / 100);
     const { cgstAmount, sgstAmount, igstAmount } = splitGstTax(lineTax, invoice.isInterStateSupply);
     const lineTotal = roundMoney(lineTaxable + lineTax);
@@ -573,6 +594,7 @@ export class InvoicesService {
         invoiceId: invoice.id,
         sourceOrderItemId: input.sourceId,
         description: input.description,
+        hsnSacCode,
         quantity,
         unitPrice,
         discountAmount: lineDiscount,
@@ -586,7 +608,7 @@ export class InvoicesService {
 
     invoice.subtotal = roundMoney(invoice.subtotal + lineSubtotal);
     invoice.discountAmount = roundMoney(invoice.discountAmount + lineDiscount);
-    // Captured lines carry taxPercent from billing_settings (possibly 0) and any active SSU
+    // Captured lines carry the resolved per-item taxPercent (possibly 0) and any active SSU
     // subsidy discount, so taxableAmount tracks (subtotal - discountAmount) accurately.
     invoice.taxableAmount = roundMoney(invoice.taxableAmount + lineTaxable);
     invoice.taxAmount = roundMoney(invoice.taxAmount + lineTax);
@@ -650,6 +672,37 @@ export class InvoicesService {
     }
 
     return { captured: true };
+  }
+
+  /**
+   * Resolves an auto-captured line's tax snapshot: the per-item HSN/SAC code against the effective
+   * catalog for the invoice date (tenant override → platform-global), falling back to
+   * billing_settings.defaultTaxPercent only when the item has no code or no matching rate. The
+   * item's normalized code is still stored on the invoice line when the fallback applies, so the
+   * GST summary keeps the line attributable to its HSN/SAC bucket; the resolved taxPercent and
+   * amounts are snapshotted on the invoice line and never recomputed later.
+   */
+  private async resolveAutoCaptureTaxPercent(
+    manager: EntityManager,
+    invoiceDate: string,
+    rawHsnSacCode: string | null | undefined,
+  ): Promise<{ hsnSacCode: string | null; taxPercent: number }> {
+    const code = normalizeHsnSacCode(rawHsnSacCode ?? '');
+    if (code) {
+      const resolved = await resolveEffectiveGstRate(manager, code, invoiceDate);
+      if (resolved) {
+        return { hsnSacCode: code, taxPercent: resolved.ratePercent };
+      }
+    }
+    const settingsRows = await manager.query(
+      `SELECT "defaultTaxPercent" FROM billing_settings WHERE id = 'default'`,
+    );
+    const rawDefault =
+      settingsRows.length > 0 ? Number(settingsRows[0].defaultTaxPercent) : 0;
+    return {
+      hsnSacCode: code || null,
+      taxPercent: Number.isFinite(rawDefault) ? rawDefault : 0,
+    };
   }
 
   /**

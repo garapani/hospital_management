@@ -17,6 +17,7 @@ import { CreatePlatformHsnSacCatalog4000000000002 } from './0108-create-platform
 import { CreateHsnSacOverrides3000000000013 } from './0109-create-hsn-sac-overrides.js';
 import { AddDataSharingPurposeAndNoticeCapture3000000000014 } from './0110-add-datasharing-purpose-and-notice-capture.js';
 import { CreateConsentNoticeVersions4000000000003 } from './0111-create-consent-notice-versions.js';
+import { AddHsnSacCodeToCatalogItems3000000000015 } from './0112-add-hsn-sac-code-to-catalog-items.js';
 
 // Platform-level migrations: create shared/public-schema tables (RBAC catalog, tenant registry).
 // Run once by migrate.ts. Never replayed per-tenant schema.
@@ -57,4 +58,5 @@ export const TENANT_MIGRATIONS = [
   CreatePatientConsents3000000000012,
   CreateHsnSacOverrides3000000000013,
   AddDataSharingPurposeAndNoticeCapture3000000000014,
+  AddHsnSacCodeToCatalogItems3000000000015,
 ];

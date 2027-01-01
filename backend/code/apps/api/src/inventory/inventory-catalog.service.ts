@@ -27,6 +27,8 @@ export interface CreateItemInput {
   minimumStock?: number;
   /** Selling price in INR (e.g. a drug's retail price); null = not priced yet. */
   salePrice?: number;
+  /** HSN/SAC code used to resolve the GST rate at charge-capture; null/blank = not set. */
+  hsnSacCode?: string | null;
 }
 
 export interface CreateVendorInput {
@@ -44,6 +46,25 @@ export interface UpdateItemInput {
   minimumStock?: number;
   /** Selling price in INR (e.g. a drug's retail price); null = not priced yet. */
   salePrice?: number;
+  /** HSN/SAC code; null or blank clears it. */
+  hsnSacCode?: string | null;
+}
+
+// Mirrored locally (mirror-don't-extract): the billing module's HSN/SAC normalizer is not
+// imported so inventory stays independent of billing. Codes are trimmed/uppercased for matching;
+// blank clears the value. Max length matches the varchar(20) column and the request DTO.
+function normalizeOptionalHsnSacCode(value: string | null | undefined): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  const code = String(value).trim().toUpperCase();
+  if (!code) {
+    return null;
+  }
+  if (code.length > 20) {
+    throw new BadRequestException('hsnSacCode must be at most 20 characters');
+  }
+  return code;
 }
 
 /**
@@ -190,6 +211,7 @@ export class InventoryCatalogService {
         reorderLevel: String(reorderLevel),
         minimumStock: String(minimumStock),
         salePrice: input.salePrice ?? null,
+        hsnSacCode: normalizeOptionalHsnSacCode(input.hsnSacCode),
       };
       try {
         return await repository.save(repository.create(itemData));
@@ -257,6 +279,9 @@ export class InventoryCatalogService {
       }
       if (input.salePrice !== undefined) {
         item.salePrice = input.salePrice;
+      }
+      if (input.hsnSacCode !== undefined) {
+        item.hsnSacCode = normalizeOptionalHsnSacCode(input.hsnSacCode);
       }
       try {
         return await repository.save(item);

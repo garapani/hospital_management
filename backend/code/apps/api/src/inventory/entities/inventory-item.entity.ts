@@ -21,6 +21,9 @@ export class InventoryItem extends SoftDeletableEntity {
   /** Selling price in INR (e.g. a drug's retail price); null = not priced. */
   @Column({ type: 'numeric', precision: 10, scale: 2, nullable: true, transformer: numericTransformer })
   salePrice!: number | null;
+  /** HSN/SAC code used to resolve the GST rate at charge-capture; null = use the default tax rate. */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  hsnSacCode!: string | null;
   /** Soft-delete flag: deactivated catalog entries stay visible to existing records but are rejected for new use. */
   @Column({ type: 'boolean', default: true })
   isActive!: boolean;

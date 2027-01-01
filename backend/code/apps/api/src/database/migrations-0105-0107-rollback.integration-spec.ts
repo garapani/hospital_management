@@ -11,10 +11,12 @@ import { TenantProvisioningService } from './tenant-provisioning.service.js';
  *   - 0109 hsn_sac_rate_overrides + hsn_sac_rate_override_versions (renames legacy
  *     hsn_sac_tax_rates to hsn_sac_tax_rates_legacy and backfills overrides from it)
  *   - 0110 DataSharing purpose + patient_consents notice attribution columns
+ *   - 0112 hsnSacCode on lab_tests, radiology_imaging_items and inventory_items
  *
  * A scratch tenant schema is provisioned at head, sample rows are written, then each migration's
- * down() is run through TypeORM's real rollback path (`undoLastMigration()` → 0110, 0109, 0107,
- * 0106, 0105) and the migration list is re-applied. This proves each down() drops/renames cleanly
+ * down() is run through TypeORM's real rollback path (`undoLastMigration()` → 0112, 0110, 0109,
+ * 0107, 0106, 0105) and the migration list is re-applied. This proves each down() drops/renames
+ * cleanly
  * and that re-applying succeeds — while pinning the data-loss limit:
  *   - 0110 down() drops the two notice columns and deletes DataSharing consent rows (so the
  *     previous three-purpose check constraint can be restored); other consent rows survive;
@@ -34,6 +36,7 @@ const NEW_MIGRATION_NAMES = [
   'CreatePatientConsents3000000000012',
   'CreateHsnSacOverrides3000000000013',
   'AddDataSharingPurposeAndNoticeCapture3000000000014',
+  'AddHsnSacCodeToCatalogItems3000000000015',
 ] as const;
 
 // Alphabetical, matching the ORDER BY in newTableNames().
@@ -184,6 +187,18 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
          VALUES ($1, 'DataSharing', true, now(), 'v1', repeat('b', 64))`,
         [patientId],
       );
+      await ds.query(
+        `INSERT INTO lab_tests ("categoryId", name, code, "specimenType", "hsnSacCode")
+         VALUES (gen_random_uuid(), 'Rollback Lab', 'RB-LAB', 'Blood', 'RB-3004')`,
+      );
+      await ds.query(
+        `INSERT INTO radiology_imaging_items ("imagingTypeId", name, "procedureCode", "hsnSacCode")
+         VALUES (gen_random_uuid(), 'Rollback X-Ray', 'RB-XR', 'RB-9993')`,
+      );
+      await ds.query(
+        `INSERT INTO inventory_items ("subCategoryId", name, code, "unitOfMeasure", "hsnSacCode")
+         VALUES (gen_random_uuid(), 'Rollback Drug', 'RB-DRUG', 'Tablet', 'RB-3005')`,
+      );
     });
 
     const migrationDataSource = createTenantMigrationDataSource(rollbackSchema);
@@ -195,6 +210,47 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
       expect(await newMigrationNames(migrationDataSource)).toEqual([
         ...NEW_MIGRATION_NAMES,
       ]);
+      const hsnColumnsAtHead: { table_name: string; column_name: string }[] =
+        await migrationDataSource.query(
+          `SELECT table_name, column_name FROM information_schema.columns
+           WHERE table_schema = $1 AND column_name = 'hsnSacCode'
+             AND table_name = ANY($2)
+           ORDER BY table_name`,
+          [
+            rollbackSchema,
+            ['inventory_items', 'lab_tests', 'radiology_imaging_items'],
+          ],
+        );
+      expect(hsnColumnsAtHead).toEqual([
+        { table_name: 'inventory_items', column_name: 'hsnSacCode' },
+        { table_name: 'lab_tests', column_name: 'hsnSacCode' },
+        { table_name: 'radiology_imaging_items', column_name: 'hsnSacCode' },
+      ]);
+
+      // 0112 down(): the per-item HSN/SAC columns drop (losing assigned codes) and the migration
+      // row is removed; the catalog item rows themselves survive.
+      await migrationDataSource.undoLastMigration();
+      expect(await newMigrationNames(migrationDataSource)).toEqual([
+        NEW_MIGRATION_NAMES[0],
+        NEW_MIGRATION_NAMES[1],
+        NEW_MIGRATION_NAMES[2],
+        NEW_MIGRATION_NAMES[3],
+        NEW_MIGRATION_NAMES[4],
+      ]);
+      const hsnColumnsAfter0112Down: { table_name: string }[] =
+        await migrationDataSource.query(
+          `SELECT table_name FROM information_schema.columns
+           WHERE table_schema = $1 AND column_name = 'hsnSacCode'
+             AND table_name = ANY($2)`,
+          [
+            rollbackSchema,
+            ['inventory_items', 'lab_tests', 'radiology_imaging_items'],
+          ],
+        );
+      expect(hsnColumnsAfter0112Down).toEqual([]);
+      const labRowsAfter0112Down: { code: string }[] =
+        await migrationDataSource.query(`SELECT code FROM lab_tests`);
+      expect(labRowsAfter0112Down).toEqual([{ code: 'RB-LAB' }]);
 
       // 0110 down(): notice attribution columns drop and DataSharing rows are removed so the
       // previous three-purpose check constraint can be restored. Other consent rows survive.
@@ -290,6 +346,25 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
       expect(await newMigrationNames(migrationDataSource)).toEqual([
         ...NEW_MIGRATION_NAMES,
       ]);
+      const hsnColumnsAfterReapply: { table_name: string }[] =
+        await migrationDataSource.query(
+          `SELECT table_name FROM information_schema.columns
+           WHERE table_schema = $1 AND column_name = 'hsnSacCode'
+             AND table_name = ANY($2)
+           ORDER BY table_name`,
+          [
+            rollbackSchema,
+            ['inventory_items', 'lab_tests', 'radiology_imaging_items'],
+          ],
+        );
+      expect(hsnColumnsAfterReapply).toEqual([
+        { table_name: 'inventory_items' },
+        { table_name: 'lab_tests' },
+        { table_name: 'radiology_imaging_items' },
+      ]);
+      const labRowsAfterReapply: { code: string; hsnSacCode: string | null }[] =
+        await migrationDataSource.query(`SELECT code, "hsnSacCode" FROM lab_tests`);
+      expect(labRowsAfterReapply).toEqual([{ code: 'RB-LAB', hsnSacCode: null }]);
 
       // Data-loss limit: full rollback + re-apply loses rows in the 0105–0109 tables (including
       // the legacy safety-copy row, dropped with 0106); only pre-existing tables (patients) survive.

@@ -469,4 +469,66 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
       expect(dispensing.inventoryItemId).toBe(item.id);
     });
   });
+
+  describe('HSN/SAC code', () => {
+    it('normalizes the code on create and lets update set, replace and clear it', async () => {
+      const subCategory = await makeSubCategory('hsn-code');
+      const created = await ctx.inTenant(() =>
+        inventoryCatalogService.createItem({
+          subCategoryId: subCategory.id,
+          name: 'HSN Drug',
+          code: 'HSN-DRUG-1',
+          unitOfMeasure: 'Tablet',
+          salePrice: 50,
+          hsnSacCode: ' 30049099 ',
+        }),
+      );
+      expect(created.hsnSacCode).toBe('30049099');
+
+      const replaced = await ctx.inTenant(() =>
+        inventoryCatalogService.updateItem(created.id, { hsnSacCode: ' 998314 ' }),
+      );
+      expect(replaced.hsnSacCode).toBe('998314');
+
+      const cleared = await ctx.inTenant(() =>
+        inventoryCatalogService.updateItem(created.id, { hsnSacCode: null }),
+      );
+      expect(cleared.hsnSacCode).toBeNull();
+
+      const blank = await ctx.inTenant(() =>
+        inventoryCatalogService.updateItem(created.id, { hsnSacCode: '   ' }),
+      );
+      expect(blank.hsnSacCode).toBeNull();
+    });
+
+    it('defaults to null when omitted and rejects a code longer than 20 characters', async () => {
+      const subCategory = await makeSubCategory('hsn-code-null');
+      const created = await ctx.inTenant(() =>
+        inventoryCatalogService.createItem({
+          subCategoryId: subCategory.id,
+          name: 'No HSN Drug',
+          code: 'HSN-DRUG-2',
+          unitOfMeasure: 'Tablet',
+        }),
+      );
+      expect(created.hsnSacCode).toBeNull();
+
+      await expect(
+        ctx.inTenant(() =>
+          inventoryCatalogService.updateItem(created.id, { hsnSacCode: 'A'.repeat(21) }),
+        ),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        ctx.inTenant(() =>
+          inventoryCatalogService.createItem({
+            subCategoryId: subCategory.id,
+            name: 'Too Long',
+            code: 'HSN-DRUG-3',
+            unitOfMeasure: 'Tablet',
+            hsnSacCode: 'B'.repeat(21),
+          }),
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
 });

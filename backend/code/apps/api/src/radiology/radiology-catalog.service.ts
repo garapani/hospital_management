@@ -16,6 +16,8 @@ export interface CreateImagingItemInput {
   displaySequence?: number;
   /** Selling price in INR; null = not priced yet. */
   price?: number;
+  /** HSN/SAC code used to resolve the GST rate at charge-capture; null/blank = not set. */
+  hsnSacCode?: string | null;
 }
 
 export interface UpdateImagingItemInput {
@@ -24,6 +26,25 @@ export interface UpdateImagingItemInput {
   displaySequence?: number;
   /** Selling price in INR; null = not priced yet. */
   price?: number;
+  /** HSN/SAC code; null or blank clears it. */
+  hsnSacCode?: string | null;
+}
+
+// Mirrored locally (mirror-don't-extract): the billing module's HSN/SAC normalizer is not
+// imported so radiology stays independent of billing. Codes are trimmed/uppercased for matching;
+// blank clears the value. Max length matches the varchar(20) column and the request DTO.
+function normalizeOptionalHsnSacCode(value: string | null | undefined): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  const code = String(value).trim().toUpperCase();
+  if (!code) {
+    return null;
+  }
+  if (code.length > 20) {
+    throw new BadRequestException('hsnSacCode must be at most 20 characters');
+  }
+  return code;
 }
 
 @Injectable()
@@ -93,6 +114,7 @@ export class RadiologyCatalogService {
           procedureCode: input.procedureCode ?? null,
           displaySequence: input.displaySequence ?? 0,
           price: input.price ?? null,
+          hsnSacCode: normalizeOptionalHsnSacCode(input.hsnSacCode),
         }),
       );
     });
@@ -134,6 +156,9 @@ export class RadiologyCatalogService {
       }
       if (input.price !== undefined) {
         item.price = input.price;
+      }
+      if (input.hsnSacCode !== undefined) {
+        item.hsnSacCode = normalizeOptionalHsnSacCode(input.hsnSacCode);
       }
       return repository.save(item);
     });

@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   Max,
   Min,
   ValidateNested,
@@ -16,9 +17,10 @@ export class CreateInvoiceItemDto {
   @IsString()
   description!: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({ type: String, required: false, maxLength: 20 })
   @IsOptional()
   @IsString()
+  @MaxLength(20)
   hsnSacCode?: string;
 
   @ApiProperty({ type: Number, required: false })

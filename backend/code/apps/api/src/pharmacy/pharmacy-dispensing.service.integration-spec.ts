@@ -13,6 +13,7 @@ import { AccountsService } from '../accounts/accounts.service.js';
 import { PdfService } from '@hospital/pdf';
 import { InvoicesService } from '../billing/invoices.service.js';
 import { BillingSettingsService } from '../billing/billing-settings.service.js';
+import { HsnSacTaxRatesService } from '../billing/hsn-sac-tax-rates.service.js';
 import { AccountingService } from '../accounting/accounting.service.js';
 import { JournalNumberGeneratorService } from '../accounting/journal-number-generator.service.js';
 import { Invoice } from '../billing/entities/invoice.entity.js';
@@ -31,10 +32,15 @@ describe('PharmacyDispensingService (integration)', () => {
   let dispensingService: PharmacyDispensingService;
   let patientsService: PatientsService;
   let billingSettingsService: BillingSettingsService;
+  let hsnSacTaxRatesService: HsnSacTaxRatesService;
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'pharmacy_dispensing' });
     billingSettingsService = new BillingSettingsService(ctx.tenantConnection);
+    hsnSacTaxRatesService = new HsnSacTaxRatesService(
+      ctx.tenantConnection,
+      ctx.tenantContext,
+    );
     inventoryCatalogService = new InventoryCatalogService(ctx.tenantConnection);
     ordersService = new OrdersService(ctx.tenantConnection);
     const accountingService = new AccountingService(
@@ -552,7 +558,11 @@ describe('PharmacyDispensingService (integration)', () => {
       );
     }
 
-    async function makePricedDrugItem(suffix: string, salePrice: number) {
+    async function makePricedDrugItem(
+      suffix: string,
+      salePrice: number,
+      hsnSacCode?: string | null,
+    ) {
       return ctx.inTenant(async () => {
         const category = await inventoryCatalogService.createCategory({ name: `WalkIn Category ${suffix}` });
         const subCategory = await inventoryCatalogService.createSubCategory({
@@ -566,6 +576,7 @@ describe('PharmacyDispensingService (integration)', () => {
           code: `OTC-${suffix}`,
           unitOfMeasure: 'Tablet',
           salePrice,
+          hsnSacCode,
         });
       });
     }
@@ -780,6 +791,57 @@ describe('PharmacyDispensingService (integration)', () => {
       expect(invoiceItems[0].cgstAmount).toBe(0);
       expect(invoiceItems[0].sgstAmount).toBe(0);
       expect(invoiceItems[0].igstAmount).toBe(18); // 100 * 18%
+
+      await ctx.inTenant(() =>
+        billingSettingsService.update({
+          gstin: '27AAAAA0000A1Z5',
+          stateCode: '27',
+          hospitalLegalName: 'Test Hospital',
+          defaultTaxPercent: 0,
+        }),
+      );
+    });
+
+    it('uses the inventory item HSN/SAC override rate instead of defaultTaxPercent on a walk-in sale', async () => {
+      const patient = await makePatient('4470000201');
+      const code = 'WALKIN8-OVR';
+      const item = await makePricedDrugItem('otc-hsn', 100, code);
+      await seedBatch(item.id, 'BATCH-OTC-HSN', daysFromNow(30), 10);
+      await ctx.inTenant(() =>
+        hsnSacTaxRatesService.create({
+          code,
+          description: 'Walk-in sale override',
+          ratePercent: 5,
+          category: 'HSN',
+          effectiveFrom: '2020-01-01',
+        }),
+      );
+      await ctx.inTenant(() =>
+        billingSettingsService.update({
+          gstin: '27AAAAA0000A1Z5',
+          stateCode: '27',
+          hospitalLegalName: 'Test Hospital',
+          defaultTaxPercent: 18,
+        }),
+      );
+
+      const dispensing = await withActor(() =>
+        dispensingService.createWalkInSale({ patientId: patient.id, inventoryItemId: item.id, quantity: 2 }),
+      );
+
+      const invoiceItems = await ctx.inTenant(() =>
+        ctx.tenantConnection.runInTenantSchema((manager) =>
+          manager.getRepository(InvoiceItem).find({ where: { sourceOrderItemId: dispensing.id } }),
+        ),
+      );
+      expect(invoiceItems).toHaveLength(1);
+      expect(invoiceItems[0].hsnSacCode).toBe(code);
+      expect(invoiceItems[0].taxPercent).toBe(5);
+      expect(invoiceItems[0].unitPrice).toBe(100);
+      expect(invoiceItems[0].quantity).toBe(2);
+      expect(invoiceItems[0].cgstAmount).toBe(5); // 200 * 5% = 10, split in half
+      expect(invoiceItems[0].sgstAmount).toBe(5);
+      expect(invoiceItems[0].totalAmount).toBe(210);
 
       await ctx.inTenant(() =>
         billingSettingsService.update({
