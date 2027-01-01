@@ -135,13 +135,16 @@ const NEW_MIGRATION_NAMES = [
   'CreateDoctorSchedulesAndLeaves3000000000010',
   'CreateHsnSacTaxRates3000000000011',
   'CreatePatientConsents3000000000012',
+  'CreateHsnSacOverrides3000000000013',
 ] as const;
 
 // Alphabetical, matching the ORDER BY in newTableNames().
 const NEW_TABLES = [
   'doctor_leaves',
   'doctor_schedules',
-  'hsn_sac_tax_rates',
+  'hsn_sac_rate_override_versions',
+  'hsn_sac_rate_overrides',
+  'hsn_sac_tax_rates_legacy',
   'patient_consents',
 ];
 
@@ -195,18 +198,24 @@ describe('runTenantMigrations backfills migrations 0105–0107 (additive tenant 
     schedules: string;
     leaves: string;
     rates: string;
+    overrides: string;
+    versions: string;
     consents: string;
   }> {
     const [counts]: {
       schedules: string;
       leaves: string;
       rates: string;
+      overrides: string;
+      versions: string;
       consents: string;
     }[] = await ds.query(
       `SELECT
            (SELECT count(*) FROM doctor_schedules)::text AS schedules,
            (SELECT count(*) FROM doctor_leaves)::text AS leaves,
-           (SELECT count(*) FROM hsn_sac_tax_rates)::text AS rates,
+           (SELECT count(*) FROM hsn_sac_tax_rates_legacy)::text AS rates,
+           (SELECT count(*) FROM hsn_sac_rate_overrides)::text AS overrides,
+           (SELECT count(*) FROM hsn_sac_rate_override_versions)::text AS versions,
            (SELECT count(*) FROM patient_consents)::text AS consents`,
     );
     return counts;
@@ -229,7 +238,7 @@ describe('runTenantMigrations backfills migrations 0105–0107 (additive tenant 
     await dataSource.destroy();
   }, 120000);
 
-  it('applies 0105–0107 to a schema at 0104, preserves existing rows, backfills no rows, and is idempotent', async () => {
+  it('applies 0105–0107 and the GST override migration to a schema at 0104, preserves existing rows, and is idempotent', async () => {
     const prefix = TENANT_MIGRATIONS.slice(
       0,
       TENANT_MIGRATIONS.findIndex(
@@ -237,7 +246,8 @@ describe('runTenantMigrations backfills migrations 0105–0107 (additive tenant 
           migration.name === 'CreateDoctorSchedulesAndLeaves3000000000010',
       ),
     );
-    expect(prefix).toHaveLength(TENANT_MIGRATIONS.length - 3);
+    // 0105–0107 plus 0109 (CreateHsnSacOverrides) are the migrations after the prefix.
+    expect(prefix).toHaveLength(TENANT_MIGRATIONS.length - 4);
 
     await tenantProvisioning.provisionTenantSchema(hospitalId, prefix);
     await dataSource.getRepository(Tenant).save({
@@ -263,8 +273,8 @@ describe('runTenantMigrations backfills migrations 0105–0107 (additive tenant 
       expect(await newTableNames(ds)).toEqual(NEW_TABLES);
       expect(await newMigrationNames(ds)).toEqual([...NEW_MIGRATION_NAMES]);
 
-      // 0105–0107 only CREATE TABLE: no row backfill, so the new tables stay empty and the
-      // pre-existing patient row is unchanged.
+      // With no legacy hsn_sac_tax_rates rows, the new override tables stay empty; the legacy
+      // table is retained (renamed) and the pre-existing patient row is unchanged.
       const patients: { patientNo: string; firstName: string }[] =
         await ds.query(
           `SELECT "patientNo", "firstName" FROM patients WHERE "patientNo" = 'EXIST-0001'`,
@@ -276,6 +286,8 @@ describe('runTenantMigrations backfills migrations 0105–0107 (additive tenant 
         schedules: '0',
         leaves: '0',
         rates: '0',
+        overrides: '0',
+        versions: '0',
         consents: '0',
       });
     });
@@ -292,6 +304,142 @@ describe('runTenantMigrations backfills migrations 0105–0107 (additive tenant 
         `SELECT count(*)::text AS count FROM patients`,
       );
       expect(count).toBe('1');
+    });
+  }, 120000);
+});
+
+describe('runTenantMigrations backfills legacy tenant HSN/SAC rates into effective-dated overrides', () => {
+  let dataSource: DataSource;
+  let tenantProvisioning: TenantProvisioningService;
+  const hospitalId = 'test_migrate_tenants_gst_overrides';
+  const schemaName = `tenant_${hospitalId}`;
+
+  async function cleanup(): Promise<void> {
+    await dataSource.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
+    await dataSource.query(`DROP ROLE IF EXISTS "${schemaName}"`);
+    await dataSource.query(`DELETE FROM tenants WHERE "hospitalId" = $1`, [hospitalId]);
+  }
+
+  async function withTenantSchema<T>(work: (ds: DataSource) => Promise<T>): Promise<T> {
+    const ds = createTenantMigrationDataSource(schemaName);
+    await ds.initialize();
+    try {
+      return await work(ds);
+    } finally {
+      await ds.destroy();
+    }
+  }
+
+  beforeAll(async () => {
+    dataSource = createDataSource();
+    await dataSource.initialize();
+    await seedPackagesCatalog(dataSource);
+    tenantProvisioning = new TenantProvisioningService(dataSource);
+    await cleanup();
+  }, 120000);
+
+  afterEach(async () => {
+    await cleanup();
+  }, 120000);
+
+  afterAll(async () => {
+    await cleanup();
+    await dataSource.destroy();
+  }, 120000);
+
+  it('migrates non-deleted legacy rows into override entries + epoch-effective versions, keeps the legacy table intact, and is idempotent', async () => {
+    const overrideMigrationIndex = TENANT_MIGRATIONS.findIndex(
+      (migration) => migration.name === 'CreateHsnSacOverrides3000000000013',
+    );
+    expect(overrideMigrationIndex).toBeGreaterThan(0);
+    await tenantProvisioning.provisionTenantSchema(
+      hospitalId,
+      TENANT_MIGRATIONS.slice(0, overrideMigrationIndex),
+    );
+    await dataSource.getRepository(Tenant).save({
+      hospitalId,
+      hospitalName: 'Migrate Tenants GST Overrides Test',
+      status: 'active',
+    });
+
+    await withTenantSchema(async (ds) => {
+      await ds.query(
+        `INSERT INTO hsn_sac_tax_rates (code, description, "ratePercent", category, "isActive", "createdBy")
+         VALUES
+           ('30049099', 'Legacy active', 12, 'HSN', true, 'legacy-user-1'),
+           ('legacy-inactive', 'Legacy inactive', 5, 'SAC', false, 'legacy-user-2')`,
+      );
+      await ds.query(
+        `INSERT INTO hsn_sac_tax_rates (code, description, "ratePercent", category, "isActive", "createdBy", "deletedAt")
+         VALUES ('LEGACY-DELETED', 'Legacy deleted', 18, 'HSN', true, 'legacy-user-3', now())`,
+      );
+    });
+
+    const result = await runTenantMigrations();
+    expect(result.tenantsSkipped).not.toContain(hospitalId);
+
+    await withTenantSchema(async (ds) => {
+      const overrides: {
+        id: string;
+        code: string;
+        description: string;
+        category: string;
+        isActive: boolean;
+        createdBy: string;
+      }[] = await ds.query(
+        `SELECT id, code, description, category, "isActive", "createdBy"
+         FROM hsn_sac_rate_overrides ORDER BY code`,
+      );
+      expect(
+        overrides.map((row) => [row.code, row.description, row.category, row.isActive, row.createdBy]),
+      ).toEqual([
+        ['30049099', 'Legacy active', 'HSN', true, 'legacy-user-1'],
+        ['LEGACY-INACTIVE', 'Legacy inactive', 'SAC', false, 'legacy-user-2'],
+      ]);
+
+      const versions: {
+        code: string;
+        ratePercent: string;
+        effectiveFrom: string;
+      }[] = await ds.query(
+        `SELECT o.code, v."ratePercent", v."effectiveFrom"::text AS "effectiveFrom"
+         FROM hsn_sac_rate_override_versions v
+         JOIN hsn_sac_rate_overrides o ON o.id = v."overrideId"
+         ORDER BY o.code`,
+      );
+      expect(
+        versions.map((row) => [row.code, Number(row.ratePercent), row.effectiveFrom]),
+      ).toEqual([
+        ['30049099', 12, '1970-01-01'],
+        ['LEGACY-INACTIVE', 5, '1970-01-01'],
+      ]);
+
+      // The legacy table is retained (renamed) with all rows, including the soft-deleted one
+      // that was deliberately not migrated — this is the rollback safety copy.
+      const legacyRows: { code: string }[] = await ds.query(
+        `SELECT code FROM hsn_sac_tax_rates_legacy ORDER BY code`,
+      );
+      expect(legacyRows.map((row) => row.code)).toEqual([
+        '30049099',
+        'LEGACY-DELETED',
+        'legacy-inactive',
+      ]);
+      const legacyTableExists: { table_name: string }[] = await ds.query(
+        `SELECT table_name FROM information_schema.tables
+         WHERE table_schema = $1 AND table_name = 'hsn_sac_tax_rates'`,
+        [schemaName],
+      );
+      expect(legacyTableExists).toHaveLength(0);
+
+      // Re-running the tenant's own migrations applies nothing and changes no rows.
+      await ds.runMigrations({ transaction: 'each' });
+      const [{ count: overrideCount }]: { count: string }[] = await ds.query(
+        `SELECT count(*)::text AS count FROM hsn_sac_rate_overrides`,
+      );
+      const [{ count: versionCount }]: { count: string }[] = await ds.query(
+        `SELECT count(*)::text AS count FROM hsn_sac_rate_override_versions`,
+      );
+      expect({ overrideCount, versionCount }).toEqual({ overrideCount: '2', versionCount: '2' });
     });
   }, 120000);
 });

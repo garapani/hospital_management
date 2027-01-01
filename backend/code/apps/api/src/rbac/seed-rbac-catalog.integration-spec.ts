@@ -385,6 +385,34 @@ describe('seedRbacCatalog (integration)', () => {
     ]);
   });
 
+  it('maps billing.gst-catalog.manage to Super Admin only — hospital admins cannot edit global GST rates', async () => {
+    await seedRbacCatalog(ctx.dataSource);
+    const permission = await ctx.dataSource.getRepository(Permission).findOneOrFail({
+      where: { name: 'billing.gst-catalog.manage' },
+    });
+    const mappings = await ctx.dataSource.getRepository(RolePermission).find({
+      where: { permissionId: permission.id },
+    });
+    const roles = await ctx.dataSource.getRepository(Role).find({
+      where: { id: In(mappings.map((m: RolePermission) => m.roleId)) },
+    });
+    expect(roles.map((r: Role) => r.name)).toEqual(['Super Admin']);
+  });
+
+  it('maps billing.gst-override.manage to Hospital Admin and Super Admin only', async () => {
+    await seedRbacCatalog(ctx.dataSource);
+    const permission = await ctx.dataSource.getRepository(Permission).findOneOrFail({
+      where: { name: 'billing.gst-override.manage' },
+    });
+    const mappings = await ctx.dataSource.getRepository(RolePermission).find({
+      where: { permissionId: permission.id },
+    });
+    const roles = await ctx.dataSource.getRepository(Role).find({
+      where: { id: In(mappings.map((m: RolePermission) => m.roleId)) },
+    });
+    expect(roles.map((r: Role) => r.name).sort()).toEqual(['Hospital Admin', 'Super Admin']);
+  });
+
   // Regression test for the P1 in code-review-findings-2026-08-25.md: Hospital Admin's seed was
   // missing the Lab/Radiology workflow permissions, all Pharmacy permissions, and several
   // Inventory permissions, despite its description claiming "full access within a single hospital

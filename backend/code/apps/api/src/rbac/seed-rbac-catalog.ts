@@ -212,6 +212,20 @@ const PERMISSION_CATALOG: PermissionSeed[] = [
     description: 'View invoices, payments, deposits, and returns',
   },
   {
+    // Phase 8.1: the platform-global HSN/SAC catalog and its effective-dated rate versions are
+    // platform-owned tax master data — only the Super Admin role may create/edit global rates.
+    // Hospital admins can never edit global rates; they may manage their own tenant overrides
+    // via billing.gst-override.manage below.
+    name: 'billing.gst-catalog.manage',
+    description:
+      'Create/update the platform-global HSN/SAC catalog and its effective-dated rate versions (platform-only — Super Admin only).',
+  },
+  {
+    name: 'billing.gst-override.manage',
+    description:
+      'Create/update the tenant\'s own HSN/SAC rate overrides and their effective-dated versions.',
+  },
+  {
     name: 'reporting.read',
     description: 'View reporting events, dashboards, and aggregated metrics.',
   },
@@ -553,6 +567,11 @@ const ROLE_PERMISSION_MAPPINGS: RolePermissionMapping[] = [
   { roleName: 'Receptionist / Front Desk', permissionName: 'billing.read' },
   { roleName: 'Billing/Accounts Staff', permissionName: 'billing.manage' },
   { roleName: 'Billing/Accounts Staff', permissionName: 'billing.read' },
+  // Phase 8.1 GST governance: global catalog edits are Super-Admin-only; tenant overrides are
+  // admin-level tenant configuration (Hospital Admin + Super Admin), not a counter-staff action.
+  { roleName: 'Super Admin', permissionName: 'billing.gst-catalog.manage' },
+  { roleName: 'Super Admin', permissionName: 'billing.gst-override.manage' },
+  { roleName: 'Hospital Admin', permissionName: 'billing.gst-override.manage' },
   // PRD §6.1: read-only scope also includes "Patient (demographics)" — never granted (found live
   // during the 2026-09-02 role-based review). Without it the invoice-list patient-search filter
   // silently returns nothing, and clicking a patient name from an invoice bounces the user to

@@ -14,6 +14,9 @@ import { CashierShiftController } from './cashier-shift.controller.js';
 import { PaymentShiftTagSubscriber } from './payment-shift-tag.subscriber.js';
 import { HsnSacTaxRatesController } from './hsn-sac-tax-rates.controller.js';
 import { HsnSacTaxRatesService } from './hsn-sac-tax-rates.service.js';
+import { HsnSacCatalogController } from './hsn-sac-catalog.controller.js';
+import { HsnSacCatalogService } from './hsn-sac-catalog.service.js';
+import { GstRateResolverService } from './gst-rate-resolver.service.js';
 
 @Module({
   imports: [AccountingModule, PdfModule],
@@ -23,6 +26,7 @@ import { HsnSacTaxRatesService } from './hsn-sac-tax-rates.service.js';
     DepositsController,
     CashierShiftController,
     HsnSacTaxRatesController,
+    HsnSacCatalogController,
   ],
   providers: [
     BillingSettingsService,
@@ -33,7 +37,17 @@ import { HsnSacTaxRatesService } from './hsn-sac-tax-rates.service.js';
     CashierShiftService,
     PaymentShiftTagSubscriber,
     HsnSacTaxRatesService,
+    HsnSacCatalogService,
+    GstRateResolverService,
   ],
-  exports: [BillingSettingsService, InvoicesService, DepositsService, CashierShiftService, HsnSacTaxRatesService],
+  exports: [
+    BillingSettingsService,
+    InvoicesService,
+    DepositsService,
+    CashierShiftService,
+    HsnSacTaxRatesService,
+    HsnSacCatalogService,
+    GstRateResolverService,
+  ],
 })
 export class BillingModule {}

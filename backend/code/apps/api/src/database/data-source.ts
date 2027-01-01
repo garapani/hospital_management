@@ -60,7 +60,11 @@ import { InvoiceItem } from '../billing/entities/invoice-item.entity.js';
 import { Payment } from '../billing/entities/payment.entity.js';
 import { CashierShift } from '../billing/entities/cashier-shift.entity.js';
 import { Deposit } from '../billing/entities/deposit.entity.js';
-import { HsnSacTaxRate } from '../billing/entities/hsn-sac-tax-rate.entity.js';
+import { HsnSacCatalog } from '../billing/entities/hsn-sac-catalog.entity.js';
+import { HsnSacRateVersion } from '../billing/entities/hsn-sac-rate-version.entity.js';
+import { HsnSacRateAudit } from '../billing/entities/hsn-sac-rate-audit.entity.js';
+import { HsnSacRateOverride } from '../billing/entities/hsn-sac-rate-override.entity.js';
+import { HsnSacRateOverrideVersion } from '../billing/entities/hsn-sac-rate-override-version.entity.js';
 import { Return } from '../billing/entities/return.entity.js';
 import { ReportingEvent } from '../reporting/entities/reporting-event.entity.js';
 import { OutboxEvent } from '../outbox/entities/outbox-event.entity.js';
@@ -102,7 +106,7 @@ export function createDataSource(): DataSource {
     username: process.env['DB_USERNAME'] ?? 'hospital_db_user',
     password: dbPassword ?? 'hospital_db_password',
     database: process.env['DB_DATABASE'] ?? 'hospital_db',
-    entities: [Role, Permission, RolePermission, Package, Account, AccountRole, Tenant, AuditRecord, DepartmentCatalog, Department, Ward, Patient, PatientAddress, PatientKin, PatientSequence, PatientConsent, Appointment, DoctorSchedule, DoctorLeave, Vital, ClinicalNote, Diagnosis, Prescription, TriageEntry, Bed, Admission, BedTransfer, DischargeSummary, Order, OrderItem, BillingSettings, BillingSequence, Invoice, InvoiceItem, Payment, CashierShift, Deposit, Return, HsnSacTaxRate, ReportingEvent, LabTestCategory, LabTest, LabTestComponent, LabRequisition, LabResult, RadiologyImagingType, RadiologyImagingItem, RadiologyRequisition, InventoryItemCategory, InventoryItemSubCategory, InventoryItem, InventoryVendor, PurchaseOrder, PurchaseOrderItem, StockBatch, StockBalance, StockTransaction, StockRequisition, StockRequisitionItem, PharmacyDispensing, Notification, FixedAssetCategory, FixedAsset, AssetDepreciationEntry, InsurancePayer, PatientPolicy, InsuranceClaim, LedgerAccount, JournalEntry, JournalLine, WardStockBalance, WardStockBatch, WardStockTransaction, NursingTask, MedicationAdministration, ShiftHandoffNote, OtSurgery, MaternityRecord, CssdInstrument, CssdSterilizationCycle, Employee, Payslip, FractionRule, FractionEntry, HelpdeskTicket, ReferralSource, PatientReferral, SsuCase, VaccinationRecord, Subscription, SubscriptionInvoice, TenantBranding, OutboxEvent],
+    entities: [Role, Permission, RolePermission, Package, Account, AccountRole, Tenant, AuditRecord, DepartmentCatalog, Department, Ward, Patient, PatientAddress, PatientKin, PatientSequence, PatientConsent, Appointment, DoctorSchedule, DoctorLeave, Vital, ClinicalNote, Diagnosis, Prescription, TriageEntry, Bed, Admission, BedTransfer, DischargeSummary, Order, OrderItem, BillingSettings, BillingSequence, Invoice, InvoiceItem, Payment, CashierShift, Deposit, Return, HsnSacCatalog, HsnSacRateVersion, HsnSacRateAudit, HsnSacRateOverride, HsnSacRateOverrideVersion, ReportingEvent, LabTestCategory, LabTest, LabTestComponent, LabRequisition, LabResult, RadiologyImagingType, RadiologyImagingItem, RadiologyRequisition, InventoryItemCategory, InventoryItemSubCategory, InventoryItem, InventoryVendor, PurchaseOrder, PurchaseOrderItem, StockBatch, StockBalance, StockTransaction, StockRequisition, StockRequisitionItem, PharmacyDispensing, Notification, FixedAssetCategory, FixedAsset, AssetDepreciationEntry, InsurancePayer, PatientPolicy, InsuranceClaim, LedgerAccount, JournalEntry, JournalLine, WardStockBalance, WardStockBatch, WardStockTransaction, NursingTask, MedicationAdministration, ShiftHandoffNote, OtSurgery, MaternityRecord, CssdInstrument, CssdSterilizationCycle, Employee, Payslip, FractionRule, FractionEntry, HelpdeskTicket, ReferralSource, PatientReferral, SsuCase, VaccinationRecord, Subscription, SubscriptionInvoice, TenantBranding, OutboxEvent],
     migrations: PLATFORM_MIGRATIONS,
     synchronize: false,
     // Bounds connection acquisition so pool exhaustion fails fast (a thrown, catchable error)

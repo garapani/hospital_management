@@ -37,6 +37,9 @@ describe('public schema purity (integration)', () => {
     );
     expect(rows.map((r) => r.table_name)).toEqual([
       'department_catalog',
+      'hsn_sac_catalog',
+      'hsn_sac_rate_audit_log',
+      'hsn_sac_rate_versions',
       'migrations',
       'packages',
       'permissions',

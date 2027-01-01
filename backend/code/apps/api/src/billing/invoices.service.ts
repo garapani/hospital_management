@@ -10,6 +10,8 @@ import { Deposit } from './entities/deposit.entity.js';
 import { Return } from './entities/return.entity.js';
 import { roundMoney } from './money.util.js';
 import { splitGstTax } from './gst-tax-split.util.js';
+import { todayInIndia } from './gst-date.util.js';
+import { resolveEffectiveGstRate } from './gst-rate-resolver.util.js';
 import { paginate, PaginatedResponseDto, PaginationQueryDto } from '@hospital/pagination';
 import { withAdvisoryLock } from '../database/advisory-lock.util.js';
 import { AccountingService } from '../accounting/accounting.service.js';
@@ -651,28 +653,17 @@ export class InvoicesService {
   }
 
   /**
-   * Resolves an active HSN/SAC GST rate by code via raw SQL against `hsn_sac_tax_rates`
-   * (returns 0 when no matching active rate exists).
+   * Resolves the HSN/SAC GST rate effective on the invoice date through the governance
+   * precedence: active tenant override effective for the date → active platform-global catalog
+   * rate effective for the date → no catalog match (returns 0, preserving the manual-invoice
+   * default; item 8.2 layers per-item auto-capture and the `defaultTaxPercent` fallback on top).
    */
   private async resolveHsnSacTaxRatePercent(
     manager: EntityManager,
     code: string,
   ): Promise<number> {
-    const normalized = code.trim().toUpperCase();
-    if (!normalized) {
-      return 0;
-    }
-    const rows: { ratePercent: string | number }[] = await manager.query(
-      `SELECT "ratePercent" FROM hsn_sac_tax_rates
-       WHERE UPPER(TRIM(code)) = $1 AND "isActive" = true AND "deletedAt" IS NULL
-       LIMIT 1`,
-      [normalized],
-    );
-    if (rows.length === 0) {
-      return 0;
-    }
-    const raw = Number(rows[0].ratePercent);
-    return Number.isFinite(raw) && raw >= 0 && raw <= 100 ? raw : 0;
+    const resolved = await resolveEffectiveGstRate(manager, code, todayInIndia());
+    return resolved ? resolved.ratePercent : 0;
   }
 
   /**

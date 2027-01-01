@@ -28,8 +28,8 @@ import { PayrollService } from '../payroll/payroll.service.js';
 import { InsuranceClaimsService } from '../insurance/insurance-claims.service.js';
 import { Patient } from '../patients/entities/patient.entity.js';
 import { HsnSacTaxRatesService } from '../billing/hsn-sac-tax-rates.service.js';
-import { HsnSacTaxRate } from '../billing/entities/hsn-sac-tax-rate.entity.js';
-import type { HsnSacCategory } from '../billing/entities/hsn-sac-tax-rate.entity.js';
+import { HsnSacRateOverride } from '../billing/entities/hsn-sac-rate-override.entity.js';
+import type { HsnSacCategory } from '../billing/entities/hsn-sac-catalog.entity.js';
 import type { PatientConsentDecisionDto } from '../patients/dto/patient-consent.dto.js';
 import { PLATFORM_TENANT_ID } from '../tenants/platform-tenant.js';
 
@@ -274,9 +274,8 @@ function toDateOnly(value: unknown): string {
 }
 
 /**
- * Ensures the demo HSN/SAC tax-rate catalog exists. Reference data: checked per code on every
- * run, including an already-seeded tenant. Existing codes — including soft-deleted ones, so a
- * rerun can't trip the unique code constraint — are left untouched.
+ * Ensures the demo tenant's HSN/SAC rate overrides exist. Reference data: checked per code on
+ * every run, including an already-seeded tenant. Existing override codes are left untouched.
  */
 export async function ensureDemoHsnSacRates(
   hsnSacTaxRates: HsnSacTaxRatesService,
@@ -286,8 +285,8 @@ export async function ensureDemoHsnSacRates(
     (
       await tenantConnection.runInTenantSchema((manager) =>
         manager
-          .getRepository(HsnSacTaxRate)
-          .find({ withDeleted: true, select: { code: true } }),
+          .getRepository(HsnSacRateOverride)
+          .find({ select: { code: true } }),
       )
     ).map((row) => row.code),
   );

@@ -1,14 +1,31 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { EntityManager, In } from 'typeorm';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
 import { TenantContextService } from '@hospital/tenant-context';
-import { HsnSacCategory, HsnSacTaxRate } from './entities/hsn-sac-tax-rate.entity.js';
+import { buildAuditDiff } from '@hospital/audit-emitter';
+import { AuditRecord } from '../audit/entities/audit-record.entity.js';
+import { HsnSacCategory } from './entities/hsn-sac-catalog.entity.js';
+import { HsnSacRateOverride } from './entities/hsn-sac-rate-override.entity.js';
+import { HsnSacRateOverrideVersion } from './entities/hsn-sac-rate-override-version.entity.js';
+import { normalizeDateOnly, todayInIndia } from './gst-date.util.js';
+import { normalizeHsnSacCode } from './gst-rate-resolver.util.js';
 import { roundMoney } from './money.util.js';
+import type { HsnSacOverrideEntryResponseDto } from './dto/hsn-sac-override-entry-response.dto.js';
+import type { HsnSacOverrideVersionResponseDto } from './dto/hsn-sac-override-version-response.dto.js';
+import type { HsnSacOverrideHistoryResponseDto } from './dto/hsn-sac-override-history-response.dto.js';
 
 export interface CreateHsnSacTaxRateInput {
   code: string;
   description: string;
   ratePercent: number;
   category: HsnSacCategory;
+  /** Defaults to today (India business date). */
+  effectiveFrom?: string;
 }
 
 export interface UpdateHsnSacTaxRateInput {
@@ -16,6 +33,8 @@ export interface UpdateHsnSacTaxRateInput {
   ratePercent?: number;
   category?: HsnSacCategory;
   isActive?: boolean;
+  /** Defaults to today (India business date) when a rate change is supplied. */
+  effectiveFrom?: string;
 }
 
 export interface GstSummaryRow {
@@ -41,6 +60,45 @@ export interface GstSummaryReport {
   };
 }
 
+interface EntrySnapshot {
+  code: string;
+  description: string;
+  category: HsnSacCategory;
+  isActive: boolean;
+}
+
+interface VersionSnapshot {
+  overrideId: string;
+  ratePercent: number;
+  effectiveFrom: string;
+}
+
+function validateRatePercent(value: number): number {
+  const rate = Number(value);
+  if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+    throw new BadRequestException('ratePercent must be a finite number between 0 and 100');
+  }
+  return rate;
+}
+
+function iso(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+/**
+ * Tenant-facing HSN/SAC rates API (Phase 8.1) plus the existing GST summary report.
+ *
+ * The old tenant-scoped `hsn_sac_tax_rates` catalog is now the tenant override layer:
+ * `hsn_sac_rate_overrides` (identity/active flag) + `hsn_sac_rate_override_versions`
+ * (effective-dated rates). Rates are resolved with the precedence tenant override (active,
+ * effective for the date) → platform-global catalog (active, effective for the date) → no match;
+ * see `gst-rate-resolver.util.ts`. Override changes write explicit `audit_records` rows in the
+ * same tenant transaction.
+ *
+ * The legacy request/response shape of GET/POST/PATCH /billing/hsn-sac-rates is preserved for
+ * the existing frontend (the UI rebuild is item 8.7), with `effectiveFrom` added for the version
+ * represented by `ratePercent`; new version/history routes are additive.
+ */
 @Injectable()
 export class HsnSacTaxRatesService {
   constructor(
@@ -48,46 +106,299 @@ export class HsnSacTaxRatesService {
     private readonly tenantContext: TenantContextService,
   ) {}
 
-  async list(): Promise<HsnSacTaxRate[]> {
-    return this.tenantConnection.runInTenantSchema((manager) =>
-      manager.getRepository(HsnSacTaxRate).find({ order: { code: 'ASC' } }),
-    );
-  }
-
-  async create(input: CreateHsnSacTaxRateInput): Promise<HsnSacTaxRate> {
-    const code = input.code.trim().toUpperCase();
+  async list(): Promise<HsnSacOverrideEntryResponseDto[]> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const repo = manager.getRepository(HsnSacTaxRate);
-      const existing = await repo.findOne({ where: { code } });
-      if (existing) {
-        throw new ConflictException(`HSN/SAC tax rate code "${code}" already exists`);
-      }
-      return repo.save(
-        repo.create({
-          code,
-          description: input.description.trim(),
-          ratePercent: input.ratePercent,
-          category: input.category,
-          isActive: true,
-          createdBy: this.tenantContext.getAccountId() ?? 'system',
-        }),
-      );
+      const entries = await manager
+        .getRepository(HsnSacRateOverride)
+        .find({ order: { code: 'ASC' } });
+      const versions = entries.length
+        ? await manager.getRepository(HsnSacRateOverrideVersion).find({
+            where: { overrideId: In(entries.map((entry) => entry.id)) },
+            order: { overrideId: 'ASC', effectiveFrom: 'ASC' },
+          })
+        : [];
+      return entries.map((entry) => this.toEntryDto(entry, versions));
     });
   }
 
-  async update(id: string, input: UpdateHsnSacTaxRateInput): Promise<HsnSacTaxRate> {
+  async getHistory(id: string): Promise<HsnSacOverrideHistoryResponseDto> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const repo = manager.getRepository(HsnSacTaxRate);
-      const rate = await repo.findOne({ where: { id } });
-      if (!rate) {
+      const entry = await manager.getRepository(HsnSacRateOverride).findOne({ where: { id } });
+      if (!entry) {
+        throw new NotFoundException(`HSN/SAC tax rate override ${id} not found`);
+      }
+      const versions = await manager
+        .getRepository(HsnSacRateOverrideVersion)
+        .find({ where: { overrideId: id }, order: { effectiveFrom: 'ASC' } });
+      const recordIds = [entry.id, ...versions.map((version) => version.id)];
+      const auditRows = await manager.getRepository(AuditRecord).find({
+        where: [
+          { tableName: 'hsn_sac_rate_overrides', recordId: In(recordIds) },
+          { tableName: 'hsn_sac_rate_override_versions', recordId: In(recordIds) },
+        ],
+        order: { occurredAt: 'DESC' },
+      });
+      return {
+        entry: this.toEntryDto(entry, versions),
+        versions: versions.map((version) => this.toVersionDto(version)),
+        auditTrail: auditRows.map((row) => ({
+          id: row.id,
+          tableName: row.tableName,
+          recordId: row.recordId,
+          action: row.action,
+          changedByAccountId: row.changedByAccountId,
+          correlationId: row.correlationId,
+          diff: row.diff,
+          occurredAt: iso(row.occurredAt),
+        })),
+      };
+    });
+  }
+
+  async create(input: CreateHsnSacTaxRateInput): Promise<HsnSacOverrideEntryResponseDto> {
+    const code = normalizeHsnSacCode(input.code);
+    if (!code) {
+      throw new BadRequestException('code is required');
+    }
+    const description = input.description.trim();
+    if (!description) {
+      throw new BadRequestException('description is required');
+    }
+    const ratePercent = validateRatePercent(input.ratePercent);
+    const effectiveFrom = input.effectiveFrom
+      ? normalizeDateOnly(input.effectiveFrom)
+      : todayInIndia();
+
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const entryRepo = manager.getRepository(HsnSacRateOverride);
+      const existing = await entryRepo.findOne({ where: { code } });
+      if (existing) {
+        throw new ConflictException(`HSN/SAC tax rate code "${code}" already exists`);
+      }
+      const actor = this.tenantContext.getAccountId() ?? null;
+      const entry = await entryRepo.save(
+        entryRepo.create({
+          code,
+          description,
+          category: input.category,
+          isActive: true,
+          createdBy: actor,
+          updatedBy: actor,
+        }),
+      );
+      const versionRepo = manager.getRepository(HsnSacRateOverrideVersion);
+      const version = await versionRepo.save(
+        versionRepo.create({
+          overrideId: entry.id,
+          ratePercent,
+          effectiveFrom,
+          createdBy: actor,
+          updatedBy: actor,
+        }),
+      );
+      await this.writeAudit(manager, 'hsn_sac_rate_overrides', entry.id, 'create', null, this.entrySnapshot(entry));
+      await this.writeAudit(
+        manager,
+        'hsn_sac_rate_override_versions',
+        version.id,
+        'create',
+        null,
+        this.versionSnapshot(version),
+      );
+      return this.toEntryDto(entry, [version]);
+    });
+  }
+
+  async update(id: string, input: UpdateHsnSacTaxRateInput): Promise<HsnSacOverrideEntryResponseDto> {
+    if (input.effectiveFrom !== undefined && input.ratePercent === undefined) {
+      throw new BadRequestException('effectiveFrom can only be supplied together with ratePercent');
+    }
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const entryRepo = manager.getRepository(HsnSacRateOverride);
+      const entry = await entryRepo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!entry) {
         throw new NotFoundException(`HSN/SAC tax rate ${id} not found`);
       }
-      if (input.description !== undefined) rate.description = input.description.trim();
-      if (input.ratePercent !== undefined) rate.ratePercent = input.ratePercent;
-      if (input.category !== undefined) rate.category = input.category;
-      if (input.isActive !== undefined) rate.isActive = input.isActive;
-      rate.updatedBy = this.tenantContext.getAccountId() ?? null;
-      return repo.save(rate);
+      const actor = this.tenantContext.getAccountId() ?? null;
+      const before = this.entrySnapshot(entry);
+      if (input.description !== undefined) {
+        const description = input.description.trim();
+        if (!description) {
+          throw new BadRequestException('description cannot be blank');
+        }
+        entry.description = description;
+      }
+      if (input.category !== undefined) entry.category = input.category;
+      if (input.isActive !== undefined) entry.isActive = input.isActive;
+      if (JSON.stringify(before) !== JSON.stringify(this.entrySnapshot(entry))) {
+        entry.updatedBy = actor;
+        await entryRepo.save(entry);
+        await this.writeAudit(
+          manager,
+          'hsn_sac_rate_overrides',
+          entry.id,
+          'update',
+          before,
+          this.entrySnapshot(entry),
+        );
+      }
+
+      if (input.ratePercent !== undefined) {
+        const ratePercent = validateRatePercent(input.ratePercent);
+        const effectiveFrom = input.effectiveFrom ? normalizeDateOnly(input.effectiveFrom) : todayInIndia();
+        const today = todayInIndia();
+        if (effectiveFrom < today) {
+          throw new BadRequestException(
+            `effectiveFrom ${effectiveFrom} is in the past; rate changes must be effective today or later`,
+          );
+        }
+        const versionRepo = manager.getRepository(HsnSacRateOverrideVersion);
+        const existingVersion = await versionRepo.findOne({
+          where: { overrideId: id, effectiveFrom },
+        });
+        if (existingVersion) {
+          if (Number(existingVersion.ratePercent) !== ratePercent) {
+            const versionBefore = this.versionSnapshot(existingVersion);
+            existingVersion.ratePercent = ratePercent;
+            existingVersion.updatedBy = actor;
+            const saved = await versionRepo.save(existingVersion);
+            await this.writeAudit(
+              manager,
+              'hsn_sac_rate_override_versions',
+              saved.id,
+              'update',
+              versionBefore,
+              this.versionSnapshot(saved),
+            );
+          }
+        } else {
+          const version = await versionRepo.save(
+            versionRepo.create({
+              overrideId: id,
+              ratePercent,
+              effectiveFrom,
+              createdBy: actor,
+              updatedBy: actor,
+            }),
+          );
+          await this.writeAudit(
+            manager,
+            'hsn_sac_rate_override_versions',
+            version.id,
+            'create',
+            null,
+            this.versionSnapshot(version),
+          );
+        }
+      }
+
+      const versions = await manager
+        .getRepository(HsnSacRateOverrideVersion)
+        .find({ where: { overrideId: id }, order: { effectiveFrom: 'ASC' } });
+      return this.toEntryDto(entry, versions);
+    });
+  }
+
+  async addVersion(
+    id: string,
+    input: { ratePercent: number; effectiveFrom: string },
+  ): Promise<HsnSacOverrideVersionResponseDto> {
+    const ratePercent = validateRatePercent(input.ratePercent);
+    const effectiveFrom = normalizeDateOnly(input.effectiveFrom);
+    const today = todayInIndia();
+    if (effectiveFrom < today) {
+      throw new BadRequestException(
+        `effectiveFrom ${effectiveFrom} is in the past; new versions must be effective today or later`,
+      );
+    }
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const entry = await manager
+        .getRepository(HsnSacRateOverride)
+        .findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!entry) {
+        throw new NotFoundException(`HSN/SAC tax rate override ${id} not found`);
+      }
+      const repo = manager.getRepository(HsnSacRateOverrideVersion);
+      const duplicate = await repo.findOne({ where: { overrideId: id, effectiveFrom } });
+      if (duplicate) {
+        throw new ConflictException(
+          `HSN/SAC override "${entry.code}" already has a rate version effective ${effectiveFrom}`,
+        );
+      }
+      const actor = this.tenantContext.getAccountId() ?? null;
+      const version = await repo.save(
+        repo.create({
+          overrideId: id,
+          ratePercent,
+          effectiveFrom,
+          createdBy: actor,
+          updatedBy: actor,
+        }),
+      );
+      await this.writeAudit(
+        manager,
+        'hsn_sac_rate_override_versions',
+        version.id,
+        'create',
+        null,
+        this.versionSnapshot(version),
+      );
+      return this.toVersionDto(version);
+    });
+  }
+
+  async updateVersion(
+    id: string,
+    versionId: string,
+    input: { ratePercent?: number; effectiveFrom?: string },
+  ): Promise<HsnSacOverrideVersionResponseDto> {
+    if (input.ratePercent === undefined && input.effectiveFrom === undefined) {
+      throw new BadRequestException('At least one of ratePercent or effectiveFrom must be provided');
+    }
+    const today = todayInIndia();
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      await manager
+        .getRepository(HsnSacRateOverride)
+        .findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      const repo = manager.getRepository(HsnSacRateOverrideVersion);
+      const version = await repo.findOne({ where: { id: versionId, overrideId: id } });
+      if (!version) {
+        throw new NotFoundException(`Override version ${versionId} not found for override ${id}`);
+      }
+      if (version.effectiveFrom < today) {
+        throw new ConflictException(
+          `Override version effective ${version.effectiveFrom} is historical and immutable; add a new version from today instead`,
+        );
+      }
+      const before = this.versionSnapshot(version);
+      const nextEffectiveFrom =
+        input.effectiveFrom !== undefined ? normalizeDateOnly(input.effectiveFrom) : version.effectiveFrom;
+      if (nextEffectiveFrom < today) {
+        throw new BadRequestException(
+          `effectiveFrom ${nextEffectiveFrom} is in the past; editable versions must stay effective today or later`,
+        );
+      }
+      if (nextEffectiveFrom !== version.effectiveFrom) {
+        const duplicate = await repo.findOne({ where: { overrideId: id, effectiveFrom: nextEffectiveFrom } });
+        if (duplicate) {
+          throw new ConflictException(`Override already has a rate version effective ${nextEffectiveFrom}`);
+        }
+        version.effectiveFrom = nextEffectiveFrom;
+      }
+      if (input.ratePercent !== undefined) {
+        version.ratePercent = validateRatePercent(input.ratePercent);
+      }
+      version.updatedBy = this.tenantContext.getAccountId() ?? null;
+      const saved = await repo.save(version);
+      await this.writeAudit(
+        manager,
+        'hsn_sac_rate_override_versions',
+        saved.id,
+        'update',
+        before,
+        this.versionSnapshot(saved),
+      );
+      return this.toVersionDto(saved);
     });
   }
 
@@ -161,5 +472,94 @@ export class HsnSacTaxRatesService {
         },
       };
     });
+  }
+
+  private async writeAudit(
+    manager: EntityManager,
+    tableName: string,
+    recordId: string,
+    action: 'create' | 'update',
+    before: unknown,
+    after: unknown,
+  ): Promise<void> {
+    const repo = manager.getRepository(AuditRecord);
+    const diff = buildAuditDiff(
+      HsnSacRateOverride,
+      (before as Record<string, unknown> | null) ?? null,
+      (after as Record<string, unknown> | null) ?? null,
+    );
+    await repo.save(
+      repo.create({
+        tableName,
+        recordId,
+        action,
+        changedByAccountId: this.tenantContext.getAccountId() ?? null,
+        correlationId: this.tenantContext.getCorrelationId() ?? null,
+        diff: diff.length > 0 ? diff : [{ field: '_snapshot', before: before ?? null, after: after ?? null }],
+        occurredAt: new Date(),
+      }),
+    );
+  }
+
+  private entrySnapshot(entry: HsnSacRateOverride): EntrySnapshot {
+    return {
+      code: entry.code,
+      description: entry.description,
+      category: entry.category,
+      isActive: entry.isActive,
+    };
+  }
+
+  private versionSnapshot(version: HsnSacRateOverrideVersion): VersionSnapshot {
+    return {
+      overrideId: version.overrideId,
+      ratePercent: Number(version.ratePercent),
+      effectiveFrom: version.effectiveFrom,
+    };
+  }
+
+  private toEntryDto(
+    entry: HsnSacRateOverride,
+    versions: HsnSacRateOverrideVersion[],
+  ): HsnSacOverrideEntryResponseDto {
+    const ordered = versions
+      .filter((version) => version.overrideId === entry.id)
+      .slice()
+      .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+    const today = todayInIndia();
+    let current: HsnSacRateOverrideVersion | null = null;
+    for (const version of ordered) {
+      if (version.effectiveFrom <= today) {
+        current = version;
+      }
+    }
+    // Legacy flat response must always carry a rate: when only future-dated versions exist, show
+    // the next scheduled one (its effectiveFrom makes clear it is not in force yet).
+    const shown = current ?? ordered[ordered.length - 1] ?? null;
+    return {
+      id: entry.id,
+      code: entry.code,
+      description: entry.description,
+      ratePercent: shown ? Number(shown.ratePercent) : 0,
+      category: entry.category,
+      isActive: entry.isActive,
+      effectiveFrom: shown ? shown.effectiveFrom : '',
+      createdAt: iso(entry.createdAt),
+      updatedAt: iso(entry.updatedAt),
+    };
+  }
+
+  private toVersionDto(version: HsnSacRateOverrideVersion): HsnSacOverrideVersionResponseDto {
+    return {
+      id: version.id,
+      overrideId: version.overrideId,
+      ratePercent: Number(version.ratePercent),
+      effectiveFrom: version.effectiveFrom,
+      editable: version.effectiveFrom >= todayInIndia(),
+      createdAt: iso(version.createdAt),
+      createdBy: version.createdBy ?? null,
+      updatedAt: iso(version.updatedAt),
+      updatedBy: version.updatedBy ?? null,
+    };
   }
 }

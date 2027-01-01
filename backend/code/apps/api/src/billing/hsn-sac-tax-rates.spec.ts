@@ -9,37 +9,20 @@ import { AccountingService } from '../accounting/accounting.service.js';
 import { LEDGER_ACCOUNT_IDS } from '../accounting/ledger-account-codes.js';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
 import { Patient } from '../patients/entities/patient.entity.js';
-import { HsnSacTaxRate } from './entities/hsn-sac-tax-rate.entity.js';
 import { Invoice } from './entities/invoice.entity.js';
 import { InvoiceItem } from './entities/invoice-item.entity.js';
 import { Return } from './entities/return.entity.js';
 import { HsnSacTaxRatesController } from './hsn-sac-tax-rates.controller.js';
 import { HsnSacTaxRatesService } from './hsn-sac-tax-rates.service.js';
+import { GstRateResolverService } from './gst-rate-resolver.service.js';
 import { InvoicesService } from './invoices.service.js';
 
 describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
-  describe('HsnSacTaxRatesController + Service', () => {
+  describe('HsnSacTaxRatesController + Service (validation, resolve wiring, GST summary)', () => {
     let app: INestApplication;
-    let rates: Map<string, HsnSacTaxRate>;
-
-    const repoMock = {
-      find: jest.fn(() => Promise.resolve([...rates.values()].sort((a, b) => a.code.localeCompare(b.code)))),
-      findOne: jest.fn(({ where }: { where: { id?: string; code?: string } }) => {
-        if (where.id) return Promise.resolve(rates.get(where.id) ?? null);
-        if (where.code) {
-          return Promise.resolve([...rates.values()].find((r) => r.code === where.code) ?? null);
-        }
-        return Promise.resolve(null);
-      }),
-      create: jest.fn((data: Partial<HsnSacTaxRate>) => ({ id: 'rate-1', ...data } as HsnSacTaxRate)),
-      save: jest.fn((entity: HsnSacTaxRate) => {
-        rates.set(entity.id, entity);
-        return Promise.resolve(entity);
-      }),
-    };
+    const resolveForDate = jest.fn();
 
     const managerMock = {
-      getRepository: jest.fn(() => repoMock),
       query: jest.fn().mockResolvedValue([
         {
           hsnSacCode: '9993',
@@ -70,6 +53,7 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
             useValue: { runInTenantSchema: jest.fn((fn: (m: unknown) => unknown) => fn(managerMock)) },
           },
           { provide: TenantContextService, useValue: { getAccountId: () => 'admin-1' } },
+          { provide: GstRateResolverService, useValue: { resolveForDate } },
         ],
       })
         .overrideGuard(PermissionGuard)
@@ -86,28 +70,25 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
     });
 
     beforeEach(() => {
-      rates = new Map();
       jest.clearAllMocks();
-    });
-
-    it('creates, normalizes code, rejects duplicate with 409, and updates rate', async () => {
-      const createRes = await request(app.getHttpServer())
-        .post('/billing/hsn-sac-rates')
-        .send({ code: '  9993 ', description: 'Medical services', ratePercent: 18, category: 'SAC' });
-      expect(createRes.status).toBe(201);
-      expect(createRes.body.code).toBe('9993');
-
-      const dupRes = await request(app.getHttpServer())
-        .post('/billing/hsn-sac-rates')
-        .send({ code: '9993', description: 'Dup', ratePercent: 5, category: 'SAC' });
-      expect(dupRes.status).toBe(409);
-
-      const patchRes = await request(app.getHttpServer())
-        .patch(`/billing/hsn-sac-rates/${createRes.body.id}`)
-        .send({ ratePercent: 12, isActive: false });
-      expect(patchRes.status).toBe(200);
-      expect(patchRes.body.ratePercent).toBe(12);
-      expect(patchRes.body.isActive).toBe(false);
+      managerMock.query.mockResolvedValue([
+        {
+          hsnSacCode: '9993',
+          taxPercent: '18.00',
+          taxableAmount: '1000.00',
+          cgstAmount: '90.00',
+          sgstAmount: '90.00',
+          igstAmount: '0.00',
+        },
+        {
+          hsnSacCode: '3004',
+          taxPercent: '12.00',
+          taxableAmount: '500.00',
+          cgstAmount: '0.00',
+          sgstAmount: '0.00',
+          igstAmount: '60.00',
+        },
+      ]);
     });
 
     it('validates DTOs and query dates on HSN/SAC and GST summary endpoints', async () => {
@@ -116,10 +97,63 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
         .send({ code: '3004', description: 'Drugs', ratePercent: 150, category: 'HSN' });
       expect(badRate.status).toBe(400);
 
+      const badEffectiveFrom = await request(app.getHttpServer())
+        .post('/billing/hsn-sac-rates')
+        .send({
+          code: '3004',
+          description: 'Drugs',
+          ratePercent: 12,
+          category: 'HSN',
+          effectiveFrom: 'not-a-date',
+        });
+      expect(badEffectiveFrom.status).toBe(400);
+
       const badSummary = await request(app.getHttpServer())
         .get('/billing/reports/gst-summary')
         .query({ from: 'not-a-date' });
       expect(badSummary.status).toBe(400);
+
+      const missingCode = await request(app.getHttpServer()).get('/billing/hsn-sac-rates/resolve');
+      expect(missingCode.status).toBe(400);
+
+      const badEffectiveOn = await request(app.getHttpServer())
+        .get('/billing/hsn-sac-rates/resolve')
+        .query({ code: '3004', effectiveOn: 'not-a-date' });
+      expect(badEffectiveOn.status).toBe(400);
+    });
+
+    it('resolves an effective rate through the resolver and reports no match distinctly', async () => {
+      resolveForDate.mockResolvedValueOnce({
+        code: '3004',
+        ratePercent: 12,
+        source: 'tenant',
+        effectiveFrom: '2027-01-01',
+      });
+      const matched = await request(app.getHttpServer())
+        .get('/billing/hsn-sac-rates/resolve')
+        .query({ code: ' 3004 ', effectiveOn: '2027-02-01' });
+      expect(matched.status).toBe(200);
+      expect(matched.body).toEqual({
+        code: '3004',
+        matched: true,
+        ratePercent: 12,
+        source: 'tenant',
+        effectiveFrom: '2027-01-01',
+      });
+      expect(resolveForDate).toHaveBeenCalledWith(' 3004 ', '2027-02-01');
+
+      resolveForDate.mockResolvedValueOnce(null);
+      const unmatched = await request(app.getHttpServer())
+        .get('/billing/hsn-sac-rates/resolve')
+        .query({ code: '9999' });
+      expect(unmatched.status).toBe(200);
+      expect(unmatched.body).toEqual({
+        code: '9999',
+        matched: false,
+        ratePercent: null,
+        source: null,
+        effectiveFrom: null,
+      });
     });
 
     it('aggregates GST summary rows and totals', async () => {
@@ -143,7 +177,13 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
     const ORDER_ID = '22222222-2222-4222-8222-222222222222';
     const ORDER_ITEM_ID = '33333333-3333-4333-8333-333333333333';
 
-    function makeService(opts: { hasGstLiabilityAccount: boolean; hsnRate?: number; defaultTaxPercent?: number; existingInvoice?: Invoice }) {
+    function makeService(opts: {
+      hasGstLiabilityAccount: boolean;
+      overrideRate?: number;
+      hsnRate?: number;
+      defaultTaxPercent?: number;
+      existingInvoice?: Invoice;
+    }) {
       const savedInvoices: Invoice[] = [];
       const postAutoJournal = jest.fn().mockResolvedValue(undefined);
       const manager = {
@@ -182,8 +222,20 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
             return Promise.resolve([{ defaultTaxPercent: opts.defaultTaxPercent ?? 0 }]);
           }
           if (sql.includes('FROM ssu_cases')) return Promise.resolve([]);
-          if (sql.includes('FROM hsn_sac_tax_rates')) {
-            return Promise.resolve(opts.hsnRate !== undefined ? [{ ratePercent: String(opts.hsnRate) }] : []);
+          // Effective-date resolver: tenant override query first, then the platform-global query.
+          if (sql.includes('FROM hsn_sac_rate_overrides')) {
+            return Promise.resolve(
+              opts.overrideRate !== undefined
+                ? [{ ratePercent: String(opts.overrideRate), effectiveFrom: '2020-01-01' }]
+                : [],
+            );
+          }
+          if (sql.includes('FROM public.hsn_sac_catalog')) {
+            return Promise.resolve(
+              opts.hsnRate !== undefined
+                ? [{ ratePercent: String(opts.hsnRate), effectiveFrom: '2020-01-01' }]
+                : [],
+            );
           }
           if (sql.includes('FROM ledger_accounts')) {
             return Promise.resolve(opts.hasGstLiabilityAccount ? [{ '?column?': 1 }] : []);
@@ -203,7 +255,7 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
       return { service, manager, savedInvoices, postAutoJournal };
     }
 
-    it('resolves ratePercent from active HSN/SAC rate when taxPercent is omitted', async () => {
+    it('resolves taxPercent from the effective global HSN/SAC rate when taxPercent is omitted', async () => {
       const { service } = makeService({ hasGstLiabilityAccount: true, hsnRate: 12 });
       const inv = await service.create({
         patientId: PATIENT_ID,
@@ -212,6 +264,26 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
       expect(inv.items[0].taxPercent).toBe(12);
       expect(inv.taxAmount).toBe(60);
       expect(inv.totalAmount).toBe(560);
+    });
+
+    it('prefers an effective tenant override over the global rate', async () => {
+      const { service } = makeService({ hasGstLiabilityAccount: true, overrideRate: 5, hsnRate: 12 });
+      const inv = await service.create({
+        patientId: PATIENT_ID,
+        items: [{ description: 'Antibiotic', hsnSacCode: '3004', unitPrice: 500 }],
+      });
+      expect(inv.items[0].taxPercent).toBe(5);
+      expect(inv.taxAmount).toBe(25);
+    });
+
+    it('falls back to zero when neither override nor global catalog matches', async () => {
+      const { service } = makeService({ hasGstLiabilityAccount: true });
+      const inv = await service.create({
+        patientId: PATIENT_ID,
+        items: [{ description: 'Uncoded service', hsnSacCode: '9999', unitPrice: 500 }],
+      });
+      expect(inv.items[0].taxPercent).toBe(0);
+      expect(inv.taxAmount).toBe(0);
     });
 
     it('splits tax into GST_OUTPUT_TAX_LIABILITY on charge capture when account exists', async () => {

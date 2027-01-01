@@ -6,12 +6,13 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
 } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
-import type { HsnSacCategory } from '../entities/hsn-sac-tax-rate.entity.js';
+import type { HsnSacCategory } from '../entities/hsn-sac-catalog.entity.js';
 
 export class CreateHsnSacTaxRateDto {
   @ApiProperty({ type: String })
@@ -35,6 +36,14 @@ export class CreateHsnSacTaxRateDto {
   @ApiProperty({ enum: ['HSN', 'SAC'] })
   @IsIn(['HSN', 'SAC'])
   category!: HsnSacCategory;
+
+  // Optional for backward compatibility with the existing frontend/API: when omitted the
+  // tenant override version is effective from today (India business date).
+  @ApiProperty({ type: String, required: false, example: '2027-04-01' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'effectiveFrom must be a date in YYYY-MM-DD format' })
+  effectiveFrom?: string;
 }
 
 export class UpdateHsnSacTaxRateDto {
@@ -61,6 +70,15 @@ export class UpdateHsnSacTaxRateDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  // When ratePercent changes (or is supplied with effectiveFrom), a tenant override version is
+  // created/updated effective from this date (default: today, India business date). Past-dated
+  // versions are immutable.
+  @ApiProperty({ type: String, required: false, example: '2027-04-01' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'effectiveFrom must be a date in YYYY-MM-DD format' })
+  effectiveFrom?: string;
 }
 
 export class GstSummaryQueryDto {
