@@ -1214,7 +1214,7 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   `6639e13`; CI green on `d66cb0f`; full privacy targeted suites green; critic audit PASS
   (no blockers).
   UI is 8.8; erasure/portal remain out of scope.
-- [ ] **8.6 DPDP retention configuration and named breach contacts (backend).** Add tenant-level
+- [x] **8.6 DPDP retention configuration and named breach contacts (backend).** **Resolved (2027-01-01):** Add tenant-level
   retention-policy configuration by data category with a safe evaluation/dry-run/flagging path;
   do not enable automatic irreversible deletion of PHI, clinical, or billing records this round,
   and do not hard-code statutory durations (defaults disabled until an admin configures them).
@@ -1222,7 +1222,16 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   Update Runbook §8 and the India-compliance roadmap rows #1/#2/#3/#8 to match shipped state.
   Acceptance: configuration APIs and validation, dry-run candidate evaluation without deletions,
   contact storage/audit tests, docs accurate; any category/duration policy left to a documented
-  admin setting rather than invented.
+  admin setting rather than invented. **Implementation:** tenant migration 0114 adds never-deleted
+  `retention_policies` and `breach_contacts`; retention categories Patients/Clinical/Billing/Lab/
+  Radiology with enabled flag, retentionDays 1–36500 and notes (no statutory defaults), GET/PUT,
+  dry-run `evaluate` returning candidate counts + a bounded flagged sample and a same-transaction
+  audit flag, with **no deletion** of domain tables; breach contacts for IncidentCommander/DPO/
+  Legal with name plus at least one of email/phone, GET/PUT, audit and no delete. Runbook §8 and
+  roadmap rows #1/#2/#3/#8 updated; DS §156. Commits `10c2c1a`, `28558e7`; full local suite 161
+  passed/1 skipped suites / 1382 tests; CI green on `28558e7`; critic audit requested. UI is
+  8.8b (in progress); automatic deletion/enforcement, statutory durations, per-patient erasure
+  and portal self-service remain out of scope.
 - [x] **8.7 GST frontend.** **Resolved (2027-01-01):** Build the Super Admin UI for the global HSN/SAC catalog (list,
   effective-dated add/edit, history) and optional tenant overrides; expose `defaultTaxPercent` in
   billing settings; add HSN/SAC fields to the lab, radiology, and inventory/pharmacy item forms;
@@ -1246,6 +1255,9 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   retention-policy and breach-contact configuration screens. Keep the portal staff-mediated (no
   portal self-service this round). Acceptance: permission-gated UI, component/API tests, and
   frontend lint/typecheck/test/build green. Depends on 8.4–8.6.
+  **Progress (2027-01-01):** first slice delivered under task-18 — DataSharing consent + versioned
+  notice UI and data-subject request/grievance screens (commits `94c7bba`, `d9d582c`; frontend CI
+  green on `d9d582c`). Retention-policy + breach-contact screens are in progress under task-17.
 
 ## Dependencies worth calling out explicitly
 
