@@ -5984,3 +5984,47 @@ purity gates were updated for the new table/migration.
 a notice-authoring/publishing admin API or UI (8.8 shows the current notice; publishing is a
 new version row until then), and enforcement at any real outbound sender (none exists). The
 `india-compliance-roadmap.md` #1 row's "not done" notes are updated by Phase 8.6, not here.
+
+## 152. HSN/SAC-driven auto-capture resolves per-item codes against the effective catalog, with defaultTaxPercent only as fallback (Phase 8.2)
+
+Billable catalog items (`lab_tests`, `radiology_imaging_items`, `inventory_items` — pharmacy
+dispensing uses inventory items) carry a nullable `hsnSacCode` (migration `0112`, varchar(20);
+catalog create/update DTOs trim/uppercase it, null or blank clears it). An item may carry a code
+not yet in the catalog; resolution happens at billing time.
+
+`InvoicesService.captureChargeForOrderItem()` and the walk-in pharmacy sale path resolve the
+item's code through the §149 resolver at the **invoice's** IST business date: effective tenant
+override → effective global catalog rate. Only when the item has no code or no matching rate does
+auto-capture fall back to `billing_settings.defaultTaxPercent`. The invoice line snapshots the
+resolved `hsnSacCode`, `taxPercent`, and CGST/SGST/IGST amounts; the code is retained on the line
+even when the default-rate fallback applies. A newly created invoice uses today's business date;
+a line appended to an existing open invoice uses that invoice's date. Existing lines are never
+rewritten. Manual invoice lookup uses the same resolver and explicit `taxPercent` still wins; a
+manual no-match keeps the legacy 0 fallback (the defaultTaxPercent fallback is for auto-captured
+lines only).
+
+The billing-settings API now explicitly returns `defaultTaxPercent` (GET/PATCH); the settings UI
+and catalog-item HSN/SAC fields are 8.7. Migration `0112` is nullable-only and its `down()` drops
+the columns (losing assigned codes); there is no backfill of existing item codes. Tests cover
+lab/radiology/pharmacy-order/walk-in capture, global rates, tenant-override precedence, default
+fallback (no code and unmatched code, with the code retained), future-version and invoice-date
+boundaries, snapshot immutability after a rate change, manual lookup agreement, and an
+auto-capture → invoice → GST-summary historical-rate walk.
+
+## 153. Tenant migration connections use a schema-only search_path; no public fallback (Phase 8.2 CI hardening)
+
+`createTenantMigrationDataSource()` sets `-c search_path=<tenantSchema>` (no `public` fallback).
+If a tenant schema is missing or is dropped mid-run, unqualified tenant DDL now fails loudly
+instead of landing in `public` and recreating the whole tenant baseline there. The only tenant
+migrations that called a public-schema extension function (`uuid_generate_v4()` from pgcrypto in
+`0105`/`0106`) now use the built-in `gen_random_uuid()`; existing tenant schemas keep whatever
+default they were provisioned with (equivalent random UUIDs), new schemas use the built-in.
+Tenant migrations must not rely on unqualified public-schema functions/types — use built-ins or
+an explicit `public.` reference.
+
+`runTenantMigrations()` keeps its pre-run `current_schema()` guard and now catches a schema
+vanishing during `runMigrations()` by re-checking `information_schema.schemata` and skipping
+that tenant; genuine migration failures still throw. This eliminates the parallel-test race
+that had leaked 98 tenant tables plus 16 migration rows into `public` and then made the
+reporting publisher's negative test find a stale `public.reporting_events` and mark its row
+Processed. The public-schema-purity guard is expected to remain green under parallel suite runs.
