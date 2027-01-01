@@ -13,12 +13,15 @@ import { TenantProvisioningService } from './tenant-provisioning.service.js';
  *   - 0110 DataSharing purpose + patient_consents notice attribution columns
  *   - 0112 hsnSacCode on lab_tests, radiology_imaging_items and inventory_items
  *   - 0113 data_subject_requests + grievances (DPDP request and grievance intake)
+ *   - 0114 retention_policies + breach_contacts (DPDP retention config and breach contacts)
  *
  * A scratch tenant schema is provisioned at head, sample rows are written, then each migration's
  * down() is run through TypeORM's real rollback path (`undoLastMigration()` → 0113, 0112, 0110,
- * 0109, 0107, 0106, 0105) and the migration list is re-applied. This proves each down()
+ * 0109, 0107, 0106, 0105 after 0114) and the migration list is re-applied. This proves each down()
  * drops/renames cleanly
  * and that re-applying succeeds — while pinning the data-loss limit:
+ *   - 0114 down() drops retention_policies and breach_contacts (losing their rows); patients
+ *     survives;
  *   - 0113 down() drops both privacy intake tables (losing their rows); patients survives;
  *   - 0110 down() drops the two notice columns and deletes DataSharing consent rows (so the
  *     previous three-purpose check constraint can be restored); other consent rows survive;
@@ -40,10 +43,12 @@ const NEW_MIGRATION_NAMES = [
   'AddDataSharingPurposeAndNoticeCapture3000000000014',
   'AddHsnSacCodeToCatalogItems3000000000015',
   'CreatePrivacyRequestTables3000000000016',
+  'CreateRetentionPolicyAndBreachContactTables3000000000017',
 ] as const;
 
 // Alphabetical, matching the ORDER BY in newTableNames().
 const NEW_TABLES = [
+  'breach_contacts',
   'data_subject_requests',
   'doctor_leaves',
   'doctor_schedules',
@@ -52,12 +57,23 @@ const NEW_TABLES = [
   'hsn_sac_rate_overrides',
   'hsn_sac_tax_rates_legacy',
   'patient_consents',
+  'retention_policies',
 ];
 
-// After 0113 has been rolled back (the privacy tables drop), the remaining 0105–0112 tables are
-// the ones 0110/0109/0107/0106/0105 rollback assertions should still see.
+// After 0114 has been rolled back (the retention-config tables drop), the remaining 0105–0113
+// tables are the ones 0113 rollback assertions should still see.
+const TABLES_AFTER_0114_DOWN = NEW_TABLES.filter(
+  (name) => name !== 'breach_contacts' && name !== 'retention_policies',
+);
+
+// After 0113 has also been rolled back (the privacy tables drop), the remaining 0105–0112 tables
+// are the ones 0110/0109/0107/0106/0105 rollback assertions should still see.
 const TABLES_AFTER_0113_DOWN = NEW_TABLES.filter(
-  (name) => name !== 'data_subject_requests' && name !== 'grievances',
+  (name) =>
+    name !== 'breach_contacts' &&
+    name !== 'data_subject_requests' &&
+    name !== 'grievances' &&
+    name !== 'retention_policies',
 );
 
 async function withTenantSchema<T>(
@@ -107,6 +123,8 @@ async function newTableRowCounts(migrationDataSource: DataSource): Promise<{
   consents: string;
   dataSubjectRequests: string;
   grievances: string;
+  breachContacts: string;
+  retentionPolicies: string;
 }> {
   const [counts]: {
     schedules: string;
@@ -117,6 +135,8 @@ async function newTableRowCounts(migrationDataSource: DataSource): Promise<{
     consents: string;
     dataSubjectRequests: string;
     grievances: string;
+    breachContacts: string;
+    retentionPolicies: string;
   }[] = await migrationDataSource.query(
     `SELECT
          (SELECT count(*) FROM doctor_schedules)::text AS schedules,
@@ -126,7 +146,9 @@ async function newTableRowCounts(migrationDataSource: DataSource): Promise<{
          (SELECT count(*) FROM hsn_sac_rate_override_versions)::text AS "overrideVersions",
          (SELECT count(*) FROM patient_consents)::text AS consents,
          (SELECT count(*) FROM data_subject_requests)::text AS "dataSubjectRequests",
-         (SELECT count(*) FROM grievances)::text AS grievances`,
+         (SELECT count(*) FROM grievances)::text AS grievances,
+         (SELECT count(*) FROM breach_contacts)::text AS "breachContacts",
+         (SELECT count(*) FROM retention_policies)::text AS "retentionPolicies"`,
   );
   return counts;
 }
@@ -226,6 +248,14 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
          VALUES ($1, 'Rollback grievance', 'Rollback grievance details', 'Rollback Patient')`,
         [patientId],
       );
+      await ds.query(
+        `INSERT INTO retention_policies (category, enabled, "retentionDays")
+         VALUES ('Patients', true, 30)`,
+      );
+      await ds.query(
+        `INSERT INTO breach_contacts (role, name, email)
+         VALUES ('DPO', 'Rollback DPO', 'rollback-dpo@example.com')`,
+      );
     });
 
     const migrationDataSource = createTenantMigrationDataSource(rollbackSchema);
@@ -253,6 +283,25 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
         { table_name: 'lab_tests', column_name: 'hsnSacCode' },
         { table_name: 'radiology_imaging_items', column_name: 'hsnSacCode' },
       ]);
+
+      // 0114 down(): retention_policies + breach_contacts drop (losing their rows) and the
+      // migration row is removed; the patient row and the other 0105–0113 tables survive.
+      await migrationDataSource.undoLastMigration();
+      expect(await newTableNames(migrationDataSource, rollbackSchema)).toEqual(
+        TABLES_AFTER_0114_DOWN,
+      );
+      expect(await newMigrationNames(migrationDataSource)).toEqual([
+        NEW_MIGRATION_NAMES[0],
+        NEW_MIGRATION_NAMES[1],
+        NEW_MIGRATION_NAMES[2],
+        NEW_MIGRATION_NAMES[3],
+        NEW_MIGRATION_NAMES[4],
+        NEW_MIGRATION_NAMES[5],
+        NEW_MIGRATION_NAMES[6],
+      ]);
+      const patientsAfter0114Down: { patientNo: string }[] =
+        await migrationDataSource.query(`SELECT "patientNo" FROM patients`);
+      expect(patientsAfter0114Down).toEqual([{ patientNo: 'ROLLBACK-0001' }]);
 
       // 0113 down(): both privacy intake tables drop (losing their rows) and the migration row
       // is removed; the patient row and the other 0105–0112 tables survive.
@@ -422,6 +471,8 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
         consents: '0',
         dataSubjectRequests: '0',
         grievances: '0',
+        breachContacts: '0',
+        retentionPolicies: '0',
       });
       const patientsAfterReapply: { patientNo: string }[] =
         await migrationDataSource.query(`SELECT "patientNo" FROM patients`);
@@ -462,6 +513,25 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
           `SELECT count(*)::text AS "dsrCount" FROM data_subject_requests`,
         );
       expect(dsrCount).toBe('1');
+      // The re-applied retention-configuration tables accept new rows under their constraints.
+      await migrationDataSource.query(
+        `INSERT INTO retention_policies (category, enabled, "retentionDays")
+         VALUES ('Patients', false, NULL)`,
+      );
+      await migrationDataSource.query(
+        `INSERT INTO breach_contacts (role, name, phone)
+         VALUES ('Legal', 'Rollback Legal', '+91 90000 00000')`,
+      );
+      const [{ policyCount, contactCount }]: {
+        policyCount: string;
+        contactCount: string;
+      }[] = await migrationDataSource.query(
+        `SELECT
+           (SELECT count(*) FROM retention_policies)::text AS "policyCount",
+           (SELECT count(*) FROM breach_contacts)::text AS "contactCount"`,
+      );
+      expect(policyCount).toBe('1');
+      expect(contactCount).toBe('1');
     } finally {
       await migrationDataSource.destroy();
     }

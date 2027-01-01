@@ -74,17 +74,18 @@ describe('TenantProvisioningService (integration)', () => {
     }
   });
 
-  it('provisions the doctor availability, HSN/SAC governance, and patient-consent tables with their key constraints', async () => {
+  it('provisions the doctor availability, HSN/SAC governance, patient-consent, privacy, and retention-configuration tables with their key constraints', async () => {
     await service.provisionTenantSchema(tenantId);
 
     const tables: { table_name: string }[] = await dataSource.query(
       `SELECT table_name FROM information_schema.tables
        WHERE table_schema = $1
-         AND table_name IN ('data_subject_requests', 'doctor_schedules', 'doctor_leaves', 'grievances', 'hsn_sac_tax_rates_legacy', 'hsn_sac_rate_overrides', 'hsn_sac_rate_override_versions', 'patient_consents')
+         AND table_name IN ('breach_contacts', 'data_subject_requests', 'doctor_schedules', 'doctor_leaves', 'grievances', 'hsn_sac_tax_rates_legacy', 'hsn_sac_rate_overrides', 'hsn_sac_rate_override_versions', 'patient_consents', 'retention_policies')
        ORDER BY table_name`,
       [schemaName],
     );
     expect(tables.map((row) => row.table_name)).toEqual([
+      'breach_contacts',
       'data_subject_requests',
       'doctor_leaves',
       'doctor_schedules',
@@ -93,6 +94,7 @@ describe('TenantProvisioningService (integration)', () => {
       'hsn_sac_rate_overrides',
       'hsn_sac_tax_rates_legacy',
       'patient_consents',
+      'retention_policies',
     ]);
 
     const migrationRows: { name: string }[] = await dataSource.query(
@@ -103,7 +105,8 @@ describe('TenantProvisioningService (integration)', () => {
          'CreatePatientConsents3000000000012',
          'CreateHsnSacOverrides3000000000013',
          'AddDataSharingPurposeAndNoticeCapture3000000000014',
-         'CreatePrivacyRequestTables3000000000016'
+         'CreatePrivacyRequestTables3000000000016',
+         'CreateRetentionPolicyAndBreachContactTables3000000000017'
        )
        ORDER BY id`,
     );
@@ -114,6 +117,7 @@ describe('TenantProvisioningService (integration)', () => {
       'CreateHsnSacOverrides3000000000013',
       'AddDataSharingPurposeAndNoticeCapture3000000000014',
       'CreatePrivacyRequestTables3000000000016',
+      'CreateRetentionPolicyAndBreachContactTables3000000000017',
     ]);
 
     const constraints: { conname: string; contype: string }[] =
@@ -123,7 +127,7 @@ describe('TenantProvisioningService (integration)', () => {
        JOIN pg_class r ON r.oid = c.conrelid
        JOIN pg_namespace n ON n.oid = r.relnamespace
        WHERE n.nspname = $1
-         AND r.relname IN ('data_subject_requests', 'doctor_schedules', 'doctor_leaves', 'grievances', 'hsn_sac_tax_rates_legacy', 'hsn_sac_rate_overrides', 'hsn_sac_rate_override_versions', 'patient_consents')
+         AND r.relname IN ('breach_contacts', 'data_subject_requests', 'doctor_schedules', 'doctor_leaves', 'grievances', 'hsn_sac_tax_rates_legacy', 'hsn_sac_rate_overrides', 'hsn_sac_rate_override_versions', 'patient_consents', 'retention_policies')
        ORDER BY c.conname`,
         [schemaName],
       );
@@ -160,6 +164,17 @@ describe('TenantProvisioningService (integration)', () => {
         'CHK_grievances_status',
         'CHK_grievances_nonempty',
         'CHK_grievances_resolution_state',
+        'PK_retention_policies_id',
+        'UQ_retention_policies_category',
+        'CHK_retention_policies_category',
+        'CHK_retention_policies_duration',
+        'CHK_retention_policies_enabled_duration',
+        'CHK_retention_policies_notes_nonblank',
+        'PK_breach_contacts_id',
+        'UQ_breach_contacts_role',
+        'CHK_breach_contacts_role',
+        'CHK_breach_contacts_nonempty',
+        'CHK_breach_contacts_contact_method',
       ]),
     );
 
@@ -211,7 +226,7 @@ describe('TenantProvisioningService (integration)', () => {
       await dataSource.query(
         `SELECT indexname FROM pg_indexes
          WHERE schemaname = $1
-           AND tablename IN ('data_subject_requests', 'doctor_schedules', 'doctor_leaves', 'grievances', 'hsn_sac_tax_rates_legacy', 'hsn_sac_rate_overrides', 'hsn_sac_rate_override_versions', 'patient_consents')
+           AND tablename IN ('breach_contacts', 'data_subject_requests', 'doctor_schedules', 'doctor_leaves', 'grievances', 'hsn_sac_tax_rates_legacy', 'hsn_sac_rate_overrides', 'hsn_sac_rate_override_versions', 'patient_consents', 'retention_policies')
          ORDER BY indexname`,
         [schemaName],
       )
@@ -226,6 +241,8 @@ describe('TenantProvisioningService (integration)', () => {
         'UQ_patient_consents_patient_type',
         'IDX_data_subject_requests_patient',
         'IDX_grievances_patient',
+        'UQ_retention_policies_category',
+        'UQ_breach_contacts_role',
       ]),
     );
   });
@@ -279,8 +296,16 @@ describe('TenantProvisioningService (integration)', () => {
          VALUES ($1, 'Provisioning test grievance', 'Provisioning test grievance details', 'Provisioning Test')`,
         [patientId],
       );
+      await queryRunner.query(
+        `INSERT INTO retention_policies (category, enabled, "retentionDays")
+         VALUES ('Patients', true, 30)`,
+      );
+      await queryRunner.query(
+        `INSERT INTO breach_contacts (role, name, email)
+         VALUES ('DPO', 'Provisioning DPO', 'dpo@example.com')`,
+      );
 
-      const [{ schedules, leaves, overrides, versions, consents, requests, grievances }]: {
+      const [{ schedules, leaves, overrides, versions, consents, requests, grievances, retentionPolicies, breachContacts }]: {
         schedules: string;
         leaves: string;
         overrides: string;
@@ -288,6 +313,8 @@ describe('TenantProvisioningService (integration)', () => {
         consents: string;
         requests: string;
         grievances: string;
+        retentionPolicies: string;
+        breachContacts: string;
       }[] = await queryRunner.query(
         `SELECT
            (SELECT count(*) FROM doctor_schedules)::text AS schedules,
@@ -296,9 +323,11 @@ describe('TenantProvisioningService (integration)', () => {
            (SELECT count(*) FROM hsn_sac_rate_override_versions)::text AS versions,
            (SELECT count(*) FROM patient_consents)::text AS consents,
            (SELECT count(*) FROM data_subject_requests)::text AS requests,
-           (SELECT count(*) FROM grievances)::text AS grievances`,
+           (SELECT count(*) FROM grievances)::text AS grievances,
+           (SELECT count(*) FROM retention_policies)::text AS "retentionPolicies",
+           (SELECT count(*) FROM breach_contacts)::text AS "breachContacts"`,
       );
-      expect({ schedules, leaves, overrides, versions, consents, requests, grievances }).toEqual({
+      expect({ schedules, leaves, overrides, versions, consents, requests, grievances, retentionPolicies, breachContacts }).toEqual({
         schedules: '1',
         leaves: '1',
         overrides: '1',
@@ -306,6 +335,8 @@ describe('TenantProvisioningService (integration)', () => {
         consents: '1',
         requests: '1',
         grievances: '1',
+        retentionPolicies: '1',
+        breachContacts: '1',
       });
 
       // The tenant role can read the platform-global catalog (needed by effective-rate

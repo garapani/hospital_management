@@ -139,10 +139,12 @@ const NEW_MIGRATION_NAMES = [
   'AddDataSharingPurposeAndNoticeCapture3000000000014',
   'AddHsnSacCodeToCatalogItems3000000000015',
   'CreatePrivacyRequestTables3000000000016',
+  'CreateRetentionPolicyAndBreachContactTables3000000000017',
 ] as const;
 
 // Alphabetical, matching the ORDER BY in newTableNames().
 const NEW_TABLES = [
+  'breach_contacts',
   'data_subject_requests',
   'doctor_leaves',
   'doctor_schedules',
@@ -151,9 +153,10 @@ const NEW_TABLES = [
   'hsn_sac_rate_overrides',
   'hsn_sac_tax_rates_legacy',
   'patient_consents',
+  'retention_policies',
 ];
 
-describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant tables)', () => {
+describe('runTenantMigrations backfills migrations 0105–0114 (additive tenant tables)', () => {
   let dataSource: DataSource;
   let tenantProvisioning: TenantProvisioningService;
   const hospitalId = 'test_migrate_tenants_0105_0107';
@@ -208,6 +211,8 @@ describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant 
     consents: string;
     dataSubjectRequests: string;
     grievances: string;
+    breachContacts: string;
+    retentionPolicies: string;
   }> {
     const [counts]: {
       schedules: string;
@@ -218,6 +223,8 @@ describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant 
       consents: string;
       dataSubjectRequests: string;
       grievances: string;
+      breachContacts: string;
+      retentionPolicies: string;
     }[] = await ds.query(
       `SELECT
            (SELECT count(*) FROM doctor_schedules)::text AS schedules,
@@ -227,7 +234,9 @@ describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant 
            (SELECT count(*) FROM hsn_sac_rate_override_versions)::text AS versions,
            (SELECT count(*) FROM patient_consents)::text AS consents,
            (SELECT count(*) FROM data_subject_requests)::text AS "dataSubjectRequests",
-           (SELECT count(*) FROM grievances)::text AS grievances`,
+           (SELECT count(*) FROM grievances)::text AS grievances,
+           (SELECT count(*) FROM breach_contacts)::text AS "breachContacts",
+           (SELECT count(*) FROM retention_policies)::text AS "retentionPolicies"`,
     );
     return counts;
   }
@@ -249,7 +258,7 @@ describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant 
     await dataSource.destroy();
   }, 120000);
 
-  it('applies 0105–0110 to a schema at 0104, preserves existing rows, and is idempotent', async () => {
+  it('applies 0105–0114 to a schema at 0104, preserves existing rows, and is idempotent', async () => {
     const prefix = TENANT_MIGRATIONS.slice(
       0,
       TENANT_MIGRATIONS.findIndex(
@@ -257,10 +266,10 @@ describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant 
           migration.name === 'CreateDoctorSchedulesAndLeaves3000000000010',
       ),
     );
-    // 0105–0107 plus 0109 (CreateHsnSacOverrides), 0110 (DataSharing + notice capture), 0112
-    // (per-item HSN/SAC code) and 0113 (DPDP request/grievance intake tables) are the migrations
-    // after the prefix.
-    expect(prefix).toHaveLength(TENANT_MIGRATIONS.length - 7);
+    // 0108 (global catalog), 0109 (CreateHsnSacOverrides), 0110 (DataSharing + notice capture),
+    // 0111 (consent notices), 0112 (per-item HSN/SAC code), 0113 (DPDP request/grievance intake)
+    // and 0114 (retention policies + breach contacts) are the migrations after the prefix.
+    expect(prefix).toHaveLength(TENANT_MIGRATIONS.length - 8);
 
     await tenantProvisioning.provisionTenantSchema(hospitalId, prefix);
     await dataSource.getRepository(Tenant).save({
@@ -316,6 +325,8 @@ describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant 
         consents: '0',
         dataSubjectRequests: '0',
         grievances: '0',
+        breachContacts: '0',
+        retentionPolicies: '0',
       });
     });
 
