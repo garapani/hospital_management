@@ -30,7 +30,10 @@ import { Tenant } from '../tenants/entities/tenant.entity.js';
  *     never run for it. This is what actually closes the race: (2) is a snapshot taken before the
  *     loop starts, so a schema dropped by a concurrent purge *during* the loop (this runner has no
  *     lock over other tenants' purges) would still slip past it; (3) re-checks right at the point
- *     of use, immediately before runMigrations() could write anything.
+ *     of use, immediately before runMigrations() could write anything. A schema can still be
+ *     dropped in the remaining window; the catch around runMigrations() re-checks the schema and
+ *     treats a vanished one as skipped rather than a failure. Because search_path is now
+ *     schema-only, none of these paths can ever fall back into public.
  */
 export async function runTenantMigrations(): Promise<{ tenantsProcessed: number; tenantsSkipped: string[] }> {
   const registryDataSource = createDataSource();
@@ -65,7 +68,23 @@ export async function runTenantMigrations(): Promise<{ tenantsProcessed: number;
         skipped.push(tenant.hospitalId);
         continue;
       }
-      await migrationDataSource.runMigrations({ transaction: 'each' });
+      try {
+        await migrationDataSource.runMigrations({ transaction: 'each' });
+      } catch (error) {
+        // The schema can still disappear after the current_schema() check (a concurrent purge,
+        // or another integration spec's teardown). Re-check before failing: a vanished schema
+        // that is being migrated is a skip, not a migration failure. The schema-only
+        // search_path means this can never silently write into public.
+        const stillExists: { exists: number }[] = await migrationDataSource.query(
+          `SELECT 1 AS exists FROM information_schema.schemata WHERE schema_name = $1`,
+          [schemaName],
+        );
+        if (stillExists.length === 0) {
+          skipped.push(tenant.hospitalId);
+          continue;
+        }
+        throw error;
+      }
     } finally {
       await migrationDataSource.destroy();
     }
