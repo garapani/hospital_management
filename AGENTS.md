@@ -14,10 +14,12 @@ Every agent reads this file before picking up work.
 | Principal Engineer / Architect | **Architect agent** | Technical design, standards, review, high-risk implementation |
 | Engineering Manager / Orchestrator | **Orchestrator agent** | Backlog sequencing, dispatch, status tracking, reporting |
 | Senior Developer | **Senior Developer agent** | Implementation of specified work |
+| Critic / independent reviewer | **Critic agent** | Independent audit of completed work against its scope, acceptance criteria, and standards |
 
 Agent instance names are functional and task-scoped (for example `backend-gst`,
-`frontend-privacy`, `privacy-audit`), not vendor or persona names. Historical instance labels such
-as `claude` or `antigravity-*` are legacy from earlier dispatches.
+`frontend-privacy`, `privacy-audit`; the independent reviewer is `critic`), not vendor or persona
+names. Historical instance labels such as `claude` or `antigravity-*` are legacy from earlier
+dispatches.
 
 ### End user — Tech Lead, final decision maker
 
@@ -66,6 +68,19 @@ Does **not**: edit `Development-Standards.md`, re-sequence `pending-tasks.md`, c
 under `backend/code/libs/` without the Principal Engineer's sign-off, or touch the high-risk
 surfaces unsupervised.
 
+### Critic / independent reviewer
+
+- Independently audits completed items and phases before they are recorded as done, using the task
+  entry, acceptance criteria, and standards as the contract.
+- Re-runs relevant checks and inspects the diff, tests, migrations, permissions, tenant isolation,
+  and docs; reports a clear PASS/FAIL verdict with blocking and non-blocking findings and evidence.
+- Works independently of the implementer and the Orchestrator; an implementer's own report is not
+  sufficient evidence of completion.
+
+Does **not**: edit repo files, implement fixes, make product calls, or accept risk on the Tech
+Lead's behalf. Blocking findings go back to the owning role; disagreements over technical calls go
+to the Principal Engineer, and over scope or risk to the Tech Lead.
+
 ## Routing — which role takes an item
 
 | Item touches | Goes to |
@@ -77,6 +92,10 @@ surfaces unsupervised.
 
 Anything the Senior Developer lands that touches a high-risk surface — even incidentally — gets a Principal Engineer
 review before it is considered done. Batch that review at phase end, not per commit.
+
+Before an item is closed out, the Orchestrator has the Critic independently audit the delivered
+change against its acceptance criteria. Blocking findings go back to the owning role before the
+item is recorded as done.
 
 ## Escalation
 
