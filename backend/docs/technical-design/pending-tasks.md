@@ -1126,8 +1126,10 @@ inside the task.
   `DRILL_PROJECT` overrides break the nested backup call; outbox gauges do a full
   `outbox_events` scan per tenant every 15s (index/retention work needed as volumes grow);
   Deployment-Guide §8's cron example omits `BACKUP_METRICS_DIR` and still shows a stale
-  `new/code` path; timer lifecycle and promtool tests are not yet in CI. None block 7.9's
-  acceptance.
+  `new/code` path; timer lifecycle and promtool tests are not yet in CI; the
+  operational-metrics integration spec can observe `vaidya_outbox_collection_up=0` under
+  full-suite parallel DB load (CI run `53196349924` failed once on it and passed on rerun
+  attempt 2), so the collection/test race needs hardening. None block 7.9's acceptance.
 - [x] **7.10 Contract scanner coverage for `this.api` services.** **Resolved (2027-01-01):** Added 2026-12-31 from the final
   7.5 critic audit: both scanners only match `this.apiClient.*`, but 15 of the 39 frontend
   `*-api.service.ts` files at that time injected ApiClientService as `api` and called `this.api.*` (124 calls:
