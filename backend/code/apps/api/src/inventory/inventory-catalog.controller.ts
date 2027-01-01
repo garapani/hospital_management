@@ -17,6 +17,16 @@ import { CreateInventoryItemDto } from './dto/create-inventory-item.dto.js';
 import { CreateInventoryVendorDto } from './dto/create-inventory-vendor.dto.js';
 import { UpdateInventoryItemDto } from './dto/update-inventory-item.dto.js';
 import { UpdateInventoryItemPriceDto } from './dto/update-price.dto.js';
+import { ApiOkResponse, ApiCreatedResponse } from '@nestjs/swagger';
+import {
+  InventoryCatalogInventoryItemCategoryResponseDto,
+  InventoryCatalogInventoryItemSubCategoryListResponseDto,
+  InventoryCatalogInventoryItemSubCategoryResponseDto,
+  InventoryCatalogInventoryItemListResponseDto,
+  InventoryCatalogInventoryItemResponseDto,
+  InventoryCatalogInventoryVendorListResponseDto,
+  InventoryCatalogInventoryVendorResponseDto,
+} from './dto/inventory-catalog-response.dto.js';
 
 @Controller('inventory')
 @UseGuards(PermissionGuard)
@@ -27,24 +37,37 @@ export class InventoryCatalogController {
 
   @Post('categories')
   @RequirePermission('inventory.catalog.manage')
+  @ApiCreatedResponse({
+    type: InventoryCatalogInventoryItemCategoryResponseDto,
+  })
   async createCategory(@Body() dto: CreateInventoryItemCategoryDto) {
     return this.inventoryCatalogService.createCategory(dto);
   }
 
   @Get('categories')
   @RequirePermission('inventory.read')
+  @ApiOkResponse({
+    type: InventoryCatalogInventoryItemCategoryResponseDto,
+    isArray: true,
+  })
   async listCategories() {
     return this.inventoryCatalogService.listCategories();
   }
 
   @Post('sub-categories')
   @RequirePermission('inventory.catalog.manage')
+  @ApiCreatedResponse({
+    type: InventoryCatalogInventoryItemSubCategoryResponseDto,
+  })
   async createSubCategory(@Body() dto: CreateInventoryItemSubCategoryDto) {
     return this.inventoryCatalogService.createSubCategory(dto);
   }
 
   @Get('categories/:categoryId/sub-categories')
   @RequirePermission('inventory.read')
+  @ApiOkResponse({
+    type: InventoryCatalogInventoryItemSubCategoryListResponseDto,
+  })
   async listSubCategoriesByCategory(
     @Param('categoryId') categoryId: string,
     @Query() query: PaginationQueryDto,
@@ -57,12 +80,14 @@ export class InventoryCatalogController {
 
   @Post('items')
   @RequirePermission('inventory.catalog.manage')
+  @ApiCreatedResponse({ type: InventoryCatalogInventoryItemResponseDto })
   async createItem(@Body() dto: CreateInventoryItemDto) {
     return this.inventoryCatalogService.createItem(dto);
   }
 
   @Get('sub-categories/:subCategoryId/items')
   @RequirePermission('inventory.read')
+  @ApiOkResponse({ type: InventoryCatalogInventoryItemListResponseDto })
   async listItemsBySubCategory(
     @Param('subCategoryId') subCategoryId: string,
     @Query() query: PaginationQueryDto,
@@ -90,6 +115,7 @@ export class InventoryCatalogController {
 
   @Patch('items/:id')
   @RequirePermission('inventory.catalog.manage')
+  @ApiOkResponse({ type: InventoryCatalogInventoryItemResponseDto })
   async updateItem(
     @Param('id') id: string,
     @Body() dto: UpdateInventoryItemDto,
@@ -147,12 +173,14 @@ export class InventoryCatalogController {
 
   @Post('vendors')
   @RequirePermission('inventory.catalog.manage')
+  @ApiCreatedResponse({ type: InventoryCatalogInventoryVendorResponseDto })
   async createVendor(@Body() dto: CreateInventoryVendorDto) {
     return this.inventoryCatalogService.createVendor(dto);
   }
 
   @Get('vendors')
   @RequirePermission('inventory.read')
+  @ApiOkResponse({ type: InventoryCatalogInventoryVendorListResponseDto })
   async listVendors(@Query() query: PaginationQueryDto) {
     return this.inventoryCatalogService.listVendors(query);
   }

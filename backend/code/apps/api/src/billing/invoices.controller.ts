@@ -18,6 +18,15 @@ import { RecordPaymentDto } from './dto/record-payment.dto.js';
 import { CreateReturnDto } from './dto/create-return.dto.js';
 import { ListInvoicesDto } from './dto/list-invoices.dto.js';
 import { ReRunChargeCaptureDto } from './dto/re-run-charge-capture.dto.js';
+import { ApiCreatedResponse, ApiOkResponse } from '@nestjs/swagger';
+import {
+  InvoicesInvoiceWithReturnsResponseDto,
+  InvoicesChargeCaptureResultResponseDto,
+  InvoicesInvoiceListResultResponseDto,
+  InvoicesPaymentResponseDto,
+  InvoicesInvoiceResponseDto,
+  InvoicesInvoiceReturnResponseDto,
+} from './dto/invoices-response.dto.js';
 
 @Controller('billing/invoices')
 @UseGuards(PermissionGuard)
@@ -29,6 +38,7 @@ export class InvoicesController {
 
   @Post()
   @RequirePermission('billing.manage')
+  @ApiCreatedResponse({ type: InvoicesInvoiceWithReturnsResponseDto })
   async create(@Body() dto: CreateInvoiceDto) {
     return this.invoicesService.create(dto);
   }
@@ -37,12 +47,14 @@ export class InvoicesController {
    *  capture was skipped (e.g. it was unpriced at completion time) or failed. */
   @Post('charge-capture')
   @RequirePermission('billing.manage')
+  @ApiCreatedResponse({ type: InvoicesChargeCaptureResultResponseDto })
   async reRunChargeCapture(@Body() dto: ReRunChargeCaptureDto) {
     return this.invoicesService.reRunChargeCapture(dto.orderItemId);
   }
 
   @Get()
   @RequirePermission('billing.read')
+  @ApiOkResponse({ type: InvoicesInvoiceListResultResponseDto })
   async list(@Query() query: ListInvoicesDto) {
     return this.invoicesService.list(query);
   }
@@ -60,24 +72,28 @@ export class InvoicesController {
 
   @Get(':id')
   @RequirePermission('billing.read')
+  @ApiOkResponse({ type: InvoicesInvoiceWithReturnsResponseDto })
   async findOne(@Param('id') id: string) {
     return this.invoicesService.findOne(id);
   }
 
   @Patch(':id/cancel')
   @RequirePermission('billing.manage')
+  @ApiOkResponse({ type: InvoicesInvoiceResponseDto })
   async cancel(@Param('id') id: string) {
     return this.invoicesService.cancel(id);
   }
 
   @Post(':id/payments')
   @RequirePermission('billing.manage')
+  @ApiCreatedResponse({ type: InvoicesPaymentResponseDto })
   async recordPayment(@Param('id') id: string, @Body() dto: RecordPaymentDto) {
     return this.invoicesService.recordPayment(id, dto);
   }
 
   @Post(':id/returns')
   @RequirePermission('billing.manage')
+  @ApiCreatedResponse({ type: InvoicesInvoiceReturnResponseDto })
   async createReturn(@Param('id') id: string, @Body() dto: CreateReturnDto) {
     return this.invoicesService.createReturn(id, dto);
   }

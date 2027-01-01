@@ -18,6 +18,14 @@ import { ProvisionTenantDto } from './dto/provision-tenant.dto.js';
 import { SetTenantRolesDto } from './dto/set-tenant-roles.dto.js';
 import { SetTenantPackageDto } from './dto/set-tenant-package.dto.js';
 import { PurgeTenantDto } from './dto/purge-tenant.dto.js';
+import { ApiCreatedResponse, ApiOkResponse } from '@nestjs/swagger';
+import {
+  TenantsProvisionResultResponseDto,
+  TenantsTenantResponseDto,
+  TenantsTenantListResponseDto,
+  TenantsPurgeResponseDto,
+  TenantsTenantRoleOptionResponseDto,
+} from './dto/tenants-response.dto.js';
 
 const REQUIRED_PERMISSION = 'system-admin.tenants.manage';
 
@@ -29,18 +37,21 @@ export class TenantsController {
   @Post()
   @RequirePermission(REQUIRED_PERMISSION)
   @HttpCode(HttpStatus.CREATED)
+  @ApiCreatedResponse({ type: TenantsProvisionResultResponseDto })
   async provision(@Body() body: ProvisionTenantDto) {
     return this.tenantsService.provisionTenant(body);
   }
 
   @Get()
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: TenantsTenantListResponseDto })
   async list(@Query() query: PaginationQueryDto) {
     return this.tenantsService.listTenants(query);
   }
 
   @Get(':hospitalId')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: TenantsTenantResponseDto })
   async getOne(@Param('hospitalId') hospitalId: string) {
     const tenant = await this.tenantsService.getTenant(hospitalId);
     if (!tenant) {
@@ -51,12 +62,14 @@ export class TenantsController {
 
   @Get(':hospitalId/roles')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: TenantsTenantRoleOptionResponseDto, isArray: true })
   async listRoles(@Param('hospitalId') hospitalId: string) {
     return this.tenantsService.listTenantRoles(hospitalId);
   }
 
   @Patch(':hospitalId/roles')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: TenantsTenantRoleOptionResponseDto, isArray: true })
   async setRoles(
     @Param('hospitalId') hospitalId: string,
     @Body() body: SetTenantRolesDto,
@@ -66,6 +79,7 @@ export class TenantsController {
 
   @Patch(':hospitalId/package')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: TenantsTenantResponseDto })
   async setPackage(
     @Param('hospitalId') hospitalId: string,
     @Body() body: SetTenantPackageDto,
@@ -75,12 +89,14 @@ export class TenantsController {
 
   @Patch(':hospitalId/suspend')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: TenantsTenantResponseDto })
   async suspend(@Param('hospitalId') hospitalId: string) {
     return this.tenantsService.suspendTenant(hospitalId);
   }
 
   @Patch(':hospitalId/reactivate')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: TenantsTenantResponseDto })
   async reactivate(@Param('hospitalId') hospitalId: string) {
     return this.tenantsService.reactivateTenant(hospitalId);
   }
@@ -88,12 +104,14 @@ export class TenantsController {
   /** Soft-delete: keeps schema + data, blocks login, reversible. */
   @Patch(':hospitalId/archive')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: TenantsTenantResponseDto })
   async archive(@Param('hospitalId') hospitalId: string) {
     return this.tenantsService.archiveTenant(hospitalId);
   }
 
   @Patch(':hospitalId/restore')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: TenantsTenantResponseDto })
   async restore(@Param('hospitalId') hospitalId: string) {
     return this.tenantsService.restoreTenant(hospitalId);
   }
@@ -103,7 +121,11 @@ export class TenantsController {
    *  other tenant actions (the frontend API client has no DELETE-with-body). */
   @Patch(':hospitalId/purge')
   @RequirePermission(REQUIRED_PERMISSION)
-  async purge(@Param('hospitalId') hospitalId: string, @Body() body: PurgeTenantDto) {
+  @ApiOkResponse({ type: TenantsPurgeResponseDto })
+  async purge(
+    @Param('hospitalId') hospitalId: string,
+    @Body() body: PurgeTenantDto,
+  ) {
     return this.tenantsService.purgeTenant(hospitalId, body.confirmHospitalId);
   }
 }

@@ -2,6 +2,8 @@ import { Controller, Get } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { TenantContextService } from '@hospital/tenant-context';
 import { PlatformBrandingService } from './platform-branding.service.js';
+import { ApiOkResponse } from '@nestjs/swagger';
+import { TenantBrandingTenantBrandingResponseDto } from './dto/tenant-branding-response.dto.js';
 
 /**
  * Public, unauthenticated read of the caller's own tenant branding — resolved from the
@@ -31,7 +33,10 @@ export class TenantBrandingController {
 
   @Get()
   @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @ApiOkResponse({ type: TenantBrandingTenantBrandingResponseDto })
   async get() {
-    return this.brandingService.getPublicBranding(this.tenantContext.getTenantId());
+    return this.brandingService.getPublicBranding(
+      this.tenantContext.getTenantId(),
+    );
   }
 }

@@ -13,8 +13,13 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { PermissionGuard, RequirePermission } from '@hospital/auth-guards';
-import { MAX_LOGO_BYTES, PlatformBrandingService } from './platform-branding.service.js';
+import {
+  MAX_LOGO_BYTES,
+  PlatformBrandingService,
+} from './platform-branding.service.js';
 import { UpsertBrandingDto } from './dto/upsert-branding.dto.js';
+import { ApiOkResponse, ApiCreatedResponse } from '@nestjs/swagger';
+import { PlatformBrandingTenantBrandingResponseDto } from './dto/platform-branding-response.dto.js';
 
 // Platform-only: Super Admin configures a hospital's white-label look. Same permission as tenant
 // management — this is a tenant-registry-adjacent setting, not a hospital-editable preference.
@@ -37,13 +42,18 @@ export class PlatformBrandingController {
 
   @Get()
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: PlatformBrandingTenantBrandingResponseDto })
   async get(@Param('hospitalId') hospitalId: string) {
     return this.brandingService.getBrandingForAdmin(hospitalId);
   }
 
   @Put()
   @RequirePermission(REQUIRED_PERMISSION)
-  async upsert(@Param('hospitalId') hospitalId: string, @Body() dto: UpsertBrandingDto) {
+  @ApiOkResponse({ type: PlatformBrandingTenantBrandingResponseDto })
+  async upsert(
+    @Param('hospitalId') hospitalId: string,
+    @Body() dto: UpsertBrandingDto,
+  ) {
     return this.brandingService.upsertBranding(hospitalId, dto);
   }
 
@@ -53,11 +63,17 @@ export class PlatformBrandingController {
   // entire upload before the service layer's own MAX_LOGO_BYTES check ever runs — a large enough
   // upload is a memory-pressure vector regardless of the documented 2MB limit. Same cap as the
   // service's own check, exported from there so the two can't drift apart.
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_LOGO_BYTES } }))
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: MAX_LOGO_BYTES } }),
+  )
+  @ApiCreatedResponse({ type: PlatformBrandingTenantBrandingResponseDto })
   async uploadLogo(
     @Param('hospitalId') hospitalId: string,
     @UploadedFile(
-      new ParseFilePipeBuilder().build({ fileIsRequired: true, errorHttpStatusCode: 400 }),
+      new ParseFilePipeBuilder().build({
+        fileIsRequired: true,
+        errorHttpStatusCode: 400,
+      }),
     )
     file: UploadedFileLike,
   ) {
@@ -70,6 +86,7 @@ export class PlatformBrandingController {
 
   @Delete('logo')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: PlatformBrandingTenantBrandingResponseDto })
   async removeLogo(@Param('hospitalId') hospitalId: string) {
     return this.brandingService.removeLogo(hospitalId);
   }

@@ -13,6 +13,8 @@ import { PermissionGuard, RequirePermission } from '@hospital/auth-guards';
 import { RoleManagementService } from './role-management.service.js';
 import { CreateRoleDto } from './dto/create-role.dto.js';
 import { UpdateRoleDto } from './dto/update-role.dto.js';
+import { ApiOkResponse, ApiCreatedResponse } from '@nestjs/swagger';
+import { RoleManagementRoleResponseDto } from './dto/role-management-response.dto.js';
 
 // Platform-only by design: the global role catalog is a super-admin concern (the Global Catalog
 // screen lives in the platform console). Hospital admins map roles to users via the
@@ -27,6 +29,7 @@ export class RoleManagementController {
 
   @Get('roles')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: RoleManagementRoleResponseDto, isArray: true })
   async listRoles() {
     return this.roleManagementService.listRoles();
   }
@@ -34,24 +37,28 @@ export class RoleManagementController {
   @Post('roles')
   @RequirePermission(REQUIRED_PERMISSION)
   @HttpCode(HttpStatus.CREATED)
+  @ApiCreatedResponse({ type: RoleManagementRoleResponseDto })
   async createRole(@Body() body: CreateRoleDto) {
     return this.roleManagementService.createRole(body);
   }
 
   @Patch('roles/:id')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: RoleManagementRoleResponseDto })
   async updateRole(@Param('id') id: string, @Body() body: UpdateRoleDto) {
     return this.roleManagementService.updateRole(id, body);
   }
 
   @Patch('roles/:id/deactivate')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: RoleManagementRoleResponseDto })
   async deactivateRole(@Param('id') id: string) {
     return this.roleManagementService.deactivateRole(id);
   }
 
   @Patch('roles/:id/reactivate')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: RoleManagementRoleResponseDto })
   async reactivateRole(@Param('id') id: string) {
     return this.roleManagementService.reactivateRole(id);
   }

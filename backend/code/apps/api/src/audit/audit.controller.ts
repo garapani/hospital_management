@@ -4,6 +4,8 @@ import { SearchAuditRecordsDto } from './dto/search-audit-records.dto.js';
 import { PermissionGuard, RequirePermission } from '@hospital/auth-guards';
 import { PaginatedResponseDto } from '@hospital/pagination';
 import { AuditRecord } from './entities/audit-record.entity.js';
+import { ApiOkResponse } from '@nestjs/swagger';
+import { AuditAuditRecordListResponseDto } from './dto/audit-response.dto.js';
 
 @Controller('audit')
 @UseGuards(PermissionGuard)
@@ -12,7 +14,10 @@ export class AuditController {
 
   @Get()
   @RequirePermission('audit.read')
-  async search(@Query() query: SearchAuditRecordsDto): Promise<PaginatedResponseDto<AuditRecord>> {
+  @ApiOkResponse({ type: AuditAuditRecordListResponseDto })
+  async search(
+    @Query() query: SearchAuditRecordsDto,
+  ): Promise<PaginatedResponseDto<AuditRecord>> {
     return this.auditService.getAuditRecords(
       {
         startDate: query.startDate ? new Date(query.startDate) : undefined,

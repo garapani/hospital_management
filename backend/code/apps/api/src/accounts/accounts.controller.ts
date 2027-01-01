@@ -15,10 +15,29 @@ import {
 import { PermissionGuard, RequirePermission } from '@hospital/auth-guards';
 import { Account } from './entities/account.entity.js';
 import { AccountsService } from './accounts.service.js';
-import { CreateAccountDto, ChangeOwnPasswordDto, ResetPasswordDto } from './dto/create-account.dto.js';
+import {
+  CreateAccountDto,
+  ChangeOwnPasswordDto,
+  ResetPasswordDto,
+} from './dto/create-account.dto.js';
 import { AssignRoleDto } from './dto/assign-role.dto.js';
 import { SetWardDto } from './dto/set-ward.dto.js';
-import { DirectoryQueryDto, ListAccountsQueryDto } from './dto/accounts-query.dto.js';
+import {
+  DirectoryQueryDto,
+  ListAccountsQueryDto,
+} from './dto/accounts-query.dto.js';
+import { ApiOkResponse, ApiCreatedResponse } from '@nestjs/swagger';
+import {
+  AccountsListResponseDto,
+  AccountsUserWithRolesResponseDto,
+  AccountsCreateUserResultResponseDto,
+  AccountsUserResponseDto,
+  AccountsResetPasswordResponseDto,
+  AccountsUserRoleResponseDto,
+  AccountsRoleDtoResponseDto,
+  AccountsDirectoryEntryResponseDto,
+  AccountsRevokeRoleResponseDto,
+} from './dto/accounts-response.dto.js';
 
 const REQUIRED_PERMISSION = 'identity.accounts.manage';
 const DIRECTORY_PERMISSION = 'identity.accounts.directory';
@@ -36,6 +55,7 @@ export class AccountsController {
   @Post()
   @RequirePermission(REQUIRED_PERMISSION)
   @HttpCode(HttpStatus.CREATED)
+  @ApiCreatedResponse({ type: AccountsCreateUserResultResponseDto })
   async create(@Body() body: CreateAccountDto) {
     // needsPasswordUpdate is decided by the service (true when the initial password was
     // generated, false when the admin supplied one). A generated password is returned once.
@@ -53,15 +73,19 @@ export class AccountsController {
   @Post('me/password')
   @HttpCode(HttpStatus.OK)
   async changeOwnPassword(@Body() body: ChangeOwnPasswordDto) {
-    await this.accountsService.changeOwnPassword(body.currentPassword, body.newPassword);
+    await this.accountsService.changeOwnPassword(
+      body.currentPassword,
+      body.newPassword,
+    );
     return { success: true };
   }
 
   @Get('roles')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: AccountsRoleDtoResponseDto, isArray: true })
   async listRoles() {
     const roles = await this.accountsService.listRoles();
-    return roles.map(r => ({ name: r.name, description: r.description }));
+    return roles.map((r) => ({ name: r.name, description: r.description }));
   }
 
   /**
@@ -72,24 +96,30 @@ export class AccountsController {
    */
   @Get('directory')
   @RequirePermission(DIRECTORY_PERMISSION)
+  @ApiOkResponse({ type: AccountsDirectoryEntryResponseDto, isArray: true })
   async listDirectory(@Query() query: DirectoryQueryDto) {
     return this.accountsService.listDirectory(query.role);
   }
 
   @Get()
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: AccountsListResponseDto })
   async list(@Query() query: ListAccountsQueryDto) {
     const parsedLimit = query.limit ?? 50;
     const parsedOffset = query.offset ?? 0;
     // { items, total } so the frontend can paginate server-side — a hospital with >100 staff
     // previously had no way to see past the first (uncapped-at-100) page (MVP module pass,
     // 2026-08-30; same shape as the reporting list endpoints).
-    const { items, total } = await this.accountsService.listAccounts(parsedLimit, parsedOffset);
+    const { items, total } = await this.accountsService.listAccounts(
+      parsedLimit,
+      parsedOffset,
+    );
     return { items: items.map(toAccountResponse), total };
   }
 
   @Get(':id')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: AccountsUserWithRolesResponseDto })
   async getOne(@Param('id') id: string) {
     const found = await this.accountsService.getAccountWithRoles(id);
     if (!found) {
@@ -105,6 +135,7 @@ export class AccountsController {
 
   @Patch(':id/deactivate')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: AccountsUserResponseDto })
   async deactivate(@Param('id') id: string) {
     const account = await this.accountsService.deactivateAccount(id);
     return toAccountResponse(account);
@@ -112,6 +143,7 @@ export class AccountsController {
 
   @Patch(':id/reactivate')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: AccountsUserResponseDto })
   async reactivate(@Param('id') id: string) {
     const account = await this.accountsService.reactivateAccount(id);
     return toAccountResponse(account);
@@ -119,6 +151,7 @@ export class AccountsController {
 
   @Patch(':id/unlock')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: AccountsUserResponseDto })
   async unlock(@Param('id') id: string) {
     const account = await this.accountsService.adminUnlockAccount(id);
     return toAccountResponse(account);
@@ -129,14 +162,24 @@ export class AccountsController {
   @Post(':id/reset-password')
   @RequirePermission(REQUIRED_PERMISSION)
   @HttpCode(HttpStatus.OK)
-  async resetPassword(@Param('id') id: string, @Body() body: ResetPasswordDto = {}) {
-    const { initialPassword } = await this.accountsService.resetPassword(id, body.password);
-    return initialPassword ? { success: true, initialPassword } : { success: true };
+  @ApiOkResponse({ type: AccountsResetPasswordResponseDto })
+  async resetPassword(
+    @Param('id') id: string,
+    @Body() body: ResetPasswordDto = {},
+  ) {
+    const { initialPassword } = await this.accountsService.resetPassword(
+      id,
+      body.password,
+    );
+    return initialPassword
+      ? { success: true, initialPassword }
+      : { success: true };
   }
 
   /** Assigns or clears (wardId: null) a staff account's ward — see AccountsService.setWard. */
   @Patch(':id/ward')
   @RequirePermission(REQUIRED_PERMISSION)
+  @ApiOkResponse({ type: AccountsUserResponseDto })
   async setWard(@Param('id') id: string, @Body() body: SetWardDto) {
     const account = await this.accountsService.setWard(id, body.wardId ?? null);
     return toAccountResponse(account);
@@ -145,6 +188,7 @@ export class AccountsController {
   @Post(':id/roles')
   @RequirePermission(REQUIRED_PERMISSION)
   @HttpCode(HttpStatus.CREATED)
+  @ApiCreatedResponse({ type: AccountsUserRoleResponseDto })
   async assignRole(@Param('id') id: string, @Body() body: AssignRoleDto) {
     return this.accountsService.assignRole(
       id,
@@ -156,7 +200,11 @@ export class AccountsController {
 
   @Delete(':id/roles/:accountRoleId')
   @RequirePermission(REQUIRED_PERMISSION)
-  async revokeRole(@Param('id') id: string, @Param('accountRoleId') accountRoleId: string) {
+  @ApiOkResponse({ type: AccountsRevokeRoleResponseDto })
+  async revokeRole(
+    @Param('id') id: string,
+    @Param('accountRoleId') accountRoleId: string,
+  ) {
     await this.accountsService.revokeRoleAssignment(id, accountRoleId);
     return { revoked: true };
   }

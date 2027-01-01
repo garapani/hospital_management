@@ -1,6 +1,8 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
 import { PermissionGuard, RequirePermission } from '@hospital/auth-guards';
 import { PackagesService } from './packages.service.js';
+import { ApiOkResponse } from '@nestjs/swagger';
+import { PackagesPackageResponseDto } from './dto/packages-response.dto.js';
 
 /**
  * Platform catalog of sellable packages, consumed by the platform console's tenant-creation form
@@ -14,6 +16,7 @@ export class PackagesController {
 
   @Get()
   @RequirePermission('system-admin.tenants.manage')
+  @ApiOkResponse({ type: PackagesPackageResponseDto, isArray: true })
   async list() {
     return this.packagesService.listPackages();
   }

@@ -34,6 +34,7 @@ import { GstSummaryReportDto } from './dto/gst-summary-report-response.dto.js';
 import { HsnSacTaxRatesService } from './hsn-sac-tax-rates.service.js';
 import { GstRateResolverService } from './gst-rate-resolver.service.js';
 import { GstSummaryExportService } from './gst-summary-export.service.js';
+import { HsnSacTaxRatesHsnSacTaxRateResponseDto } from './dto/hsn-sac-tax-rates-response.dto.js';
 
 // Tenant-scoped HSN/SAC rate overrides and GST summary. The platform-global catalog lives on
 // HsnSacCatalogController under /platform/gst/hsn-sac-catalog — hospital admins can never edit
@@ -50,22 +51,39 @@ export class HsnSacTaxRatesController {
 
   @Get('hsn-sac-rates')
   @RequirePermission('billing.read')
-  @ApiOperation({ summary: 'List this tenant\'s HSN/SAC rate overrides (legacy flat view).' })
+  @ApiOperation({
+    summary: "List this tenant's HSN/SAC rate overrides (legacy flat view).",
+  })
+  @ApiOkResponse({
+    type: HsnSacTaxRatesHsnSacTaxRateResponseDto,
+    isArray: true,
+  })
   async listRates() {
     return this.hsnSacTaxRatesService.list();
   }
 
   @Post('hsn-sac-rates')
   @RequirePermission('billing.gst-override.manage')
-  @ApiOperation({ summary: 'Create a tenant HSN/SAC rate override (effective today unless effectiveFrom is supplied).' })
+  @ApiOperation({
+    summary:
+      'Create a tenant HSN/SAC rate override (effective today unless effectiveFrom is supplied).',
+  })
+  @ApiCreatedResponse({ type: HsnSacTaxRatesHsnSacTaxRateResponseDto })
   async createRate(@Body() dto: CreateHsnSacTaxRateDto) {
     return this.hsnSacTaxRatesService.create(dto);
   }
 
   @Patch('hsn-sac-rates/:id')
   @RequirePermission('billing.gst-override.manage')
-  @ApiOperation({ summary: 'Update a tenant override\'s metadata and/or add/edit today\'s or a future rate version.' })
-  async updateRate(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateHsnSacTaxRateDto) {
+  @ApiOperation({
+    summary:
+      "Update a tenant override's metadata and/or add/edit today's or a future rate version.",
+  })
+  @ApiOkResponse({ type: HsnSacTaxRatesHsnSacTaxRateResponseDto })
+  async updateRate(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateHsnSacTaxRateDto,
+  ) {
     return this.hsnSacTaxRatesService.update(id, dto);
   }
 
@@ -76,8 +94,13 @@ export class HsnSacTaxRatesController {
       'Resolve the effective HSN/SAC rate for a date (tenant override → platform-global catalog → no match).',
   })
   @ApiOkResponse({ type: ResolvedHsnSacRateResponseDto })
-  async resolveRate(@Query() query: ResolveHsnSacRateQueryDto): Promise<ResolvedHsnSacRateResponseDto> {
-    const resolved = await this.gstRateResolverService.resolveForDate(query.code, query.effectiveOn);
+  async resolveRate(
+    @Query() query: ResolveHsnSacRateQueryDto,
+  ): Promise<ResolvedHsnSacRateResponseDto> {
+    const resolved = await this.gstRateResolverService.resolveForDate(
+      query.code,
+      query.effectiveOn,
+    );
     return {
       code: query.code.trim().toUpperCase(),
       matched: resolved !== null,
@@ -93,13 +116,18 @@ export class HsnSacTaxRatesController {
   @RequirePermission('billing.gst-override.manage')
   @ApiOperation({ summary: 'Tenant override version history and audit trail.' })
   @ApiOkResponse({ type: HsnSacOverrideHistoryResponseDto })
-  async getRateHistory(@Param('id', ParseUUIDPipe) id: string): Promise<HsnSacOverrideHistoryResponseDto> {
+  async getRateHistory(
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<HsnSacOverrideHistoryResponseDto> {
     return this.hsnSacTaxRatesService.getHistory(id);
   }
 
   @Post('hsn-sac-rates/:id/versions')
   @RequirePermission('billing.gst-override.manage')
-  @ApiOperation({ summary: 'Add an effective-dated tenant override version (today or future).' })
+  @ApiOperation({
+    summary:
+      'Add an effective-dated tenant override version (today or future).',
+  })
   @ApiCreatedResponse({ type: HsnSacOverrideVersionResponseDto })
   async addRateVersion(
     @Param('id', ParseUUIDPipe) id: string,
@@ -110,7 +138,10 @@ export class HsnSacTaxRatesController {
 
   @Patch('hsn-sac-rates/:id/versions/:versionId')
   @RequirePermission('billing.gst-override.manage')
-  @ApiOperation({ summary: 'Edit a today-or-future tenant override version (past versions are immutable).' })
+  @ApiOperation({
+    summary:
+      'Edit a today-or-future tenant override version (past versions are immutable).',
+  })
   @ApiOkResponse({ type: HsnSacOverrideVersionResponseDto })
   async updateRateVersion(
     @Param('id', ParseUUIDPipe) id: string,
@@ -129,7 +160,9 @@ export class HsnSacTaxRatesController {
       'Date bounds (`from`/`to`) are inclusive and compare the invoice creation date in India (Asia/Kolkata). Cancelled and soft-deleted invoices are excluded. Not an official GSTR-1/3B filing format.',
   })
   @ApiOkResponse({ type: GstSummaryReportDto })
-  async getGstSummary(@Query() query: GstSummaryQueryDto): Promise<GstSummaryReportDto> {
+  async getGstSummary(
+    @Query() query: GstSummaryQueryDto,
+  ): Promise<GstSummaryReportDto> {
     return this.hsnSacTaxRatesService.getGstSummary(query.from, query.to);
   }
 
@@ -138,32 +171,49 @@ export class HsnSacTaxRatesController {
   @Header('Content-Disposition', 'attachment; filename="gst-summary.csv"')
   @RequirePermission('billing.read')
   @ApiOperation({
-    summary: 'Download the internal GST outward-supply summary as RFC 4180 CSV.',
+    summary:
+      'Download the internal GST outward-supply summary as RFC 4180 CSV.',
     description:
       'One HSN_SAC row per HSN/SAC + tax-rate bucket, a TOTAL row, and an INVOICE_TOTALS row (invoice-header totals) for reconciliation. Accepts the same from/to filters as GET /billing/reports/gst-summary.',
   })
   @ApiProduces('text/csv')
-  @ApiOkResponse({ description: 'RFC 4180 CSV text with CRLF line endings.', schema: { type: 'string' } })
-  async exportGstSummaryCsv(@Query() query: GstSummaryQueryDto): Promise<string> {
+  @ApiOkResponse({
+    description: 'RFC 4180 CSV text with CRLF line endings.',
+    schema: { type: 'string' },
+  })
+  async exportGstSummaryCsv(
+    @Query() query: GstSummaryQueryDto,
+  ): Promise<string> {
     return this.gstSummaryExportService.exportCsv(query.from, query.to);
   }
 
   @Get('reports/gst-summary/export.xlsx')
-  @Header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  @Header(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  )
   @Header('Content-Disposition', 'attachment; filename="gst-summary.xlsx"')
   @RequirePermission('billing.read')
   @ApiOperation({
-    summary: 'Download the internal GST outward-supply summary as an XLSX workbook.',
+    summary:
+      'Download the internal GST outward-supply summary as an XLSX workbook.',
     description:
       'One "GST Summary" sheet mirroring the CSV table: HSN_SAC rows, a TOTAL row, and an INVOICE_TOTALS row for reconciliation. Accepts the same from/to filters as GET /billing/reports/gst-summary.',
   })
-  @ApiProduces('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  @ApiProduces(
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  )
   @ApiOkResponse({
     description: 'XLSX workbook binary (StreamableFile).',
     schema: { type: 'string', format: 'binary' },
   })
-  async exportGstSummaryExcel(@Query() query: GstSummaryQueryDto): Promise<StreamableFile> {
-    const buffer = await this.gstSummaryExportService.exportXlsx(query.from, query.to);
+  async exportGstSummaryExcel(
+    @Query() query: GstSummaryQueryDto,
+  ): Promise<StreamableFile> {
+    const buffer = await this.gstSummaryExportService.exportXlsx(
+      query.from,
+      query.to,
+    );
     return new StreamableFile(buffer);
   }
 }

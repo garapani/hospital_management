@@ -14,6 +14,12 @@ import { CreateLabTestDto } from './dto/create-lab-test.dto.js';
 import { CreateLabTestComponentDto } from './dto/create-lab-test-component.dto.js';
 import { UpdateLabTestDto } from './dto/update-lab-test.dto.js';
 import { UpdateLabTestPriceDto } from './dto/update-price.dto.js';
+import { ApiOkResponse, ApiCreatedResponse } from '@nestjs/swagger';
+import {
+  LabCatalogLabTestCategoryResponseDto,
+  LabCatalogLabTestResponseDto,
+  LabCatalogLabTestComponentResponseDto,
+} from './dto/lab-catalog-response.dto.js';
 
 @Controller('lab')
 @UseGuards(PermissionGuard)
@@ -28,6 +34,7 @@ export class LabCatalogController {
 
   @Get('categories')
   @RequirePermission('lab.read')
+  @ApiOkResponse({ type: LabCatalogLabTestCategoryResponseDto, isArray: true })
   async listCategories() {
     return this.labCatalogService.listCategories();
   }
@@ -46,18 +53,21 @@ export class LabCatalogController {
 
   @Post('tests')
   @RequirePermission('lab.catalog.manage')
+  @ApiCreatedResponse({ type: LabCatalogLabTestResponseDto })
   async createTest(@Body() dto: CreateLabTestDto) {
     return this.labCatalogService.createTest(dto);
   }
 
   @Patch('tests/:id')
   @RequirePermission('lab.catalog.manage')
+  @ApiOkResponse({ type: LabCatalogLabTestResponseDto })
   async updateTest(@Param('id') id: string, @Body() dto: UpdateLabTestDto) {
     return this.labCatalogService.updateTest(id, dto);
   }
 
   @Get('categories/:categoryId/tests')
   @RequirePermission('lab.read')
+  @ApiOkResponse({ type: LabCatalogLabTestResponseDto, isArray: true })
   async listTestsByCategory(@Param('categoryId') categoryId: string) {
     return this.labCatalogService.listTestsByCategory(categoryId);
   }
@@ -100,6 +110,7 @@ export class LabCatalogController {
 
   @Get('tests/:testId/components')
   @RequirePermission('lab.read')
+  @ApiOkResponse({ type: LabCatalogLabTestComponentResponseDto, isArray: true })
   async listComponentsByTest(@Param('testId') testId: string) {
     return this.labCatalogService.listComponentsByTest(testId);
   }

@@ -13,6 +13,11 @@ import { CreateRadiologyImagingTypeDto } from './dto/create-radiology-imaging-ty
 import { CreateRadiologyImagingItemDto } from './dto/create-radiology-imaging-item.dto.js';
 import { UpdateRadiologyImagingItemDto } from './dto/update-radiology-imaging-item.dto.js';
 import { UpdateRadiologyItemPriceDto } from './dto/update-price.dto.js';
+import { ApiOkResponse, ApiCreatedResponse } from '@nestjs/swagger';
+import {
+  RadiologyCatalogRadiologyImagingTypeResponseDto,
+  RadiologyCatalogRadiologyImagingItemResponseDto,
+} from './dto/radiology-catalog-response.dto.js';
 
 @Controller('radiology')
 @UseGuards(PermissionGuard)
@@ -29,6 +34,10 @@ export class RadiologyCatalogController {
 
   @Get('types')
   @RequirePermission('radiology.read')
+  @ApiOkResponse({
+    type: RadiologyCatalogRadiologyImagingTypeResponseDto,
+    isArray: true,
+  })
   async listTypes() {
     return this.radiologyCatalogService.listTypes();
   }
@@ -47,12 +56,17 @@ export class RadiologyCatalogController {
 
   @Post('items')
   @RequirePermission('radiology.catalog.manage')
+  @ApiCreatedResponse({ type: RadiologyCatalogRadiologyImagingItemResponseDto })
   async createItem(@Body() dto: CreateRadiologyImagingItemDto) {
     return this.radiologyCatalogService.createItem(dto);
   }
 
   @Get('types/:imagingTypeId/items')
   @RequirePermission('radiology.read')
+  @ApiOkResponse({
+    type: RadiologyCatalogRadiologyImagingItemResponseDto,
+    isArray: true,
+  })
   async listItemsByType(@Param('imagingTypeId') imagingTypeId: string) {
     return this.radiologyCatalogService.listItemsByType(imagingTypeId);
   }
@@ -65,6 +79,7 @@ export class RadiologyCatalogController {
 
   @Patch('items/:id')
   @RequirePermission('radiology.catalog.manage')
+  @ApiOkResponse({ type: RadiologyCatalogRadiologyImagingItemResponseDto })
   async updateItem(
     @Param('id') id: string,
     @Body() dto: UpdateRadiologyImagingItemDto,

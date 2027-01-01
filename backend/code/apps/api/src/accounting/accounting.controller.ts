@@ -21,6 +21,16 @@ import {
   ListJournalsQueryDto,
   UpdateLedgerAccountDto,
 } from './dto/accounting.dto.js';
+import { ApiOkResponse, ApiCreatedResponse } from '@nestjs/swagger';
+import {
+  AccountingLedgerAccountResponseDto,
+  AccountingJournalListResultResponseDto,
+  AccountingJournalWithLinesResponseDto,
+  AccountingJournalEntryResponseDto,
+  AccountingTrialBalanceRowResponseDto,
+  AccountingIncomeStatementResponseDto,
+  AccountingBalanceSheetResponseDto,
+} from './dto/accounting-response.dto.js';
 
 @Controller('accounting')
 @UseGuards(PermissionGuard)
@@ -33,18 +43,21 @@ export class AccountingController {
   // Chart of accounts
   @Post('accounts')
   @RequirePermission('accounting.manage')
+  @ApiCreatedResponse({ type: AccountingLedgerAccountResponseDto })
   async createAccount(@Body() dto: CreateLedgerAccountDto) {
     return this.accountingService.createAccount(dto);
   }
 
   @Get('accounts')
   @RequirePermission('accounting.read')
+  @ApiOkResponse({ type: AccountingLedgerAccountResponseDto, isArray: true })
   async listAccounts() {
     return this.accountingService.listAccounts();
   }
 
   @Patch('accounts/:id')
   @RequirePermission('accounting.manage')
+  @ApiOkResponse({ type: AccountingLedgerAccountResponseDto })
   async updateAccount(
     @Param('id') id: string,
     @Body() dto: UpdateLedgerAccountDto,
@@ -54,12 +67,14 @@ export class AccountingController {
 
   @Patch('accounts/:id/deactivate')
   @RequirePermission('accounting.manage')
+  @ApiOkResponse({ type: AccountingLedgerAccountResponseDto })
   async deactivateAccount(@Param('id') id: string) {
     return this.accountingService.deactivateAccount(id);
   }
 
   @Patch('accounts/:id/reactivate')
   @RequirePermission('accounting.manage')
+  @ApiOkResponse({ type: AccountingLedgerAccountResponseDto })
   async reactivateAccount(@Param('id') id: string) {
     return this.accountingService.reactivateAccount(id);
   }
@@ -67,24 +82,28 @@ export class AccountingController {
   // Journal entries
   @Post('journals')
   @RequirePermission('accounting.manage')
+  @ApiCreatedResponse({ type: AccountingJournalEntryResponseDto })
   async createJournal(@Body() dto: CreateJournalDto) {
     return this.accountingService.createJournal(dto);
   }
 
   @Get('journals')
   @RequirePermission('accounting.read')
+  @ApiOkResponse({ type: AccountingJournalListResultResponseDto })
   async listJournals(@Query() query: ListJournalsQueryDto) {
     return this.accountingService.listJournals(query);
   }
 
   @Get('journals/:id')
   @RequirePermission('accounting.read')
+  @ApiOkResponse({ type: AccountingJournalWithLinesResponseDto })
   async getJournal(@Param('id') id: string) {
     return this.accountingService.getJournal(id);
   }
 
   @Post('journals/:id/post')
   @RequirePermission('accounting.manage')
+  @ApiCreatedResponse({ type: AccountingJournalEntryResponseDto })
   async postJournal(@Param('id') id: string) {
     return this.accountingService.postJournal(id);
   }
@@ -92,18 +111,21 @@ export class AccountingController {
   // Reports
   @Get('reports/trial-balance')
   @RequirePermission('accounting.read')
+  @ApiOkResponse({ type: AccountingTrialBalanceRowResponseDto, isArray: true })
   async trialBalance(@Query() query: AccountingDateRangeQueryDto) {
     return this.accountingService.trialBalance(query.from, query.to);
   }
 
   @Get('reports/income-statement')
   @RequirePermission('accounting.read')
+  @ApiOkResponse({ type: AccountingIncomeStatementResponseDto })
   async incomeStatement(@Query() query: AccountingDateRangeQueryDto) {
     return this.accountingService.incomeStatement(query.from, query.to);
   }
 
   @Get('reports/balance-sheet')
   @RequirePermission('accounting.read')
+  @ApiOkResponse({ type: AccountingBalanceSheetResponseDto })
   async balanceSheet(@Query() query: AsOfQueryDto) {
     return this.accountingService.balanceSheet(query.asOf);
   }
