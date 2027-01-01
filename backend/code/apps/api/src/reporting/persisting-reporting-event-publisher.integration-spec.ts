@@ -447,8 +447,13 @@ describe('PersistingReportingEventPublisher (integration)', () => {
       });
 
       await drain(revenueCtx.tenantId);
+      // Derive the window from the clock: this test previously hard-coded 2026 and started
+      // returning 0 once the calendar advanced to 2027.
+      const dayMs = 24 * 60 * 60 * 1000;
+      const from = new Date(Date.now() - dayMs).toISOString().slice(0, 10);
+      const to = new Date(Date.now() + dayMs).toISOString().slice(0, 10);
       const revenue = await inTenant(revenueCtx.tenantId, () =>
-        reportingQueryService.getRevenue({ from: '2026-01-01', to: '2026-12-31' }),
+        reportingQueryService.getRevenue({ from, to }),
       );
       const total = revenue.reduce((sum, row) => sum + row.totalAmount, 0);
       // 2000 payment - 500 return = 1500; the 5000 deposit is excluded (it becomes revenue only
