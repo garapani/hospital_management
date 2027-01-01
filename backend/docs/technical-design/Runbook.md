@@ -524,8 +524,19 @@ pressure once a real writer (e.g. DICOM in Phase 2, reporting exports in Phase 6
 
 Scope: personal data and PHI processed by this platform under India's Digital Personal Data
 Protection (DPDP) Act, 2023 (and applicable rules once notified). **Status: operational
-checklist — legal counsel must confirm final statutory notification timelines, wording, and
-appointed Data Protection Officer (DPO) / Grievance Officer contacts.**
+checklist — legal counsel must confirm final statutory notification timelines and wording.
+Named breach contacts are tenant-configured (Incident Commander / DPO / Legal) in the tenant
+schema through the privacy API; see Contacts below.**
+
+Breach contacts are stored per tenant in `breach_contacts` (migration `0114`) — one named contact
+per role, with name and at least one of email/phone. Read the current contacts with
+`GET /privacy/breach-contacts` (`privacy.read`); configure or replace one with
+`PUT /privacy/breach-contacts/:role` (`privacy.manage`, roles `IncidentCommander`, `DPO`,
+`Legal`). Changes are captured in the tenant audit trail. These contacts are operational owners
+for this runbook, not a substitute for the platform's own legal escalation path; the 8.8 UI is
+still pending, so configure them through the API before go-live. Also note that
+`POST /privacy/retention-policies/evaluate` is a dry-run/flagging check only — there is no
+automatic deletion or breach-detection/notification automation in this release.
 
 ### 1. Detection & triage (first 1 hour)
 - Classify the incident: unauthorized access, cross-tenant exposure, credential compromise,
@@ -542,6 +553,9 @@ appointed Data Protection Officer (DPO) / Grievance Officer contacts.**
 ### 2. Evidence preservation & investigation
 - Export `audit_records` (and any un-drained `outbox_events`) for the affected tenant schema(s) and
   correlate timestamps against API structured logs (`correlationId`, `tenantId`, `accountId`).
+- If a tenant's retention policies are configured, the `retention_policies` audit rows
+  (`action = 'read'`, `diff` field `retentionEvaluation`) record dry-run candidate evaluations
+  that were run; treat them as context only — they do not delete or modify records.
 - Note current limitation: write/mutation events are audited in `audit_records`; verify whether
   relevant PHI read-access audit entries exist for the affected endpoints and time window.
 - Record root cause, exact exposure window (start/end UTC/IST), affected `hospitalId` values, and
@@ -566,10 +580,20 @@ appointed Data Protection Officer (DPO) / Grievance Officer contacts.**
 - Retain the incident record, exported audit evidence, and copies of all notifications per
   statutory retention policy.
 
-### Contacts (fill in before production go-live)
-- **Incident Commander / On-call Lead:** _(placeholder — assign before prod onboarding)_
-- **DPO / Grievance Officer:** _(placeholder — assign before prod onboarding)_
-- **Legal Counsel:** _(placeholder — assign before prod onboarding)_
+### Contacts (configure before production go-live)
+
+Each tenant's Hospital Admin (or Super Admin) holds `privacy.manage` and configures the named
+contacts via `PUT /api/privacy/breach-contacts/:role`; anyone with `privacy.read` can verify them
+via `GET /api/privacy/breach-contacts`. Roles returned in order:
+- **Incident Commander:** `IncidentCommander` — on-call lead who owns detection, containment, and
+  this runbook.
+- **DPO / Grievance Officer:** `DPO` — data-protection owner and patient grievance escalation.
+- **Legal Counsel:** `Legal` — statutory notification wording, DPBI intimation, and privilege.
+
+If a role shows `configured: false`, assign a named owner through the API before onboarding the
+tenant; do not go live with a null contact. Contact rows are never deleted — replacing a contact
+supersedes the same role's row and leaves the previous values in the audit trail. The 8.8 UI
+for these settings is pending; until then the API is the supported configuration path.
 
 ## 9. Core Workflow Smoke Gate (pre-release / post-restore)
 

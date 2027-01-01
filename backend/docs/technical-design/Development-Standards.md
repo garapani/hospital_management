@@ -6121,3 +6121,86 @@ platform-gst, billing-settings, and inventory calls) use `this.api.*` and are no
 mismatch, but a path/field drift in those services would not be caught by CI. This is tracked as
 pending-tasks 7.10; a green `api:openapi-contract` is not proof of coverage for `this.api`
 services. (175 typed frontend responses still lack Swagger response schemas — 7.8.)
+
+## 156. DPDP retention configuration is an admin setting with dry-run flagging only; named breach contacts are stored per role (Phase 8.6)
+
+Adds two tenant-scoped, never-deleted tables to the `privacy` module (migration `0114`), both
+extending `AuditableEntity` so create/update changes flow through the generic `AuditSubscriber`
+outbox audit trail:
+
+- `retention_policies` — at most one admin-configured row per data category (`category` unique;
+  `enabled` default `false`; nullable `retentionDays`, `notes`).
+- `breach_contacts` — at most one named contact per role (`role` unique: `IncidentCommander`,
+  `DPO`, `Legal`; non-blank `name`; nullable `email`, `phone`).
+
+**Admin settings, not invented policy.** No policy/contact rows are seeded and no statutory
+duration is baked in: an absent policy row means the category is unconfigured and disabled, and
+`GET /privacy/retention-policies` materialises every category as a disabled/null slot. Enabling a
+category (`PUT /privacy/retention-policies/:category`) requires a positive `retentionDays` chosen
+by the tenant admin (technical sanity bound 1–36500 days and optional free-text `notes` to record
+the tenant/legal basis). The installed categories are technical evaluation buckets, mapped in
+`retention.service.ts` to existing tenant tables; category → source mapping must be changed with
+the code and tests if the covered tables change:
+
+| Category | Tenant tables evaluated (age basis: `createdAt`) |
+|---|---|
+| `Patients` | `patients` |
+| `Clinical` | `clinical_notes`, `diagnoses`, `prescriptions`, `vitals`, `triage_entries` |
+| `Billing` | `invoices` |
+| `Lab` | `lab_requisitions` |
+| `Radiology` | `radiology_requisitions` |
+
+Soft-deleted rows are included in candidate counts (they still occupy storage); child rows that
+ride with a parent (for example invoice items, lab results) are not evaluated separately this
+round. The DB enforces the same shape with `CHK_retention_policies_category`,
+`CHK_retention_policies_duration`, `CHK_retention_policies_enabled_duration` (enabled requires a
+duration), and `CHK_retention_policies_notes_nonblank`.
+
+**Dry-run evaluation / flagging only.** `POST /privacy/retention-policies/evaluate` (HTTP 200)
+runs one read-only pass per enabled policy: each mapped table is counted with
+`createdAt < evaluatedAt - retentionDays`, and up to 50 candidate references
+(`{ table, id }`) are returned as `flaggedCandidates`. The response always reports
+`dryRun: true` and `deletionsPerformed: 0`, with per-category `cutoff`, `evaluated`,
+`candidateCount`, `tables`, `candidatesTruncated`, and `auditRecordId`. Table/column identifiers
+come only from the internal constant mapping, never request input; the SQL is parameterised.
+There is no UPDATE/DELETE path against domain tables and no delete API for policies or contacts.
+For each evaluated policy the evaluator writes one `audit_records` row in the same transaction
+(`tableName = 'retention_policies'`, `recordId = policy.id`, `action = 'read'`,
+`changedByAccountId` from the authenticated principal, `correlationId`, and
+`diff = [{ field: 'retentionEvaluation', before: null, after: { category, policyId, evaluatedAt,
+retentionDays, cutoff, candidateCount, tables, flaggedCandidates, candidatesTruncated } }]`).
+An authenticated actor is required when an enabled policy is evaluated; disabled/unconfigured
+categories are reported as `evaluated: false` with no audit row.
+
+**Named breach contacts.** `GET /privacy/breach-contacts` returns all three roles in fixed order
+as `{ configured: false, ...nulls }` slots when unset; `PUT /privacy/breach-contacts/:role`
+creates or replaces the single row for that role. Validation: role must be one of the three;
+`name` trimmed non-blank ≤150; `email` valid ≤254 when present; `phone` trimmed ≤40 and matches
+digits/spaces/`+`/`-`/`(`/`)`/`.` with at least 5 digits; at least one of email/phone is
+required. Emails with surrounding whitespace are rejected by the HTTP DTO before trimming —
+clients send already-normalised values. The DB enforces `CHK_breach_contacts_role`,
+`CHK_breach_contacts_nonempty`, and `CHK_breach_contacts_contact_method`. Updates supersede the
+role's row (same id) and emit the standard create/update audit events; rows are never deleted.
+
+**API / permissions.** New `PrivacyConfigController` (`@Controller('privacy')`,
+`PermissionGuard`) reuses the existing always-on `privacy` permission prefix:
+`privacy.read` gates both GETs; `privacy.manage` gates both PUTs and the evaluation POST (least
+privilege — Auditor/Compliance stays read-only; `privacy.manage` does not imply read). No RBAC
+seed change is needed because 8.5 already seeded `privacy.read`/`privacy.manage` (Hospital Admin
++ Super Admin manage; Auditor/Compliance read) and made `privacy` always-on in package filtering.
+Request/response DTOs carry `@ApiProperty` metadata in
+`dto/privacy-config-response.dto.ts`.
+
+**Migration / rollback.** `0114-create-retention-policy-and-breach-contact-tables.ts` is additive
+CREATE TABLE-only, with no backfill and no seeds. `down()` drops both tables (data-loss limit: all
+configured policies, breach contacts, and their future evaluation flags are lost; patients,
+clinical, billing, lab, and radiology data are untouched). The provisioning, behind-head
+backfill, and rollback/re-apply gates were extended to cover 0114 and its constraints/indexes.
+Rollout: `api:migrate-tenants` (or fresh provisioning). No new shared library, role, or package
+permission is added.
+
+**Deliberately out of scope:** automatic or irreversible deletion of PHI/clinical/billing
+records, an execution/enforcement job, statutory-duration defaults, per-patient
+erasure/anonymisation, and the 8.8 frontend configuration screens. Retention remains a documented
+tenant admin setting; nothing in this round acts on flagged candidates beyond returning them and
+recording the audit flag.
