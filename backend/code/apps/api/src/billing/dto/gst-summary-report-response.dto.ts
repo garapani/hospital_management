@@ -7,7 +7,8 @@ export class GstSummaryReportDto {
   @ApiProperty({
     type: String,
     nullable: true,
-    description: 'Inclusive lower bound of the invoice creation date range (YYYY-MM-DD or ISO instant), or null when unbounded.',
+    description:
+      'Inclusive lower bound of the invoice creation date range (YYYY-MM-DD), or null when unbounded.',
     example: '2026-04-01',
   })
   from!: string | null;
@@ -15,7 +16,8 @@ export class GstSummaryReportDto {
   @ApiProperty({
     type: String,
     nullable: true,
-    description: 'Inclusive upper bound of the invoice creation date range (YYYY-MM-DD or ISO instant), or null when unbounded.',
+    description:
+      'Inclusive upper bound of the invoice creation date range (YYYY-MM-DD), or null when unbounded.',
     example: '2026-06-30',
   })
   to!: string | null;
@@ -27,12 +29,16 @@ export class GstSummaryReportDto {
   })
   rows!: GstSummaryRowDto[];
 
-  @ApiProperty({ type: GstSummaryTotalsDto, description: 'Totals across the summary rows.' })
+  @ApiProperty({
+    type: GstSummaryTotalsDto,
+    description: 'Totals across the summary rows.',
+  })
   totals!: GstSummaryTotalsDto;
 
   @ApiProperty({
     type: GstInvoiceTotalsDto,
-    description: 'Invoice-header totals for the same date range, for reconciliation against the line-based summary.',
+    description:
+      'Invoice-header totals for the same date range, for reconciliation against the line-based summary.',
   })
   invoiceTotals!: GstInvoiceTotalsDto;
 }

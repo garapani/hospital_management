@@ -1,7 +1,6 @@
 import {
   IsBoolean,
   IsIn,
-  IsISO8601,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -42,7 +41,9 @@ export class CreateHsnSacTaxRateDto {
   @ApiProperty({ type: String, required: false, example: '2027-04-01' })
   @IsOptional()
   @IsString()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'effectiveFrom must be a date in YYYY-MM-DD format' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'effectiveFrom must be a date in YYYY-MM-DD format',
+  })
   effectiveFrom?: string;
 }
 
@@ -77,18 +78,32 @@ export class UpdateHsnSacTaxRateDto {
   @ApiProperty({ type: String, required: false, example: '2027-04-01' })
   @IsOptional()
   @IsString()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'effectiveFrom must be a date in YYYY-MM-DD format' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'effectiveFrom must be a date in YYYY-MM-DD format',
+  })
   effectiveFrom?: string;
 }
 
 export class GstSummaryQueryDto {
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Inclusive start date of the invoice date range (YYYY-MM-DD).',
+  })
   @IsOptional()
-  @IsISO8601()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'from must be a date in YYYY-MM-DD format',
+  })
   from?: string;
 
-  @ApiProperty({ type: String, required: false })
+  @ApiProperty({
+    type: String,
+    required: false,
+    description: 'Inclusive end date of the invoice date range (YYYY-MM-DD).',
+  })
   @IsOptional()
-  @IsISO8601()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'to must be a date in YYYY-MM-DD format',
+  })
   to?: string;
 }
