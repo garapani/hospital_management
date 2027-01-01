@@ -1,0 +1,18 @@
+# Alertmanager template rendered at container start by deploy/alertmanager/entrypoint.sh: the
+# __OPS_WEBHOOK_URL__ placeholder is replaced with ALERTMANAGER_WEBHOOK_URL from the deployment
+# environment (.env / secret store). The real URL is never committed to the repo.
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: ops-webhook
+  group_by: ['alertname', 'severity']
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 4h
+
+receivers:
+  - name: ops-webhook
+    webhook_configs:
+      - url: '__OPS_WEBHOOK_URL__'
+        send_resolved: true

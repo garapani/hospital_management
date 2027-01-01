@@ -1,0 +1,85 @@
+# Isolated alerting drill stack (scripts/alerting-drill.sh). Never part of the prod stack and
+# never shares networks/volumes/ports with docker-compose.prod.yml or the shared dev containers:
+# its own compose project, its own scratch Postgres, its own containers and named volume.
+name: vaidya-alert-drill
+
+services:
+  # Scratch DB used by the REAL scripts/backup-db.sh run during the drill (success and failure).
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: hospital_db_user
+      POSTGRES_PASSWORD: drill_only_password
+      POSTGRES_DB: hospital_db
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U hospital_db_user -d hospital_db']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Serves the same metric names and paths as the real API (/api/metrics, /api/health,
+  # /api/health/ready), with controllable state, so the committed alert rules are exercised
+  # end to end without running the full API against a database.
+  drill-target:
+    image: python:3.12-alpine
+    command: ['python3', '/app/drill_target.py']
+    volumes:
+      - ./drill_target.py:/app/drill_target.py:ro
+    ports:
+      - '127.0.0.1:${DRILL_TARGET_PORT:-18080}:8080'
+
+  # Receives Alertmanager webhook POSTs and exposes them at GET /events for the drill script.
+  webhook-receiver:
+    image: python:3.12-alpine
+    command: ['python3', '/app/webhook_receiver.py']
+    volumes:
+      - ./webhook_receiver.py:/app/webhook_receiver.py:ro
+    ports:
+      - '127.0.0.1:${DRILL_WEBHOOK_PORT:-19095}:5000'
+
+  # Committed production blackbox config, pointed at the drill target from Prometheus below.
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.25.0
+    command:
+      - '--config.file=/etc/blackbox_exporter/config.yml'
+    volumes:
+      - ../../blackbox/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+
+  # Reads vaidya_backup.prom from the drill's backup directory, exactly like prod's node-exporter.
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    command:
+      - '--collector.textfile.directory=/var/lib/node_exporter/textfile_collector'
+    volumes:
+      - '${DRILL_DIR:?DRILL_DIR must be set}/backups:/var/lib/node_exporter/textfile_collector:ro'
+
+  # Same committed entrypoint/config template as prod; the webhook URL is the drill receiver.
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    environment:
+      ALERTMANAGER_WEBHOOK_URL: 'http://webhook-receiver:5000/webhook'
+    volumes:
+      - ../../alertmanager:/etc/alertmanager:ro
+      - alertmanager-drill-data:/alertmanager
+    entrypoint: ['/bin/sh']
+    command: ['/etc/alertmanager/entrypoint.sh']
+    ports:
+      - '127.0.0.1:${DRILL_ALERTMANAGER_PORT:-19093}:9093'
+
+  # Loads the SAME rule file as prod; only the scrape targets and intervals are drill-specific.
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./prometheus.drill.yml:/etc/prometheus/prometheus.yml:ro
+      - ../../prometheus/rules:/etc/prometheus/rules:ro
+    ports:
+      - '127.0.0.1:${DRILL_PROMETHEUS_PORT:-19090}:9090'
+    depends_on:
+      - alertmanager
+      - blackbox-exporter
+      - node-exporter
+      - drill-target
+      - webhook-receiver
+
+volumes:
+  alertmanager-drill-data:

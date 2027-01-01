@@ -1,0 +1,256 @@
+# promtool unit tests for every alert in deploy/prometheus/rules/vaidya.yml: firing and resolution
+# at the same thresholds/for-durations as production. Run with:
+#   docker run --rm --entrypoint promtool -v "$PWD/deploy/prometheus:/prom" prom/prometheus:v2.55.1 \
+#     test rules /prom/tests/vaidya.test.yml
+rule_files:
+  - ../rules/vaidya.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    name: API liveness probe fires and resolves
+    input_series:
+      - series: 'probe_success{job="vaidya-api-probes", service="api-liveness", instance="http://api:3000/api/health"}'
+        values: '0x3 1x3'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: VaidyaApiLivenessFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: vaidya-api-probes
+              service: api-liveness
+              instance: http://api:3000/api/health
+            exp_annotations:
+              summary: Vaidya API liveness probe is failing
+              description: 'HTTP probe of /api/health has failed for 30s (instance http://api:3000/api/health). The API process is not answering liveness checks.'
+              runbook: 'Runbook.md section 10 (Alerting and on-call route)'
+      - eval_time: 4m
+        alertname: VaidyaApiLivenessFailing
+        exp_alerts: []
+
+  - interval: 1m
+    name: API readiness probe fires and resolves
+    input_series:
+      - series: 'probe_success{job="vaidya-api-probes", service="api-readiness", instance="http://api:3000/api/health/ready"}'
+        values: '0x3 1x3'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: VaidyaApiReadinessFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: vaidya-api-probes
+              service: api-readiness
+              instance: http://api:3000/api/health/ready
+            exp_annotations:
+              summary: Vaidya API readiness probe is failing
+              description: 'HTTP probe of /api/health/ready has failed for 30s (instance http://api:3000/api/health/ready). The API is up but not ready to serve traffic (its public-schema database check is failing).'
+              runbook: 'Runbook.md section 10 (Alerting and on-call route)'
+      - eval_time: 4m
+        alertname: VaidyaApiReadinessFailing
+        exp_alerts: []
+
+  - interval: 1m
+    name: API metrics scrape down fires and resolves
+    input_series:
+      - series: 'up{job="vaidya-api", instance="api:3000"}'
+        values: '0x5 1x3'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: VaidyaApiMetricsScrapeDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: vaidya-api
+              instance: api:3000
+            exp_annotations:
+              summary: Prometheus cannot scrape the Vaidya API metrics endpoint
+              description: 'Scraping /api/metrics has failed for 2m (instance api:3000). Database and outbox gauges are unavailable while this persists.'
+              runbook: 'Runbook.md section 10 (Alerting and on-call route)'
+      - eval_time: 6m
+        alertname: VaidyaApiMetricsScrapeDown
+        exp_alerts: []
+
+  - interval: 1m
+    name: database unavailable fires and resolves
+    input_series:
+      - series: 'vaidya_database_up'
+        values: '0x3 1x3'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: VaidyaDatabaseUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Vaidya API database check is failing
+              description: 'The API public-schema database check (SELECT 1) has failed for 30s. API requests depending on the database will fail.'
+              runbook: 'Runbook.md section 10 (Alerting and on-call route)'
+      - eval_time: 4m
+        alertname: VaidyaDatabaseUnavailable
+        exp_alerts: []
+
+  - interval: 1m
+    name: outbox pending backlog fires and resolves
+    input_series:
+      - series: 'vaidya_outbox_pending_events'
+        values: '150x4 0x3'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: VaidyaOutboxPendingBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Outbox pending backlog is above 100 events
+              description: '150 outbox events have been Pending across active tenant schemas for at least 2m. The dispatcher (outbox-dispatcher container) drains 50 events per tenant every OUTBOX_POLL_INTERVAL_MS (default 5s); a sustained backlog means it is stopped, slow, or unable to keep up.'
+              runbook: 'Runbook.md section 10 (Alerting and on-call route)'
+      - eval_time: 5m
+        alertname: VaidyaOutboxPendingBacklog
+        exp_alerts: []
+
+  - interval: 1m
+    name: outbox attempt backlog fires and resolves
+    input_series:
+      - series: 'vaidya_outbox_retrying_events'
+        values: '3x4 0x3'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: VaidyaOutboxAttemptBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Outbox events are stuck retrying after failed attempts
+              description: '3 Pending outbox events have already failed at least one attempt and are still retrying after 2m. Inspect "lastError" on tenant outbox_events rows.'
+              runbook: 'Runbook.md section 10 (Alerting and on-call route)'
+      - eval_time: 5m
+        alertname: VaidyaOutboxAttemptBacklog
+        exp_alerts: []
+
+  - interval: 1m
+    name: outbox failed events fires and resolves
+    input_series:
+      - series: 'vaidya_outbox_failed_events'
+        values: '2x3 0x3'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: VaidyaOutboxFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Outbox events exhausted their retry attempts
+              description: '2 outbox events are in Failed status (attempts exhausted) after 1m. Reporting/audit materialization for those events has stopped until they are fixed and retried.'
+              runbook: 'Runbook.md section 10 (Alerting and on-call route)'
+      - eval_time: 4m
+        alertname: VaidyaOutboxFailed
+        exp_alerts: []
+
+  - interval: 1m
+    name: outbox collection failing fires and resolves
+    input_series:
+      - series: 'vaidya_outbox_collection_up'
+        values: '0x12 1x3'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: VaidyaOutboxCollectionFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Outbox backlog metrics cannot be collected
+              description: 'The API failed to collect outbox backlog metrics for 10m. Outbox backlog alerts may not reflect reality until collection succeeds.'
+              runbook: 'Runbook.md section 10 (Alerting and on-call route)'
+      - eval_time: 13m
+        alertname: VaidyaOutboxCollectionFailing
+        exp_alerts: []
+
+  - interval: 1m
+    name: backup failed fires and resolves
+    input_series:
+      - series: 'vaidya_backup_last_run_success{job="vaidya-backup", instance="node-exporter:9100"}'
+        values: '0x3 1x3'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: VaidyaBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: vaidya-backup
+              instance: node-exporter:9100
+            exp_annotations:
+              summary: The most recent nightly database backup failed
+              description: 'The backup heartbeat reports the last run failed (instance node-exporter:9100). Check the backup container logs (docker compose -f docker-compose.prod.yml logs backup) or the host cron log; the next run is not until the next scheduled backup window (default 02:00 UTC).'
+              runbook: 'Runbook.md section 10 (Alerting and on-call route)'
+      - eval_time: 4m
+        alertname: VaidyaBackupFailed
+        exp_alerts: []
+
+  - interval: 1m
+    name: backup stale fires and resolves
+    input_series:
+      - series: 'vaidya_backup_last_success_timestamp_seconds{job="vaidya-backup", instance="node-exporter:9100"}'
+        values: '1000x2000 200000x10'
+    alert_rule_test:
+      - eval_time: 1578m
+        alertname: VaidyaBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: vaidya-backup
+              instance: node-exporter:9100
+            exp_annotations:
+              summary: No successful database backup in over 26 hours
+              description: 'The latest successful backup heartbeat is older than 26 hours (scheduled nightly at 02:00 UTC with a 2h grace window). RPO is at risk; verify the backup job runs and uploads.'
+              runbook: 'Runbook.md section 10 (Alerting and on-call route)'
+      - eval_time: 2002m
+        alertname: VaidyaBackupStale
+        exp_alerts: []
+
+  - interval: 1m
+    name: backup heartbeat missing fires after the 26h window
+    input_series: []
+    alert_rule_test:
+      - eval_time: 1570m
+        alertname: VaidyaBackupHeartbeatMissing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: No backup run heartbeat recorded for over 26 hours
+              description: 'No backup heartbeat metric has been present for over 26 hours. Either no backup has run, the heartbeat file is not being written, or the textfile collector is not reading it.'
+              runbook: 'Runbook.md section 10 (Alerting and on-call route)'
+
+  - interval: 1m
+    name: backup heartbeat present does not trigger heartbeat missing
+    input_series:
+      - series: 'vaidya_backup_last_run_timestamp_seconds{job="vaidya-backup", instance="node-exporter:9100"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: VaidyaBackupHeartbeatMissing
+        exp_alerts: []
+
+  - interval: 1m
+    name: backup metrics unavailable fires and resolves
+    input_series:
+      - series: 'up{job="vaidya-backup", instance="node-exporter:9100"}'
+        values: '0x5 1x3'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: VaidyaBackupMetricsUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: vaidya-backup
+              instance: node-exporter:9100
+            exp_annotations:
+              summary: Backup heartbeat metrics are unavailable
+              description: 'Prometheus cannot scrape the backup heartbeat exporter (node-exporter textfile collector) for 2m (instance node-exporter:9100). Backup failed/stale alerts cannot evaluate while this persists.'
+              runbook: 'Runbook.md section 10 (Alerting and on-call route)'
+      - eval_time: 6m
+        alertname: VaidyaBackupMetricsUnavailable
+        exp_alerts: []

@@ -15,6 +15,20 @@ RETENTION_DAYS="${RETENTION_DAYS:-30}"
 S3_BUCKET="${S3_BUCKET:-}"
 S3_PREFIX="${S3_PREFIX:-postgres-backups}"
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=backup-metrics.sh
+. "$SCRIPT_DIR/backup-metrics.sh"
+
+BACKUP_STARTED_EPOCH="$(date -u +%s)"
+record_backup_failure_on_exit() {
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then
+    backup_metrics_record_failure "$BACKUP_STARTED_EPOCH" \
+      || echo "Warning: could not write backup heartbeat metrics to $(backup_metrics_file)" >&2
+  fi
+}
+trap record_backup_failure_on_exit EXIT
+
 mkdir -p "$BACKUP_DIR"
 
 TIMESTAMP="$(date -u +%Y%m%d_%H%M%S)"
@@ -41,5 +55,8 @@ fi
 
 echo "Pruning local backups older than $RETENTION_DAYS days..."
 find "$BACKUP_DIR" -maxdepth 1 -name "${POSTGRES_DB}_*.dump.gz" -mtime "+$RETENTION_DAYS" -delete
+
+backup_metrics_record_success "$BACKUP_STARTED_EPOCH" \
+  || echo "Warning: could not write backup heartbeat metrics to $(backup_metrics_file)" >&2
 
 echo "Done: $GZ_FILE"

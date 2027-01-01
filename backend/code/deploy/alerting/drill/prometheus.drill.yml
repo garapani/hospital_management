@@ -1,0 +1,44 @@
+# Drill scrape config — same rule file and same metric names as deploy/prometheus.yml, but every
+# target is a drill container and intervals are short so the firing drill completes in minutes.
+global:
+  scrape_interval: 2s
+  evaluation_interval: 2s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
+scrape_configs:
+  - job_name: 'vaidya-api'
+    metrics_path: /api/metrics
+    static_configs:
+      - targets: ['drill-target:8080']
+
+  - job_name: 'vaidya-api-probes'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - 'http://drill-target:8080/api/health'
+        labels:
+          service: 'api-liveness'
+      - targets:
+          - 'http://drill-target:8080/api/health/ready'
+        labels:
+          service: 'api-readiness'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  - job_name: 'vaidya-backup'
+    static_configs:
+      - targets: ['node-exporter:9100']

@@ -20,31 +20,35 @@ S3_BUCKET="${S3_BUCKET:-}"
 S3_PREFIX="${S3_PREFIX:-postgres-backups}"
 BACKUP_HOUR_UTC="${BACKUP_HOUR_UTC:-2}"
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=backup-metrics.sh
+. "$SCRIPT_DIR/backup-metrics.sh"
+
 run_backup() {
-  mkdir -p "$BACKUP_DIR"
+  mkdir -p "$BACKUP_DIR" || return 1
   local timestamp dump_file gz_file
   timestamp="$(date -u +%Y%m%d_%H%M%S)"
   dump_file="$BACKUP_DIR/${POSTGRES_DB}_${timestamp}.dump"
 
   echo "[$(date -u -Iseconds)] Dumping $POSTGRES_DB from $PGHOST:$PGPORT..."
-  pg_dump -Fc -h "$PGHOST" -p "$PGPORT" -U "$POSTGRES_USER" "$POSTGRES_DB" >"$dump_file"
+  pg_dump -Fc -h "$PGHOST" -p "$PGPORT" -U "$POSTGRES_USER" "$POSTGRES_DB" >"$dump_file" || return 1
 
   echo "Validating dump..."
-  pg_restore --list "$dump_file" >/dev/null
+  pg_restore --list "$dump_file" >/dev/null || return 1
 
   echo "Compressing..."
-  gzip -f "$dump_file"
+  gzip -f "$dump_file" || return 1
   gz_file="${dump_file}.gz"
 
   if [ -n "$S3_BUCKET" ]; then
     echo "Uploading to s3://$S3_BUCKET/$S3_PREFIX/$(basename "$gz_file")..."
-    aws s3 cp "$gz_file" "s3://$S3_BUCKET/$S3_PREFIX/$(basename "$gz_file")"
+    aws s3 cp "$gz_file" "s3://$S3_BUCKET/$S3_PREFIX/$(basename "$gz_file")" || return 1
   else
     echo "S3_BUCKET not set - skipping offsite upload (dry run). Local file: $gz_file"
   fi
 
   echo "Pruning local backups older than $RETENTION_DAYS days..."
-  find "$BACKUP_DIR" -maxdepth 1 -name "${POSTGRES_DB}_*.dump.gz" -mtime "+$RETENTION_DAYS" -delete
+  find "$BACKUP_DIR" -maxdepth 1 -name "${POSTGRES_DB}_*.dump.gz" -mtime "+$RETENTION_DAYS" -delete || return 1
 
   echo "Done: $gz_file"
 }
@@ -64,5 +68,13 @@ while true; do
   sleep_seconds="$(seconds_until_next_run)"
   echo "Sleeping ${sleep_seconds}s until next run..."
   sleep "$sleep_seconds"
-  run_backup || echo "[$(date -u -Iseconds)] Backup run FAILED (see above) - will retry at next scheduled time."
+  started_epoch="$(date -u +%s)"
+  if run_backup; then
+    backup_metrics_record_success "$started_epoch" \
+      || echo "[$(date -u -Iseconds)] Warning: could not write backup heartbeat metrics to $(backup_metrics_file)"
+  else
+    echo "[$(date -u -Iseconds)] Backup run FAILED (see above) - will retry at next scheduled time."
+    backup_metrics_record_failure "$started_epoch" \
+      || echo "[$(date -u -Iseconds)] Warning: could not write backup heartbeat metrics to $(backup_metrics_file)"
+  fi
 done

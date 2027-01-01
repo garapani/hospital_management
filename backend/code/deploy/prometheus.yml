@@ -1,9 +1,50 @@
-# Prometheus scrape config for the Vaidya API.
+# Prometheus scrape/alerting config for the Vaidya API (docker-compose.prod.yml's `prometheus`
+# service). Rules live in deploy/prometheus/rules/; alerts route through the `alertmanager`
+# service to the shared ops channel webhook (configured via OPS_ALERT_WEBHOOK_URL, never committed).
 global:
   scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
 
 scrape_configs:
   - job_name: 'vaidya-api'
     metrics_path: /api/metrics
     static_configs:
       - targets: ['api:3000']
+
+  # HTTP probes of the public liveness/readiness endpoints via blackbox-exporter. The API's own
+  # /api/metrics gauges cover database reachability and outbox backlog; these cover "is the HTTP
+  # endpoint actually answering 200 right now" independently of the metrics endpoint.
+  - job_name: 'vaidya-api-probes'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - 'http://api:3000/api/health'
+        labels:
+          service: 'api-liveness'
+      - targets:
+          - 'http://api:3000/api/health/ready'
+        labels:
+          service: 'api-readiness'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # node-exporter's textfile collector reads vaidya_backup.prom from the shared backups volume
+  # (written by scripts/backup-metrics.sh on every backup run).
+  - job_name: 'vaidya-backup'
+    static_configs:
+      - targets: ['node-exporter:9100']

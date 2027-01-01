@@ -32,6 +32,7 @@ import { PatientsModule } from '../patients/patients.module.js';
 import { PatientPortalModule } from '../patient-portal/patient-portal.module.js';
 import { AppointmentsModule } from '../appointments/appointments.module.js';
 import { HealthController } from './health.controller.js';
+import { OperationalMetricsService } from './operational-metrics.service.js';
 import { VitalsModule } from '../clinical/vitals/vitals.module.js';
 import { EncountersModule } from '../clinical/encounters/encounters.module.js';
 import { TriageModule } from '../clinical/triage/triage.module.js';
@@ -165,7 +166,10 @@ import { PrivacyModule } from '../privacy/privacy.module.js';
     PrivacyModule,
   ],
   controllers: [HealthController],
-  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    OperationalMetricsService,
+  ],
 })
 export class AppModule implements NestModule {
   constructor(private readonly metricsService: MetricsService) {}

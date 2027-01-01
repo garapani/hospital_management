@@ -1,0 +1,12 @@
+# blackbox-exporter modules for Vaidya API liveness/readiness probes (deploy/prometheus.yml
+# `vaidya-api-probes` job). Only HTTP 200 counts as success, so /api/health/ready returning 503
+# (database down) fails the probe and fires VaidyaApiReadinessFailing.
+modules:
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      preferred_ip_protocol: ip4
+      valid_http_versions: ['HTTP/1.1', 'HTTP/2.0']
+      valid_status_codes: [200]

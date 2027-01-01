@@ -5,14 +5,14 @@ services:
     restart: always
     environment:
       POSTGRES_USER: hospital_db_user
-      POSTGRES_PASSWORD: "${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}"
+      POSTGRES_PASSWORD: '${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}'
       POSTGRES_DB: hospital_db
     volumes:
       - ../../../../data/hospital/postgresql:/var/lib/postgresql/data
     networks:
       - hospital-network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U hospital_db_user -d hospital_db"]
+      test: ['CMD-SHELL', 'pg_isready -U hospital_db_user -d hospital_db']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -34,15 +34,15 @@ services:
       PGPORT: 5432
       POSTGRES_USER: hospital_db_user
       POSTGRES_DB: hospital_db
-      DB_PASSWORD: "${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}"
+      DB_PASSWORD: '${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}'
       BACKUP_DIR: /backups
-      RETENTION_DAYS: "${BACKUP_RETENTION_DAYS:-30}"
-      BACKUP_HOUR_UTC: "${BACKUP_HOUR_UTC:-2}"
-      S3_BUCKET: "${S3_BUCKET:-}"
-      S3_PREFIX: "${S3_PREFIX:-postgres-backups}"
-      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}"
-      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-}"
-      AWS_DEFAULT_REGION: "${AWS_DEFAULT_REGION:-ap-south-1}"
+      RETENTION_DAYS: '${BACKUP_RETENTION_DAYS:-30}'
+      BACKUP_HOUR_UTC: '${BACKUP_HOUR_UTC:-2}'
+      S3_BUCKET: '${S3_BUCKET:-}'
+      S3_PREFIX: '${S3_PREFIX:-postgres-backups}'
+      AWS_ACCESS_KEY_ID: '${AWS_ACCESS_KEY_ID:-}'
+      AWS_SECRET_ACCESS_KEY: '${AWS_SECRET_ACCESS_KEY:-}'
+      AWS_DEFAULT_REGION: '${AWS_DEFAULT_REGION:-ap-south-1}'
     volumes:
       - ../../../../data/hospital/backups:/backups
     depends_on:
@@ -60,7 +60,7 @@ services:
     networks:
       - hospital-network
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ['CMD', 'redis-cli', 'ping']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -71,14 +71,14 @@ services:
     restart: always
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: "${OBJECT_STORAGE_ACCESS_KEY:?Error: OBJECT_STORAGE_ACCESS_KEY environment variable is required}"
-      MINIO_ROOT_PASSWORD: "${OBJECT_STORAGE_SECRET_KEY:?Error: OBJECT_STORAGE_SECRET_KEY environment variable is required}"
+      MINIO_ROOT_USER: '${OBJECT_STORAGE_ACCESS_KEY:?Error: OBJECT_STORAGE_ACCESS_KEY environment variable is required}'
+      MINIO_ROOT_PASSWORD: '${OBJECT_STORAGE_SECRET_KEY:?Error: OBJECT_STORAGE_SECRET_KEY environment variable is required}'
     volumes:
       - ../../../../data/hospital/minio:/data
     networks:
       - hospital-network
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ['CMD', 'curl', '-f', 'http://localhost:9000/minio/health/live']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -96,15 +96,15 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USERNAME: hospital_db_user
-      DB_PASSWORD: "${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}"
+      DB_PASSWORD: '${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}'
       DB_DATABASE: hospital_db
       REDIS_HOST: redis
       REDIS_PORT: 6379
       OBJECT_STORAGE_ENDPOINT: minio
       OBJECT_STORAGE_PORT: 9000
-      OBJECT_STORAGE_ACCESS_KEY: "${OBJECT_STORAGE_ACCESS_KEY:?Error: OBJECT_STORAGE_ACCESS_KEY environment variable is required}"
-      OBJECT_STORAGE_SECRET_KEY: "${OBJECT_STORAGE_SECRET_KEY:?Error: OBJECT_STORAGE_SECRET_KEY environment variable is required}"
-      JWT_SECRET: "${JWT_SECRET:?Error: JWT_SECRET environment variable is required}"
+      OBJECT_STORAGE_ACCESS_KEY: '${OBJECT_STORAGE_ACCESS_KEY:?Error: OBJECT_STORAGE_ACCESS_KEY environment variable is required}'
+      OBJECT_STORAGE_SECRET_KEY: '${OBJECT_STORAGE_SECRET_KEY:?Error: OBJECT_STORAGE_SECRET_KEY environment variable is required}'
+      JWT_SECRET: '${JWT_SECRET:?Error: JWT_SECRET environment variable is required}'
     depends_on:
       postgres:
         condition: service_healthy
@@ -126,7 +126,7 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USERNAME: hospital_db_user
-      DB_PASSWORD: "${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}"
+      DB_PASSWORD: '${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}'
       DB_DATABASE: hospital_db
     depends_on:
       postgres:
@@ -147,7 +147,7 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USERNAME: hospital_db_user
-      DB_PASSWORD: "${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}"
+      DB_PASSWORD: '${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}'
       DB_DATABASE: hospital_db
     depends_on:
       postgres:
@@ -168,15 +168,15 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USERNAME: hospital_db_user
-      DB_PASSWORD: "${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}"
+      DB_PASSWORD: '${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}'
       DB_DATABASE: hospital_db
       REDIS_HOST: redis
       REDIS_PORT: 6379
       OBJECT_STORAGE_ENDPOINT: minio
       OBJECT_STORAGE_PORT: 9000
-      OBJECT_STORAGE_ACCESS_KEY: "${OBJECT_STORAGE_ACCESS_KEY:?Error: OBJECT_STORAGE_ACCESS_KEY environment variable is required}"
-      OBJECT_STORAGE_SECRET_KEY: "${OBJECT_STORAGE_SECRET_KEY:?Error: OBJECT_STORAGE_SECRET_KEY environment variable is required}"
-      JWT_SECRET: "${JWT_SECRET:?Error: JWT_SECRET environment variable is required}"
+      OBJECT_STORAGE_ACCESS_KEY: '${OBJECT_STORAGE_ACCESS_KEY:?Error: OBJECT_STORAGE_ACCESS_KEY environment variable is required}'
+      OBJECT_STORAGE_SECRET_KEY: '${OBJECT_STORAGE_SECRET_KEY:?Error: OBJECT_STORAGE_SECRET_KEY environment variable is required}'
+      JWT_SECRET: '${JWT_SECRET:?Error: JWT_SECRET environment variable is required}'
     depends_on:
       postgres:
         condition: service_healthy
@@ -197,9 +197,59 @@ services:
     restart: always
     volumes:
       - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/rules:/etc/prometheus/rules:ro
       - ../../../../data/hospital/prometheus:/prometheus
     ports:
       - '9090:9090'
+    depends_on:
+      - alertmanager
+      - blackbox-exporter
+      - node-exporter
+    networks:
+      - hospital-network
+
+  # Renders deploy/alertmanager/alertmanager.yml.tmpl with OPS_ALERT_WEBHOOK_URL from the host's
+  # .env/secret store, then runs Alertmanager. Alerts route to the shared ops channel webhook;
+  # no webhook URL or secret is committed. Bound to localhost only (Prometheus reaches it over
+  # hospital-network; operators can inspect it on the host or via an SSH tunnel).
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: hospital-alertmanager
+    restart: always
+    environment:
+      ALERTMANAGER_WEBHOOK_URL: '${OPS_ALERT_WEBHOOK_URL:?Error: OPS_ALERT_WEBHOOK_URL environment variable is required}'
+    volumes:
+      - ./deploy/alertmanager:/etc/alertmanager:ro
+      - alertmanager-data:/alertmanager
+    entrypoint: ['/bin/sh']
+    command: ['/etc/alertmanager/entrypoint.sh']
+    ports:
+      - '127.0.0.1:9093:9093'
+    networks:
+      - hospital-network
+
+  # Probes GET /api/health and GET /api/health/ready through blackbox-exporter (deploy/blackbox).
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.25.0
+    container_name: hospital-blackbox-exporter
+    restart: always
+    command:
+      - '--config.file=/etc/blackbox_exporter/config.yml'
+    volumes:
+      - ./deploy/blackbox/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    networks:
+      - hospital-network
+
+  # Exposes vaidya_backup_* heartbeat metrics via the textfile collector; the backup script
+  # (backup service or host cron) writes vaidya_backup.prom into the shared backups volume.
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: hospital-node-exporter
+    restart: always
+    command:
+      - '--collector.textfile.directory=/var/lib/node_exporter/textfile_collector'
+    volumes:
+      - ../../../../data/hospital/backups:/var/lib/node_exporter/textfile_collector:ro
     networks:
       - hospital-network
 
@@ -208,7 +258,7 @@ services:
     container_name: hospital-grafana
     restart: always
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?Error: GRAFANA_ADMIN_PASSWORD environment variable is required}"
+      GF_SECURITY_ADMIN_PASSWORD: '${GRAFANA_ADMIN_PASSWORD:?Error: GRAFANA_ADMIN_PASSWORD environment variable is required}'
     volumes:
       - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./deploy/grafana/dashboards:/etc/grafana/provisioning/dashboards/json:ro
@@ -220,7 +270,7 @@ services:
 
   api:
     build:
-      context: .  
+      context: .
       dockerfile: Dockerfile
     image: hospital-api:latest
     container_name: hospital-api
@@ -230,15 +280,16 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USERNAME: hospital_db_user
-      DB_PASSWORD: "${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}"
+      DB_PASSWORD: '${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}'
       DB_DATABASE: hospital_db
       REDIS_HOST: redis
       REDIS_PORT: 6379
       OBJECT_STORAGE_ENDPOINT: minio
       OBJECT_STORAGE_PORT: 9000
-      OBJECT_STORAGE_ACCESS_KEY: "${OBJECT_STORAGE_ACCESS_KEY:?Error: OBJECT_STORAGE_ACCESS_KEY environment variable is required}"
-      OBJECT_STORAGE_SECRET_KEY: "${OBJECT_STORAGE_SECRET_KEY:?Error: OBJECT_STORAGE_SECRET_KEY environment variable is required}"
-      JWT_SECRET: "${JWT_SECRET:?Error: JWT_SECRET environment variable is required}"
+      OBJECT_STORAGE_ACCESS_KEY: '${OBJECT_STORAGE_ACCESS_KEY:?Error: OBJECT_STORAGE_ACCESS_KEY environment variable is required}'
+      OBJECT_STORAGE_SECRET_KEY: '${OBJECT_STORAGE_SECRET_KEY:?Error: OBJECT_STORAGE_SECRET_KEY environment variable is required}'
+      JWT_SECRET: '${JWT_SECRET:?Error: JWT_SECRET environment variable is required}'
+      OPS_METRICS_POLL_INTERVAL_MS: '${OPS_METRICS_POLL_INTERVAL_MS:-15000}'
     ports:
       - '3000:3000'
     depends_on:
@@ -263,11 +314,11 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USERNAME: hospital_db_user
-      DB_PASSWORD: "${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}"
+      DB_PASSWORD: '${DB_PASSWORD:?Error: DB_PASSWORD environment variable is required}'
       DB_DATABASE: hospital_db
-      OUTBOX_POLL_INTERVAL_MS: "${OUTBOX_POLL_INTERVAL_MS:-5000}"
-      OUTBOX_BATCH_SIZE: "${OUTBOX_BATCH_SIZE:-50}"
-      OUTBOX_MAX_ATTEMPTS: "${OUTBOX_MAX_ATTEMPTS:-5}"
+      OUTBOX_POLL_INTERVAL_MS: '${OUTBOX_POLL_INTERVAL_MS:-5000}'
+      OUTBOX_BATCH_SIZE: '${OUTBOX_BATCH_SIZE:-50}'
+      OUTBOX_MAX_ATTEMPTS: '${OUTBOX_MAX_ATTEMPTS:-5}'
     depends_on:
       postgres:
         condition: service_healthy
@@ -282,3 +333,6 @@ networks:
   hospital-network:
     name: hospital-network
     driver: bridge
+
+volumes:
+  alertmanager-data:
