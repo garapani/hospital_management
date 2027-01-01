@@ -1,13 +1,21 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
 import { TenantContextService } from '@hospital/tenant-context';
-import { MasterDataService } from '../master-data/master-data.service.js';
 import { StockRequisition } from './entities/stock-requisition.entity.js';
 import { StockRequisitionItem } from './entities/stock-requisition-item.entity.js';
 import { StockRequisitionNumberGeneratorService } from './stock-requisition-number-generator.service.js';
 import { InventoryCatalogService } from './inventory-catalog.service.js';
 import { FefoStockDecrementService } from './fefo-stock-decrement.service.js';
-import { paginate, PaginatedResponseDto, requireParam } from '@hospital/pagination';
+import {
+  paginate,
+  PaginatedResponseDto,
+  requireParam,
+} from '@hospital/pagination';
 import { SearchStockRequisitionsDto } from './dto/search-stock-requisitions.dto.js';
 
 export interface CreateRequisitionItemInput {
@@ -37,7 +45,6 @@ export class InventoryRequisitionService {
     private readonly tenantConnection: TenantConnectionService,
     private readonly requisitionNumberGenerator: StockRequisitionNumberGeneratorService,
     private readonly inventoryCatalogService: InventoryCatalogService,
-    private readonly masterDataService: MasterDataService,
     private readonly fefoStockDecrement: FefoStockDecrementService,
     private readonly tenantContext: TenantContextService,
   ) {}
@@ -61,10 +68,13 @@ export class InventoryRequisitionService {
       throw new BadRequestException('requestedBy is required');
     }
     if (!input.items || input.items.length === 0) {
-      throw new BadRequestException('A requisition must include at least one item');
+      throw new BadRequestException(
+        'A requisition must include at least one item',
+      );
     }
 
-    const validatedItems: Array<{ itemId: string; requestedQuantity: number }> = [];
+    const validatedItems: Array<{ itemId: string; requestedQuantity: number }> =
+      [];
     for (const line of input.items) {
       const requestedQuantity = Number(line.requestedQuantity);
       if (
@@ -72,19 +82,33 @@ export class InventoryRequisitionService {
         !Number.isFinite(requestedQuantity) ||
         requestedQuantity <= 0
       ) {
-        throw new BadRequestException(`Item ${line.itemId} must have a positive requestedQuantity`);
+        throw new BadRequestException(
+          `Item ${line.itemId} must have a positive requestedQuantity`,
+        );
       }
       validatedItems.push({ itemId: line.itemId, requestedQuantity });
     }
 
-    const department = await this.masterDataService.getDepartment(input.departmentId);
-    if (!department) {
+    // Tenant-scoped existence read instead of importing master-data's service (Dev Standards
+    // §160): this call only ever needed MasterDataService.getDepartment(id) to prove the
+    // department row exists — same `id` lookup, same soft-delete exclusion, same 404 message.
+    const departmentRows: Array<{ id: string }> =
+      await this.tenantConnection.runInTenantSchema((manager) =>
+        manager.query(
+          `SELECT id FROM departments WHERE id = $1 AND "deletedAt" IS NULL`,
+          [input.departmentId],
+        ),
+      );
+    if (departmentRows.length === 0) {
       throw new NotFoundException(`Department ${input.departmentId} not found`);
     }
     // Single batched existence check instead of one getItem call (and transaction) per line.
-    await this.inventoryCatalogService.getItemsByIds(validatedItems.map((line) => line.itemId));
+    await this.inventoryCatalogService.getItemsByIds(
+      validatedItems.map((line) => line.itemId),
+    );
 
-    const requisitionNumber = await this.requisitionNumberGenerator.generateNextRequisitionNumber();
+    const requisitionNumber =
+      await this.requisitionNumberGenerator.generateNextRequisitionNumber();
 
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       const requisitionRepository = manager.getRepository(StockRequisition);
@@ -114,9 +138,13 @@ export class InventoryRequisitionService {
     });
   }
 
-  async findOne(id: string): Promise<StockRequisition & { items: StockRequisitionItem[] }> {
+  async findOne(
+    id: string,
+  ): Promise<StockRequisition & { items: StockRequisitionItem[] }> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const requisition = await manager.getRepository(StockRequisition).findOne({ where: { id } });
+      const requisition = await manager
+        .getRepository(StockRequisition)
+        .findOne({ where: { id } });
       if (!requisition) {
         throw new NotFoundException(`Stock requisition ${id} not found`);
       }
@@ -127,10 +155,14 @@ export class InventoryRequisitionService {
     });
   }
 
-  async listByDepartment(query: SearchStockRequisitionsDto): Promise<PaginatedResponseDto<StockRequisition>> {
+  async listByDepartment(
+    query: SearchStockRequisitionsDto,
+  ): Promise<PaginatedResponseDto<StockRequisition>> {
     const departmentId = requireParam(query.departmentId, 'departmentId');
     return this.tenantConnection.runInTenantSchema((manager) => {
-      const qb = manager.getRepository(StockRequisition).createQueryBuilder('req');
+      const qb = manager
+        .getRepository(StockRequisition)
+        .createQueryBuilder('req');
       qb.where('req.departmentId = :departmentId', { departmentId });
       qb.orderBy('req.createdAt', 'DESC');
       return paginate(qb, query);
@@ -140,7 +172,10 @@ export class InventoryRequisitionService {
   async cancel(id: string, cancelReason?: string): Promise<StockRequisition> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       const repository = manager.getRepository(StockRequisition);
-      const requisition = await repository.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      const requisition = await repository.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!requisition) {
         throw new NotFoundException(`Stock requisition ${id} not found`);
       }
@@ -165,7 +200,11 @@ export class InventoryRequisitionService {
       throw new BadRequestException('fulfilledBy is required');
     }
     const quantity = Number(input.quantity);
-    if (typeof input.quantity !== 'number' || !Number.isFinite(quantity) || quantity <= 0) {
+    if (
+      typeof input.quantity !== 'number' ||
+      !Number.isFinite(quantity) ||
+      quantity <= 0
+    ) {
       throw new BadRequestException('quantity must be a positive number');
     }
 
@@ -176,7 +215,9 @@ export class InventoryRequisitionService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!reqItem) {
-        throw new NotFoundException(`Stock requisition item ${stockRequisitionItemId} not found`);
+        throw new NotFoundException(
+          `Stock requisition item ${stockRequisitionItemId} not found`,
+        );
       }
 
       const requisitionRepository = manager.getRepository(StockRequisition);
@@ -185,7 +226,9 @@ export class InventoryRequisitionService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!requisition) {
-        throw new NotFoundException(`Stock requisition ${reqItem.requisitionId} not found`);
+        throw new NotFoundException(
+          `Stock requisition ${reqItem.requisitionId} not found`,
+        );
       }
       if (!NON_TERMINAL_REQUISITION_STATUSES.includes(requisition.status)) {
         throw new ConflictException(
@@ -212,9 +255,12 @@ export class InventoryRequisitionService {
       reqItem.fulfilledQuantity = String(newFulfilledQuantity);
       const savedReqItem = await reqItemRepository.save(reqItem);
 
-      const siblingItems = await reqItemRepository.find({ where: { requisitionId: requisition.id } });
+      const siblingItems = await reqItemRepository.find({
+        where: { requisitionId: requisition.id },
+      });
       const fullyFulfilled = siblingItems.every(
-        (line) => Number(line.fulfilledQuantity) >= Number(line.requestedQuantity),
+        (line) =>
+          Number(line.fulfilledQuantity) >= Number(line.requestedQuantity),
       );
       requisition.status = fullyFulfilled ? 'Fulfilled' : 'PartiallyFulfilled';
       await requisitionRepository.save(requisition);

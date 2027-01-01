@@ -1,16 +1,14 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { InventoryCatalogService } from './inventory-catalog.service.js';
 import { FefoStockDecrementService } from './fefo-stock-decrement.service.js';
 import { PharmacyDispensingService } from '../pharmacy/pharmacy-dispensing.service.js';
 import { PharmacyDispensingNumberGeneratorService } from '../pharmacy/pharmacy-dispensing-number-generator.service.js';
 import { OrdersService } from '../orders/orders.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 import { PdfService } from '@hospital/pdf';
-import { InvoicesService } from '../billing/invoices.service.js';
-import { AccountingService } from '../accounting/accounting.service.js';
-import { JournalNumberGeneratorService } from '../accounting/journal-number-generator.service.js';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
@@ -22,17 +20,12 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
   let inventoryCatalogService: InventoryCatalogService;
   let ordersService: OrdersService;
   let dispensingService: PharmacyDispensingService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'inventory_catalog_gap' });
     inventoryCatalogService = new InventoryCatalogService(ctx.tenantConnection);
     ordersService = new OrdersService(ctx.tenantConnection);
-    const accountingService = new AccountingService(
-      ctx.tenantConnection,
-      new JournalNumberGeneratorService(ctx.tenantConnection),
-      ctx.tenantContext,
-    );
     dispensingService = new PharmacyDispensingService(
       ctx.tenantConnection,
       new PharmacyDispensingNumberGeneratorService(ctx.tenantConnection),
@@ -41,14 +34,8 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
       new FefoStockDecrementService(),
       ctx.tenantContext,
       new PdfService(),
-      new InvoicesService(ctx.tenantConnection, ctx.tenantContext, accountingService),
     );
-    patientsService = new PatientsService(
-      ctx.tenantConnection,
-      new PatientNumberGeneratorService(ctx.tenantConnection),
-      new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext),
-      new PdfService(),
-    );
+    patientsService = ctx.patientsService;
   });
 
   afterAll(() => teardownTenantTestContext(ctx));
@@ -56,7 +43,9 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
   const DOCTOR_ID = '00000000-0000-4000-8000-0000000000e5';
 
   async function makeCategory(suffix: string) {
-    return ctx.inTenant(() => inventoryCatalogService.createCategory({ name: `Category ${suffix}` }));
+    return ctx.inTenant(() =>
+      inventoryCatalogService.createCategory({ name: `Category ${suffix}` }),
+    );
   }
 
   async function makeSubCategory(suffix: string) {
@@ -86,7 +75,9 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
   }
 
   async function makeVendor(suffix: string) {
-    return ctx.inTenant(() => inventoryCatalogService.createVendor({ name: `Vendor ${suffix}` }));
+    return ctx.inTenant(() =>
+      inventoryCatalogService.createVendor({ name: `Vendor ${suffix}` }),
+    );
   }
 
   async function makeOrderItem(phoneNumber: string) {
@@ -153,7 +144,9 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
       expect(updated.minimumStock).toBe('3');
       expect(updated.salePrice).toBe(250.5);
 
-      const refetched = await ctx.inTenant(() => inventoryCatalogService.getItem(item.id));
+      const refetched = await ctx.inTenant(() =>
+        inventoryCatalogService.getItem(item.id),
+      );
       expect(refetched.name).toBe('Updated Item');
       expect(refetched.reorderLevel).toBe('10');
       expect(refetched.salePrice).toBe(250.5);
@@ -175,7 +168,9 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
       const item = await makeItem('update-negative-reorder');
 
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.updateItem(item.id, { reorderLevel: -1 })),
+        ctx.inTenant(() =>
+          inventoryCatalogService.updateItem(item.id, { reorderLevel: -1 }),
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -184,7 +179,9 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
       const item = await makeItem('update-code-conflict');
 
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.updateItem(item.id, { code: existing.code })),
+        ctx.inTenant(() =>
+          inventoryCatalogService.updateItem(item.id, { code: existing.code }),
+        ),
       ).rejects.toThrow(ConflictException);
     });
 
@@ -192,7 +189,9 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
       const item = await makeItem('update-negative-minstock');
 
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.updateItem(item.id, { minimumStock: -1 })),
+        ctx.inTenant(() =>
+          inventoryCatalogService.updateItem(item.id, { minimumStock: -1 }),
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -200,7 +199,9 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
       const item = await makeItem('update-negative-price');
 
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.updateItem(item.id, { salePrice: -1 })),
+        ctx.inTenant(() =>
+          inventoryCatalogService.updateItem(item.id, { salePrice: -1 }),
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -208,14 +209,21 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
       const item = await makeItem('update-nan-price');
 
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.updateItem(item.id, { salePrice: Number.NaN })),
+        ctx.inTenant(() =>
+          inventoryCatalogService.updateItem(item.id, {
+            salePrice: Number.NaN,
+          }),
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
     it('throws NotFoundException for an unknown id', async () => {
       await expect(
         ctx.inTenant(() =>
-          inventoryCatalogService.updateItem('00000000-0000-0000-0000-000000000000', { name: 'Ghost' }),
+          inventoryCatalogService.updateItem(
+            '00000000-0000-0000-0000-000000000000',
+            { name: 'Ghost' },
+          ),
         ),
       ).rejects.toThrow(NotFoundException);
     });
@@ -225,32 +233,44 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
     it('deactivates an item; a second deactivate throws ConflictException', async () => {
       const item = await makeItem('deactivate-twice');
 
-      const deactivated = await ctx.inTenant(() => inventoryCatalogService.deactivateItem(item.id));
+      const deactivated = await ctx.inTenant(() =>
+        inventoryCatalogService.deactivateItem(item.id),
+      );
       expect(deactivated.isActive).toBe(false);
 
-      await expect(ctx.inTenant(() => inventoryCatalogService.deactivateItem(item.id))).rejects.toThrow(
-        ConflictException,
-      );
-      await expect(ctx.inTenant(() => inventoryCatalogService.deactivateItem(item.id))).rejects.toThrow(
-        'is already deactivated',
-      );
+      await expect(
+        ctx.inTenant(() => inventoryCatalogService.deactivateItem(item.id)),
+      ).rejects.toThrow(ConflictException);
+      await expect(
+        ctx.inTenant(() => inventoryCatalogService.deactivateItem(item.id)),
+      ).rejects.toThrow('is already deactivated');
     });
 
     it('reactivates a deactivated item', async () => {
       const item = await makeItem('reactivate');
 
       await ctx.inTenant(() => inventoryCatalogService.deactivateItem(item.id));
-      const reactivated = await ctx.inTenant(() => inventoryCatalogService.reactivateItem(item.id));
+      const reactivated = await ctx.inTenant(() =>
+        inventoryCatalogService.reactivateItem(item.id),
+      );
 
       expect(reactivated.isActive).toBe(true);
     });
 
     it('deactivate/reactivate on an unknown id throws NotFoundException', async () => {
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.deactivateItem('00000000-0000-0000-0000-000000000000')),
+        ctx.inTenant(() =>
+          inventoryCatalogService.deactivateItem(
+            '00000000-0000-0000-0000-000000000000',
+          ),
+        ),
       ).rejects.toThrow(NotFoundException);
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.reactivateItem('00000000-0000-0000-0000-000000000000')),
+        ctx.inTenant(() =>
+          inventoryCatalogService.reactivateItem(
+            '00000000-0000-0000-0000-000000000000',
+          ),
+        ),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -259,32 +279,50 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
     it('deactivates a category; a second deactivate throws ConflictException', async () => {
       const category = await makeCategory('category-deactivate');
 
-      const deactivated = await ctx.inTenant(() => inventoryCatalogService.deactivateCategory(category.id));
+      const deactivated = await ctx.inTenant(() =>
+        inventoryCatalogService.deactivateCategory(category.id),
+      );
       expect(deactivated.isActive).toBe(false);
 
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.deactivateCategory(category.id)),
+        ctx.inTenant(() =>
+          inventoryCatalogService.deactivateCategory(category.id),
+        ),
       ).rejects.toThrow(ConflictException);
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.deactivateCategory(category.id)),
+        ctx.inTenant(() =>
+          inventoryCatalogService.deactivateCategory(category.id),
+        ),
       ).rejects.toThrow('is already deactivated');
     });
 
     it('reactivates a deactivated category', async () => {
       const category = await makeCategory('category-reactivate');
 
-      await ctx.inTenant(() => inventoryCatalogService.deactivateCategory(category.id));
-      const reactivated = await ctx.inTenant(() => inventoryCatalogService.reactivateCategory(category.id));
+      await ctx.inTenant(() =>
+        inventoryCatalogService.deactivateCategory(category.id),
+      );
+      const reactivated = await ctx.inTenant(() =>
+        inventoryCatalogService.reactivateCategory(category.id),
+      );
 
       expect(reactivated.isActive).toBe(true);
     });
 
     it('deactivate/reactivate on an unknown id throws NotFoundException', async () => {
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.deactivateCategory('00000000-0000-0000-0000-000000000000')),
+        ctx.inTenant(() =>
+          inventoryCatalogService.deactivateCategory(
+            '00000000-0000-0000-0000-000000000000',
+          ),
+        ),
       ).rejects.toThrow(NotFoundException);
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.reactivateCategory('00000000-0000-0000-0000-000000000000')),
+        ctx.inTenant(() =>
+          inventoryCatalogService.reactivateCategory(
+            '00000000-0000-0000-0000-000000000000',
+          ),
+        ),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -299,17 +337,23 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
       expect(deactivated.isActive).toBe(false);
 
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.deactivateSubCategory(subCategory.id)),
+        ctx.inTenant(() =>
+          inventoryCatalogService.deactivateSubCategory(subCategory.id),
+        ),
       ).rejects.toThrow(ConflictException);
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.deactivateSubCategory(subCategory.id)),
+        ctx.inTenant(() =>
+          inventoryCatalogService.deactivateSubCategory(subCategory.id),
+        ),
       ).rejects.toThrow('is already deactivated');
     });
 
     it('reactivates a deactivated sub-category', async () => {
       const subCategory = await makeSubCategory('subcategory-reactivate');
 
-      await ctx.inTenant(() => inventoryCatalogService.deactivateSubCategory(subCategory.id));
+      await ctx.inTenant(() =>
+        inventoryCatalogService.deactivateSubCategory(subCategory.id),
+      );
       const reactivated = await ctx.inTenant(() =>
         inventoryCatalogService.reactivateSubCategory(subCategory.id),
       );
@@ -320,12 +364,16 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
     it('deactivate/reactivate on an unknown id throws NotFoundException', async () => {
       await expect(
         ctx.inTenant(() =>
-          inventoryCatalogService.deactivateSubCategory('00000000-0000-0000-0000-000000000000'),
+          inventoryCatalogService.deactivateSubCategory(
+            '00000000-0000-0000-0000-000000000000',
+          ),
         ),
       ).rejects.toThrow(NotFoundException);
       await expect(
         ctx.inTenant(() =>
-          inventoryCatalogService.reactivateSubCategory('00000000-0000-0000-0000-000000000000'),
+          inventoryCatalogService.reactivateSubCategory(
+            '00000000-0000-0000-0000-000000000000',
+          ),
         ),
       ).rejects.toThrow(NotFoundException);
     });
@@ -335,7 +383,9 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
     it('deactivates a vendor; a second deactivate throws ConflictException', async () => {
       const vendor = await makeVendor('vendor-deactivate');
 
-      const deactivated = await ctx.inTenant(() => inventoryCatalogService.deactivateVendor(vendor.id));
+      const deactivated = await ctx.inTenant(() =>
+        inventoryCatalogService.deactivateVendor(vendor.id),
+      );
       expect(deactivated.isActive).toBe(false);
 
       await expect(
@@ -349,18 +399,30 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
     it('reactivates a deactivated vendor', async () => {
       const vendor = await makeVendor('vendor-reactivate');
 
-      await ctx.inTenant(() => inventoryCatalogService.deactivateVendor(vendor.id));
-      const reactivated = await ctx.inTenant(() => inventoryCatalogService.reactivateVendor(vendor.id));
+      await ctx.inTenant(() =>
+        inventoryCatalogService.deactivateVendor(vendor.id),
+      );
+      const reactivated = await ctx.inTenant(() =>
+        inventoryCatalogService.reactivateVendor(vendor.id),
+      );
 
       expect(reactivated.isActive).toBe(true);
     });
 
     it('deactivate/reactivate on an unknown id throws NotFoundException', async () => {
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.deactivateVendor('00000000-0000-0000-0000-000000000000')),
+        ctx.inTenant(() =>
+          inventoryCatalogService.deactivateVendor(
+            '00000000-0000-0000-0000-000000000000',
+          ),
+        ),
       ).rejects.toThrow(NotFoundException);
       await expect(
-        ctx.inTenant(() => inventoryCatalogService.reactivateVendor('00000000-0000-0000-0000-000000000000')),
+        ctx.inTenant(() =>
+          inventoryCatalogService.reactivateVendor(
+            '00000000-0000-0000-0000-000000000000',
+          ),
+        ),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -380,21 +442,33 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
       await ctx.inTenant(() => inventoryCatalogService.deactivateItem(item.id));
 
       const list = (
-        await ctx.inTenant(() => inventoryCatalogService.listItemsBySubCategory(subCategory.id, {}))
+        await ctx.inTenant(() =>
+          inventoryCatalogService.listItemsBySubCategory(subCategory.id, {}),
+        )
       ).data;
-      expect(list.some((i) => i.id === item.id && i.isActive === false)).toBe(true);
+      expect(list.some((i) => i.id === item.id && i.isActive === false)).toBe(
+        true,
+      );
 
-      const found = await ctx.inTenant(() => inventoryCatalogService.getItem(item.id));
+      const found = await ctx.inTenant(() =>
+        inventoryCatalogService.getItem(item.id),
+      );
       expect(found.isActive).toBe(false);
     });
 
     it('listCategories still surfaces a deactivated category', async () => {
       const category = await makeCategory('category-stays-visible');
 
-      await ctx.inTenant(() => inventoryCatalogService.deactivateCategory(category.id));
+      await ctx.inTenant(() =>
+        inventoryCatalogService.deactivateCategory(category.id),
+      );
 
-      const list = await ctx.inTenant(() => inventoryCatalogService.listCategories());
-      expect(list.some((c) => c.id === category.id && c.isActive === false)).toBe(true);
+      const list = await ctx.inTenant(() =>
+        inventoryCatalogService.listCategories(),
+      );
+      expect(
+        list.some((c) => c.id === category.id && c.isActive === false),
+      ).toBe(true);
     });
 
     it('listSubCategoriesByCategory still surfaces a deactivated sub-category', async () => {
@@ -406,23 +480,33 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
         }),
       );
 
-      await ctx.inTenant(() => inventoryCatalogService.deactivateSubCategory(subCategory.id));
+      await ctx.inTenant(() =>
+        inventoryCatalogService.deactivateSubCategory(subCategory.id),
+      );
 
       const list = (
         await ctx.inTenant(() =>
           inventoryCatalogService.listSubCategoriesByCategory(category.id, {}),
         )
       ).data;
-      expect(list.some((s) => s.id === subCategory.id && s.isActive === false)).toBe(true);
+      expect(
+        list.some((s) => s.id === subCategory.id && s.isActive === false),
+      ).toBe(true);
     });
 
     it('listVendors still surfaces a deactivated vendor', async () => {
       const vendor = await makeVendor('vendor-stays-visible');
 
-      await ctx.inTenant(() => inventoryCatalogService.deactivateVendor(vendor.id));
+      await ctx.inTenant(() =>
+        inventoryCatalogService.deactivateVendor(vendor.id),
+      );
 
-      const list = (await ctx.inTenant(() => inventoryCatalogService.listVendors({}))).data;
-      expect(list.some((v) => v.id === vendor.id && v.isActive === false)).toBe(true);
+      const list = (
+        await ctx.inTenant(() => inventoryCatalogService.listVendors({}))
+      ).data;
+      expect(list.some((v) => v.id === vendor.id && v.isActive === false)).toBe(
+        true,
+      );
     });
   });
 
@@ -450,7 +534,9 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
             quantity: 2,
           }),
         ),
-      ).rejects.toThrow('is deactivated; cannot create a new dispensing against it');
+      ).rejects.toThrow(
+        'is deactivated; cannot create a new dispensing against it',
+      );
     });
 
     it('accepts creating a dispensing against an active item', async () => {
@@ -486,7 +572,9 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
       expect(created.hsnSacCode).toBe('30049099');
 
       const replaced = await ctx.inTenant(() =>
-        inventoryCatalogService.updateItem(created.id, { hsnSacCode: ' 998314 ' }),
+        inventoryCatalogService.updateItem(created.id, {
+          hsnSacCode: ' 998314 ',
+        }),
       );
       expect(replaced.hsnSacCode).toBe('998314');
 
@@ -515,7 +603,9 @@ describe('InventoryCatalogService catalog update/deactivate (integration)', () =
 
       await expect(
         ctx.inTenant(() =>
-          inventoryCatalogService.updateItem(created.id, { hsnSacCode: 'A'.repeat(21) }),
+          inventoryCatalogService.updateItem(created.id, {
+            hsnSacCode: 'A'.repeat(21),
+          }),
         ),
       ).rejects.toThrow(BadRequestException);
       await expect(

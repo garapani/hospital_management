@@ -6,28 +6,25 @@ import { FefoStockDecrementService } from './fefo-stock-decrement.service.js';
 import { StockBatch } from './entities/stock-batch.entity.js';
 import { StockBalance } from './entities/stock-balance.entity.js';
 import { StockTransaction } from './entities/stock-transaction.entity.js';
-import { MasterDataService } from '../master-data/master-data.service.js';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
   TenantTestContext,
 } from '../testing/tenant-test-context.js';
+import { seedDepartmentRow } from '../testing/fixture-rows.js';
 
 describe('InventoryRequisitionService.listByDepartment (integration)', () => {
   let ctx: TenantTestContext;
   let catalogService: InventoryCatalogService;
-  let masterDataService: MasterDataService;
   let requisitionService: InventoryRequisitionService;
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'inv_requisition_list' });
     catalogService = new InventoryCatalogService(ctx.tenantConnection);
-    masterDataService = new MasterDataService(ctx.tenantConnection);
     requisitionService = new InventoryRequisitionService(
       ctx.tenantConnection,
       new StockRequisitionNumberGeneratorService(ctx.tenantConnection),
       catalogService,
-      masterDataService,
       new FefoStockDecrementService(),
       ctx.tenantContext,
     );
@@ -37,7 +34,9 @@ describe('InventoryRequisitionService.listByDepartment (integration)', () => {
 
   async function makeItem(suffix: string) {
     return ctx.inTenant(async () => {
-      const category = await catalogService.createCategory({ name: `Category ${suffix}` });
+      const category = await catalogService.createCategory({
+        name: `Category ${suffix}`,
+      });
       const subCategory = await catalogService.createSubCategory({
         categoryId: category.id,
         name: `SubCategory ${suffix}`,
@@ -52,24 +51,40 @@ describe('InventoryRequisitionService.listByDepartment (integration)', () => {
   }
 
   async function makeDepartment(code: string) {
-    return ctx.inTenant(() =>
-      masterDataService.createDepartment({ departmentCode: code, departmentName: `Dept ${code}` }),
-    );
+    return seedDepartmentRow(ctx, {
+      departmentCode: code,
+      departmentName: `Dept ${code}`,
+    });
   }
 
   const REQUESTED_BY = '00000000-0000-4000-8000-0000000000e2';
 
   /** Seeds a stock batch + its balance directly, bypassing the procurement pipeline. */
-  async function seedBatch(itemId: string, batchNumber: string, expiryDate: string | null, quantity: number) {
+  async function seedBatch(
+    itemId: string,
+    batchNumber: string,
+    expiryDate: string | null,
+    quantity: number,
+  ) {
     return ctx.inTenant(() =>
       ctx.tenantConnection.runInTenantSchema(async (manager) => {
         const batchRepository = manager.getRepository(StockBatch);
         const batch = await batchRepository.save(
-          batchRepository.create({ itemId, batchNumber, expiryDate, unitCost: '10', mrp: '15' }),
+          batchRepository.create({
+            itemId,
+            batchNumber,
+            expiryDate,
+            unitCost: '10',
+            mrp: '15',
+          }),
         );
         const balanceRepository = manager.getRepository(StockBalance);
         await balanceRepository.save(
-          balanceRepository.create({ itemId, stockBatchId: batch.id, availableQuantity: String(quantity) }),
+          balanceRepository.create({
+            itemId,
+            stockBatchId: batch.id,
+            availableQuantity: String(quantity),
+          }),
         );
         return batch;
       }),
@@ -85,7 +100,7 @@ describe('InventoryRequisitionService.listByDepartment (integration)', () => {
     ).rejects.toThrow('departmentId is required');
   });
 
-  it('returns only the requested department\'s requisitions, paginated', async () => {
+  it("returns only the requested department's requisitions, paginated", async () => {
     const item = await makeItem('dept-filter');
     const deptA = await makeDepartment('DEPT-A');
     const deptB = await makeDepartment('DEPT-B');
@@ -122,7 +137,11 @@ describe('InventoryRequisitionService.listByDepartment (integration)', () => {
 
     function withActor<T>(work: () => Promise<T>): Promise<T> {
       return ctx.tenantContext.run(
-        { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'actor-test' },
+        {
+          tenantId: ctx.tenantId,
+          accountId: AUTHENTICATED_ACCOUNT,
+          correlationId: 'actor-test',
+        },
         work,
       );
     }
@@ -134,7 +153,9 @@ describe('InventoryRequisitionService.listByDepartment (integration)', () => {
       await seedBatch(
         item.id,
         `BATCH-ACTOR-${requisitionSeq}`,
-        new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+        new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+          .toISOString()
+          .slice(0, 10),
         5,
       );
       const department = await makeDepartment(`DEPT-ACTOR-${requisitionSeq}`);
@@ -162,7 +183,9 @@ describe('InventoryRequisitionService.listByDepartment (integration)', () => {
       );
       expect(requisition.requestedBy).toBe(AUTHENTICATED_ACCOUNT);
 
-      const persisted = await ctx.inTenant(() => requisitionService.findOne(requisition.id));
+      const persisted = await ctx.inTenant(() =>
+        requisitionService.findOne(requisition.id),
+      );
       expect(persisted.requestedBy).toBe(AUTHENTICATED_ACCOUNT);
     });
 
@@ -181,7 +204,9 @@ describe('InventoryRequisitionService.listByDepartment (integration)', () => {
 
       const transaction = await ctx.inTenant(() =>
         ctx.tenantConnection.runInTenantSchema((manager) =>
-          manager.getRepository(StockTransaction).findOne({ where: { referenceId: reqItem.id } }),
+          manager
+            .getRepository(StockTransaction)
+            .findOne({ where: { referenceId: reqItem.id } }),
         ),
       );
       expect(transaction?.recordedBy).toBe(AUTHENTICATED_ACCOUNT);
