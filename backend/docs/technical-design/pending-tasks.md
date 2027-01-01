@@ -1229,7 +1229,7 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   audit flag, with **no deletion** of domain tables; breach contacts for IncidentCommander/DPO/
   Legal with name plus at least one of email/phone, GET/PUT, audit and no delete. Runbook §8 and
   roadmap rows #1/#2/#3/#8 updated; DS §156. Commits `10c2c1a`, `28558e7`; full local suite 161
-  passed/1 skipped suites / 1382 tests; CI green on `28558e7`; critic audit requested. UI is
+  passed/1 skipped suites / 1382 tests; CI green on `28558e7`; critic audit PASS (no blockers). UI is
   8.8b (in progress); automatic deletion/enforcement, statutory durations, per-patient erasure
   and portal self-service remain out of scope.
 - [x] **8.7 GST frontend.** **Resolved (2027-01-01):** Build the Super Admin UI for the global HSN/SAC catalog (list,
