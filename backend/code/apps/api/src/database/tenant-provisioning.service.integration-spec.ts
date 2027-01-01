@@ -80,13 +80,15 @@ describe('TenantProvisioningService (integration)', () => {
     const tables: { table_name: string }[] = await dataSource.query(
       `SELECT table_name FROM information_schema.tables
        WHERE table_schema = $1
-         AND table_name IN ('doctor_schedules', 'doctor_leaves', 'hsn_sac_tax_rates_legacy', 'hsn_sac_rate_overrides', 'hsn_sac_rate_override_versions', 'patient_consents')
+         AND table_name IN ('data_subject_requests', 'doctor_schedules', 'doctor_leaves', 'grievances', 'hsn_sac_tax_rates_legacy', 'hsn_sac_rate_overrides', 'hsn_sac_rate_override_versions', 'patient_consents')
        ORDER BY table_name`,
       [schemaName],
     );
     expect(tables.map((row) => row.table_name)).toEqual([
+      'data_subject_requests',
       'doctor_leaves',
       'doctor_schedules',
+      'grievances',
       'hsn_sac_rate_override_versions',
       'hsn_sac_rate_overrides',
       'hsn_sac_tax_rates_legacy',
@@ -100,7 +102,8 @@ describe('TenantProvisioningService (integration)', () => {
          'CreateHsnSacTaxRates3000000000011',
          'CreatePatientConsents3000000000012',
          'CreateHsnSacOverrides3000000000013',
-         'AddDataSharingPurposeAndNoticeCapture3000000000014'
+         'AddDataSharingPurposeAndNoticeCapture3000000000014',
+         'CreatePrivacyRequestTables3000000000016'
        )
        ORDER BY id`,
     );
@@ -110,6 +113,7 @@ describe('TenantProvisioningService (integration)', () => {
       'CreatePatientConsents3000000000012',
       'CreateHsnSacOverrides3000000000013',
       'AddDataSharingPurposeAndNoticeCapture3000000000014',
+      'CreatePrivacyRequestTables3000000000016',
     ]);
 
     const constraints: { conname: string; contype: string }[] =
@@ -119,7 +123,7 @@ describe('TenantProvisioningService (integration)', () => {
        JOIN pg_class r ON r.oid = c.conrelid
        JOIN pg_namespace n ON n.oid = r.relnamespace
        WHERE n.nspname = $1
-         AND r.relname IN ('doctor_schedules', 'doctor_leaves', 'hsn_sac_tax_rates_legacy', 'hsn_sac_rate_overrides', 'hsn_sac_rate_override_versions', 'patient_consents')
+         AND r.relname IN ('data_subject_requests', 'doctor_schedules', 'doctor_leaves', 'grievances', 'hsn_sac_tax_rates_legacy', 'hsn_sac_rate_overrides', 'hsn_sac_rate_override_versions', 'patient_consents')
        ORDER BY c.conname`,
         [schemaName],
       );
@@ -145,6 +149,17 @@ describe('TenantProvisioningService (integration)', () => {
         'CHK_patient_consents_type',
         'CHK_patient_consents_granted_state',
         'CHK_patient_consents_notice_reference',
+        'PK_data_subject_requests_id',
+        'FK_data_subject_requests_patient',
+        'CHK_data_subject_requests_type',
+        'CHK_data_subject_requests_status',
+        'CHK_data_subject_requests_nonempty',
+        'CHK_data_subject_requests_resolution_state',
+        'PK_grievances_id',
+        'FK_grievances_patient',
+        'CHK_grievances_status',
+        'CHK_grievances_nonempty',
+        'CHK_grievances_resolution_state',
       ]),
     );
 
@@ -163,11 +178,40 @@ describe('TenantProvisioningService (integration)', () => {
       { conname: 'FK_patient_consents_patient', referenced_table: 'patients' },
     ]);
 
+    const privacyForeignKeys: {
+      table_name: string;
+      conname: string;
+      referenced_table: string;
+    }[] = await dataSource.query(
+      `SELECT r.relname AS table_name, c.conname, ref.relname AS referenced_table
+       FROM pg_constraint c
+       JOIN pg_class r ON r.oid = c.conrelid
+       JOIN pg_namespace n ON n.oid = r.relnamespace
+       JOIN pg_class ref ON ref.oid = c.confrelid
+       WHERE n.nspname = $1
+         AND r.relname IN ('data_subject_requests', 'grievances')
+         AND c.contype = 'f'
+       ORDER BY r.relname`,
+      [schemaName],
+    );
+    expect(privacyForeignKeys).toEqual([
+      {
+        table_name: 'data_subject_requests',
+        conname: 'FK_data_subject_requests_patient',
+        referenced_table: 'patients',
+      },
+      {
+        table_name: 'grievances',
+        conname: 'FK_grievances_patient',
+        referenced_table: 'patients',
+      },
+    ]);
+
     const indexNames: string[] = (
       await dataSource.query(
         `SELECT indexname FROM pg_indexes
          WHERE schemaname = $1
-           AND tablename IN ('doctor_schedules', 'doctor_leaves', 'hsn_sac_tax_rates_legacy', 'hsn_sac_rate_overrides', 'hsn_sac_rate_override_versions', 'patient_consents')
+           AND tablename IN ('data_subject_requests', 'doctor_schedules', 'doctor_leaves', 'grievances', 'hsn_sac_tax_rates_legacy', 'hsn_sac_rate_overrides', 'hsn_sac_rate_override_versions', 'patient_consents')
          ORDER BY indexname`,
         [schemaName],
       )
@@ -180,6 +224,8 @@ describe('TenantProvisioningService (integration)', () => {
         'IDX_doctor_leaves_doctor_date',
         'UQ_hsn_sac_rate_override_versions_effective',
         'UQ_patient_consents_patient_type',
+        'IDX_data_subject_requests_patient',
+        'IDX_grievances_patient',
       ]),
     );
   });
@@ -223,27 +269,43 @@ describe('TenantProvisioningService (integration)', () => {
          VALUES ($1, 'Registration', true, now())`,
         [patientId],
       );
+      await queryRunner.query(
+        `INSERT INTO data_subject_requests ("patientId", "requestType", "requesterName", description)
+         VALUES ($1, 'Access', 'Provisioning Test', 'Provisioning test request')`,
+        [patientId],
+      );
+      await queryRunner.query(
+        `INSERT INTO grievances ("patientId", subject, description, "requesterName")
+         VALUES ($1, 'Provisioning test grievance', 'Provisioning test grievance details', 'Provisioning Test')`,
+        [patientId],
+      );
 
-      const [{ schedules, leaves, overrides, versions, consents }]: {
+      const [{ schedules, leaves, overrides, versions, consents, requests, grievances }]: {
         schedules: string;
         leaves: string;
         overrides: string;
         versions: string;
         consents: string;
+        requests: string;
+        grievances: string;
       }[] = await queryRunner.query(
         `SELECT
            (SELECT count(*) FROM doctor_schedules)::text AS schedules,
            (SELECT count(*) FROM doctor_leaves)::text AS leaves,
            (SELECT count(*) FROM hsn_sac_rate_overrides)::text AS overrides,
            (SELECT count(*) FROM hsn_sac_rate_override_versions)::text AS versions,
-           (SELECT count(*) FROM patient_consents)::text AS consents`,
+           (SELECT count(*) FROM patient_consents)::text AS consents,
+           (SELECT count(*) FROM data_subject_requests)::text AS requests,
+           (SELECT count(*) FROM grievances)::text AS grievances`,
       );
-      expect({ schedules, leaves, overrides, versions, consents }).toEqual({
+      expect({ schedules, leaves, overrides, versions, consents, requests, grievances }).toEqual({
         schedules: '1',
         leaves: '1',
         overrides: '1',
         versions: '1',
         consents: '1',
+        requests: '1',
+        grievances: '1',
       });
 
       // The tenant role can read the platform-global catalog (needed by effective-rate

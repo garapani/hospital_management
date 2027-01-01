@@ -138,12 +138,15 @@ const NEW_MIGRATION_NAMES = [
   'CreateHsnSacOverrides3000000000013',
   'AddDataSharingPurposeAndNoticeCapture3000000000014',
   'AddHsnSacCodeToCatalogItems3000000000015',
+  'CreatePrivacyRequestTables3000000000016',
 ] as const;
 
 // Alphabetical, matching the ORDER BY in newTableNames().
 const NEW_TABLES = [
+  'data_subject_requests',
   'doctor_leaves',
   'doctor_schedules',
+  'grievances',
   'hsn_sac_rate_override_versions',
   'hsn_sac_rate_overrides',
   'hsn_sac_tax_rates_legacy',
@@ -203,6 +206,8 @@ describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant 
     overrides: string;
     versions: string;
     consents: string;
+    dataSubjectRequests: string;
+    grievances: string;
   }> {
     const [counts]: {
       schedules: string;
@@ -211,6 +216,8 @@ describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant 
       overrides: string;
       versions: string;
       consents: string;
+      dataSubjectRequests: string;
+      grievances: string;
     }[] = await ds.query(
       `SELECT
            (SELECT count(*) FROM doctor_schedules)::text AS schedules,
@@ -218,7 +225,9 @@ describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant 
            (SELECT count(*) FROM hsn_sac_tax_rates_legacy)::text AS rates,
            (SELECT count(*) FROM hsn_sac_rate_overrides)::text AS overrides,
            (SELECT count(*) FROM hsn_sac_rate_override_versions)::text AS versions,
-           (SELECT count(*) FROM patient_consents)::text AS consents`,
+           (SELECT count(*) FROM patient_consents)::text AS consents,
+           (SELECT count(*) FROM data_subject_requests)::text AS "dataSubjectRequests",
+           (SELECT count(*) FROM grievances)::text AS grievances`,
     );
     return counts;
   }
@@ -248,9 +257,10 @@ describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant 
           migration.name === 'CreateDoctorSchedulesAndLeaves3000000000010',
       ),
     );
-    // 0105–0107 plus 0109 (CreateHsnSacOverrides), 0110 (DataSharing + notice capture) and 0112
-    // (per-item HSN/SAC code) are the migrations after the prefix.
-    expect(prefix).toHaveLength(TENANT_MIGRATIONS.length - 6);
+    // 0105–0107 plus 0109 (CreateHsnSacOverrides), 0110 (DataSharing + notice capture), 0112
+    // (per-item HSN/SAC code) and 0113 (DPDP request/grievance intake tables) are the migrations
+    // after the prefix.
+    expect(prefix).toHaveLength(TENANT_MIGRATIONS.length - 7);
 
     await tenantProvisioning.provisionTenantSchema(hospitalId, prefix);
     await dataSource.getRepository(Tenant).save({
@@ -304,6 +314,8 @@ describe('runTenantMigrations backfills migrations 0105–0110 (additive tenant 
         overrides: '0',
         versions: '0',
         consents: '0',
+        dataSubjectRequests: '0',
+        grievances: '0',
       });
     });
 

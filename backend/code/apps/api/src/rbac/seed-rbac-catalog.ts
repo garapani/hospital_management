@@ -453,6 +453,17 @@ const PERMISSION_CATALOG: PermissionSeed[] = [
     name: 'vaccination.manage',
     description: 'Record vaccinations',
   },
+  {
+    // DPDP Act 2023 data-principal rights and grievance intake (Phase 8.5). Staff-mediated:
+    // read is for admins + the Auditor/Compliance role; manage (create/update) is admin-only.
+    // The Patient portal role is deliberately not granted either permission.
+    name: 'privacy.read',
+    description: 'View DPDP data-subject requests and patient grievances',
+  },
+  {
+    name: 'privacy.manage',
+    description: 'Record and resolve DPDP data-subject requests and patient grievances',
+  },
 ];
 
 interface RolePermissionMapping {
@@ -803,6 +814,13 @@ const ROLE_PERMISSION_MAPPINGS: RolePermissionMapping[] = [
   { roleName: 'Doctor', permissionName: 'vaccination.manage' },
   { roleName: 'Nurse', permissionName: 'vaccination.read' },
   { roleName: 'Nurse', permissionName: 'vaccination.manage' },
+  // Phase 8.5 DPDP rights/grievance intake: least privilege — Hospital Admin + Super Admin
+  // manage; Auditor/Compliance reads; no front-desk/clinical/patient grant this round.
+  { roleName: 'Super Admin', permissionName: 'privacy.read' },
+  { roleName: 'Super Admin', permissionName: 'privacy.manage' },
+  { roleName: 'Hospital Admin', permissionName: 'privacy.read' },
+  { roleName: 'Hospital Admin', permissionName: 'privacy.manage' },
+  { roleName: 'Auditor/Compliance', permissionName: 'privacy.read' },
 ];
 
 export async function seedRbacCatalog(dataSource: DataSource): Promise<void> {

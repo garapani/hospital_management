@@ -463,4 +463,39 @@ describe('seedRbacCatalog (integration)', () => {
       'Super Admin',
     ]);
   });
+
+  it('creates the DPDP privacy intake permissions and maps them least-privilege (Phase 8.5)', async () => {
+    await seedRbacCatalog(ctx.dataSource);
+
+    const readPerm = await ctx.dataSource
+      .getRepository(Permission)
+      .findOneOrFail({ where: { name: 'privacy.read' } });
+    const managePerm = await ctx.dataSource
+      .getRepository(Permission)
+      .findOneOrFail({ where: { name: 'privacy.manage' } });
+    expect(readPerm.isActive).toBe(true);
+    expect(managePerm.isActive).toBe(true);
+
+    const rolesFor = async (permissionId: string) => {
+      const mappings = await ctx.dataSource
+        .getRepository(RolePermission)
+        .find({ where: { permissionId } });
+      const roles = await ctx.dataSource.getRepository(Role).find({
+        where: { id: In(mappings.map((m: RolePermission) => m.roleId)) },
+      });
+      return roles.map((r: Role) => r.name).sort();
+    };
+
+    // Manage is Hospital Admin + Super Admin only; read adds the read-only Auditor/Compliance
+    // role. No clinical, front-desk, or Patient-portal grant (staff-mediated intake).
+    expect(await rolesFor(managePerm.id)).toEqual([
+      'Hospital Admin',
+      'Super Admin',
+    ]);
+    expect(await rolesFor(readPerm.id)).toEqual([
+      'Auditor/Compliance',
+      'Hospital Admin',
+      'Super Admin',
+    ]);
+  });
 });

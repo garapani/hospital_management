@@ -59,6 +59,7 @@ import { HelpdeskModule } from '../helpdesk/helpdesk.module.js';
 import { MarketingModule } from '../marketing/marketing.module.js';
 import { SsuModule } from '../ssu/ssu.module.js';
 import { VaccinationModule } from '../vaccination/vaccination.module.js';
+import { PrivacyModule } from '../privacy/privacy.module.js';
 
 @Module({
   imports: [
@@ -161,6 +162,7 @@ import { VaccinationModule } from '../vaccination/vaccination.module.js';
     MarketingModule,
     SsuModule,
     VaccinationModule,
+    PrivacyModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

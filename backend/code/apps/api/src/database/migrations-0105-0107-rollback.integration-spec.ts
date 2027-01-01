@@ -12,12 +12,14 @@ import { TenantProvisioningService } from './tenant-provisioning.service.js';
  *     hsn_sac_tax_rates to hsn_sac_tax_rates_legacy and backfills overrides from it)
  *   - 0110 DataSharing purpose + patient_consents notice attribution columns
  *   - 0112 hsnSacCode on lab_tests, radiology_imaging_items and inventory_items
+ *   - 0113 data_subject_requests + grievances (DPDP request and grievance intake)
  *
  * A scratch tenant schema is provisioned at head, sample rows are written, then each migration's
- * down() is run through TypeORM's real rollback path (`undoLastMigration()` → 0112, 0110, 0109,
- * 0107, 0106, 0105) and the migration list is re-applied. This proves each down() drops/renames
- * cleanly
+ * down() is run through TypeORM's real rollback path (`undoLastMigration()` → 0113, 0112, 0110,
+ * 0109, 0107, 0106, 0105) and the migration list is re-applied. This proves each down()
+ * drops/renames cleanly
  * and that re-applying succeeds — while pinning the data-loss limit:
+ *   - 0113 down() drops both privacy intake tables (losing their rows); patients survives;
  *   - 0110 down() drops the two notice columns and deletes DataSharing consent rows (so the
  *     previous three-purpose check constraint can be restored); other consent rows survive;
  *   - 0109 down() drops override entries/versions created after the migration but renames the
@@ -37,17 +39,26 @@ const NEW_MIGRATION_NAMES = [
   'CreateHsnSacOverrides3000000000013',
   'AddDataSharingPurposeAndNoticeCapture3000000000014',
   'AddHsnSacCodeToCatalogItems3000000000015',
+  'CreatePrivacyRequestTables3000000000016',
 ] as const;
 
 // Alphabetical, matching the ORDER BY in newTableNames().
 const NEW_TABLES = [
+  'data_subject_requests',
   'doctor_leaves',
   'doctor_schedules',
+  'grievances',
   'hsn_sac_rate_override_versions',
   'hsn_sac_rate_overrides',
   'hsn_sac_tax_rates_legacy',
   'patient_consents',
 ];
+
+// After 0113 has been rolled back (the privacy tables drop), the remaining 0105–0112 tables are
+// the ones 0110/0109/0107/0106/0105 rollback assertions should still see.
+const TABLES_AFTER_0113_DOWN = NEW_TABLES.filter(
+  (name) => name !== 'data_subject_requests' && name !== 'grievances',
+);
 
 async function withTenantSchema<T>(
   schemaName: string,
@@ -94,6 +105,8 @@ async function newTableRowCounts(migrationDataSource: DataSource): Promise<{
   overrides: string;
   overrideVersions: string;
   consents: string;
+  dataSubjectRequests: string;
+  grievances: string;
 }> {
   const [counts]: {
     schedules: string;
@@ -102,6 +115,8 @@ async function newTableRowCounts(migrationDataSource: DataSource): Promise<{
     overrides: string;
     overrideVersions: string;
     consents: string;
+    dataSubjectRequests: string;
+    grievances: string;
   }[] = await migrationDataSource.query(
     `SELECT
          (SELECT count(*) FROM doctor_schedules)::text AS schedules,
@@ -109,7 +124,9 @@ async function newTableRowCounts(migrationDataSource: DataSource): Promise<{
          (SELECT count(*) FROM hsn_sac_tax_rates_legacy)::text AS "legacyRates",
          (SELECT count(*) FROM hsn_sac_rate_overrides)::text AS overrides,
          (SELECT count(*) FROM hsn_sac_rate_override_versions)::text AS "overrideVersions",
-         (SELECT count(*) FROM patient_consents)::text AS consents`,
+         (SELECT count(*) FROM patient_consents)::text AS consents,
+         (SELECT count(*) FROM data_subject_requests)::text AS "dataSubjectRequests",
+         (SELECT count(*) FROM grievances)::text AS grievances`,
   );
   return counts;
 }
@@ -199,6 +216,16 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
         `INSERT INTO inventory_items ("subCategoryId", name, code, "unitOfMeasure", "hsnSacCode")
          VALUES (gen_random_uuid(), 'Rollback Drug', 'RB-DRUG', 'Tablet', 'RB-3005')`,
       );
+      await ds.query(
+        `INSERT INTO data_subject_requests ("patientId", "requestType", "requesterName", description)
+         VALUES ($1, 'Access', 'Rollback Patient', 'Rollback request')`,
+        [patientId],
+      );
+      await ds.query(
+        `INSERT INTO grievances ("patientId", subject, description, "requesterName")
+         VALUES ($1, 'Rollback grievance', 'Rollback grievance details', 'Rollback Patient')`,
+        [patientId],
+      );
     });
 
     const migrationDataSource = createTenantMigrationDataSource(rollbackSchema);
@@ -226,6 +253,24 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
         { table_name: 'lab_tests', column_name: 'hsnSacCode' },
         { table_name: 'radiology_imaging_items', column_name: 'hsnSacCode' },
       ]);
+
+      // 0113 down(): both privacy intake tables drop (losing their rows) and the migration row
+      // is removed; the patient row and the other 0105–0112 tables survive.
+      await migrationDataSource.undoLastMigration();
+      expect(await newTableNames(migrationDataSource, rollbackSchema)).toEqual(
+        TABLES_AFTER_0113_DOWN,
+      );
+      expect(await newMigrationNames(migrationDataSource)).toEqual([
+        NEW_MIGRATION_NAMES[0],
+        NEW_MIGRATION_NAMES[1],
+        NEW_MIGRATION_NAMES[2],
+        NEW_MIGRATION_NAMES[3],
+        NEW_MIGRATION_NAMES[4],
+        NEW_MIGRATION_NAMES[5],
+      ]);
+      const patientsAfter0113Down: { patientNo: string }[] =
+        await migrationDataSource.query(`SELECT "patientNo" FROM patients`);
+      expect(patientsAfter0113Down).toEqual([{ patientNo: 'ROLLBACK-0001' }]);
 
       // 0112 down(): the per-item HSN/SAC columns drop (losing assigned codes) and the migration
       // row is removed; the catalog item rows themselves survive.
@@ -262,7 +307,7 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
         NEW_MIGRATION_NAMES[3],
       ]);
       expect(await newTableNames(migrationDataSource, rollbackSchema)).toEqual(
-        NEW_TABLES,
+        TABLES_AFTER_0113_DOWN,
       );
       const noticeColumnsAfter0110Down: { column_name: string }[] =
         await migrationDataSource.query(
@@ -375,6 +420,8 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
         overrides: '0',
         overrideVersions: '0',
         consents: '0',
+        dataSubjectRequests: '0',
+        grievances: '0',
       });
       const patientsAfterReapply: { patientNo: string }[] =
         await migrationDataSource.query(`SELECT "patientNo" FROM patients`);
@@ -404,6 +451,17 @@ describe('migrations 0105–0107 and 0109 rollback and re-apply in a scratch sch
           `SELECT count(*)::text AS "overrideCount" FROM hsn_sac_rate_override_versions`,
         );
       expect(overrideCount).toBe('1');
+      // The re-applied privacy tables accept a new request/grievance under the new constraints.
+      await migrationDataSource.query(
+        `INSERT INTO data_subject_requests ("patientId", "requestType", "requesterName", description)
+         VALUES ($1, 'Correction', 'Rollback Patient', 'Reapply check')`,
+        [rollbackPatientId],
+      );
+      const [{ dsrCount }]: { dsrCount: string }[] =
+        await migrationDataSource.query(
+          `SELECT count(*)::text AS "dsrCount" FROM data_subject_requests`,
+        );
+      expect(dsrCount).toBe('1');
     } finally {
       await migrationDataSource.destroy();
     }
