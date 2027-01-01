@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { PdfModule } from '@hospital/pdf';
+import { ExcelModule } from '@hospital/excel';
 import { AccountingModule } from '../accounting/accounting.module.js';
 import { BillingSettingsService } from './billing-settings.service.js';
 import { BillingSettingsController } from './billing-settings.controller.js';
@@ -17,9 +18,10 @@ import { HsnSacTaxRatesService } from './hsn-sac-tax-rates.service.js';
 import { HsnSacCatalogController } from './hsn-sac-catalog.controller.js';
 import { HsnSacCatalogService } from './hsn-sac-catalog.service.js';
 import { GstRateResolverService } from './gst-rate-resolver.service.js';
+import { GstSummaryExportService } from './gst-summary-export.service.js';
 
 @Module({
-  imports: [AccountingModule, PdfModule],
+  imports: [AccountingModule, PdfModule, ExcelModule],
   controllers: [
     BillingSettingsController,
     InvoicesController,
@@ -39,6 +41,7 @@ import { GstRateResolverService } from './gst-rate-resolver.service.js';
     HsnSacTaxRatesService,
     HsnSacCatalogService,
     GstRateResolverService,
+    GstSummaryExportService,
   ],
   exports: [
     BillingSettingsService,

@@ -2,17 +2,20 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Patch,
   Post,
   Query,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 import {
   ApiCreatedResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiProduces,
   ApiTags,
 } from '@nestjs/swagger';
 import { PermissionGuard, RequirePermission } from '@hospital/auth-guards';
@@ -27,8 +30,10 @@ import { ResolveHsnSacRateQueryDto } from './dto/resolve-hsn-sac-rate.dto.js';
 import { ResolvedHsnSacRateResponseDto } from './dto/resolved-hsn-sac-rate-response.dto.js';
 import { HsnSacOverrideHistoryResponseDto } from './dto/hsn-sac-override-history-response.dto.js';
 import { HsnSacOverrideVersionResponseDto } from './dto/hsn-sac-override-version-response.dto.js';
+import { GstSummaryReportDto } from './dto/gst-summary-report.dto.js';
 import { HsnSacTaxRatesService } from './hsn-sac-tax-rates.service.js';
 import { GstRateResolverService } from './gst-rate-resolver.service.js';
+import { GstSummaryExportService } from './gst-summary-export.service.js';
 
 // Tenant-scoped HSN/SAC rate overrides and GST summary. The platform-global catalog lives on
 // HsnSacCatalogController under /platform/gst/hsn-sac-catalog — hospital admins can never edit
@@ -40,6 +45,7 @@ export class HsnSacTaxRatesController {
   constructor(
     private readonly hsnSacTaxRatesService: HsnSacTaxRatesService,
     private readonly gstRateResolverService: GstRateResolverService,
+    private readonly gstSummaryExportService: GstSummaryExportService,
   ) {}
 
   @Get('hsn-sac-rates')
@@ -116,7 +122,48 @@ export class HsnSacTaxRatesController {
 
   @Get('reports/gst-summary')
   @RequirePermission('billing.read')
-  async getGstSummary(@Query() query: GstSummaryQueryDto) {
+  @ApiOperation({
+    summary:
+      'Internal HSN/SAC-wise outward-supply summary by tax rate (CGST/SGST/IGST split, taxable value, total tax, invoice totals) using invoice-line snapshots.',
+    description:
+      'Date bounds (`from`/`to`) are inclusive and compare the invoice creation date in India (Asia/Kolkata). Cancelled and soft-deleted invoices are excluded. Not an official GSTR-1/3B filing format.',
+  })
+  @ApiOkResponse({ type: GstSummaryReportDto })
+  async getGstSummary(@Query() query: GstSummaryQueryDto): Promise<GstSummaryReportDto> {
     return this.hsnSacTaxRatesService.getGstSummary(query.from, query.to);
+  }
+
+  @Get('reports/gst-summary/export.csv')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="gst-summary.csv"')
+  @RequirePermission('billing.read')
+  @ApiOperation({
+    summary: 'Download the internal GST outward-supply summary as RFC 4180 CSV.',
+    description:
+      'One HSN_SAC row per HSN/SAC + tax-rate bucket, a TOTAL row, and an INVOICE_TOTALS row (invoice-header totals) for reconciliation. Accepts the same from/to filters as GET /billing/reports/gst-summary.',
+  })
+  @ApiProduces('text/csv')
+  @ApiOkResponse({ description: 'RFC 4180 CSV text with CRLF line endings.', schema: { type: 'string' } })
+  async exportGstSummaryCsv(@Query() query: GstSummaryQueryDto): Promise<string> {
+    return this.gstSummaryExportService.exportCsv(query.from, query.to);
+  }
+
+  @Get('reports/gst-summary/export.xlsx')
+  @Header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  @Header('Content-Disposition', 'attachment; filename="gst-summary.xlsx"')
+  @RequirePermission('billing.read')
+  @ApiOperation({
+    summary: 'Download the internal GST outward-supply summary as an XLSX workbook.',
+    description:
+      'One "GST Summary" sheet mirroring the CSV table: HSN_SAC rows, a TOTAL row, and an INVOICE_TOTALS row for reconciliation. Accepts the same from/to filters as GET /billing/reports/gst-summary.',
+  })
+  @ApiProduces('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  @ApiOkResponse({
+    description: 'XLSX workbook binary (StreamableFile).',
+    schema: { type: 'string', format: 'binary' },
+  })
+  async exportGstSummaryExcel(@Query() query: GstSummaryQueryDto): Promise<StreamableFile> {
+    const buffer = await this.gstSummaryExportService.exportXlsx(query.from, query.to);
+    return new StreamableFile(buffer);
   }
 }

@@ -18,6 +18,9 @@ import { roundMoney } from './money.util.js';
 import type { HsnSacOverrideEntryResponseDto } from './dto/hsn-sac-override-entry-response.dto.js';
 import type { HsnSacOverrideVersionResponseDto } from './dto/hsn-sac-override-version-response.dto.js';
 import type { HsnSacOverrideHistoryResponseDto } from './dto/hsn-sac-override-history-response.dto.js';
+import type { GstSummaryReportDto } from './dto/gst-summary-report.dto.js';
+import type { GstSummaryRowDto } from './dto/gst-summary-row.dto.js';
+import type { GstSummaryTotalsDto } from './dto/gst-summary-totals.dto.js';
 
 export interface CreateHsnSacTaxRateInput {
   code: string;
@@ -35,29 +38,6 @@ export interface UpdateHsnSacTaxRateInput {
   isActive?: boolean;
   /** Defaults to today (India business date) when a rate change is supplied. */
   effectiveFrom?: string;
-}
-
-export interface GstSummaryRow {
-  hsnSacCode: string;
-  taxPercent: number;
-  taxableAmount: number;
-  cgstAmount: number;
-  sgstAmount: number;
-  igstAmount: number;
-  totalTaxAmount: number;
-}
-
-export interface GstSummaryReport {
-  from: string | null;
-  to: string | null;
-  rows: GstSummaryRow[];
-  totals: {
-    taxableAmount: number;
-    cgstAmount: number;
-    sgstAmount: number;
-    igstAmount: number;
-    totalTaxAmount: number;
-  };
 }
 
 interface EntrySnapshot {
@@ -402,8 +382,19 @@ export class HsnSacTaxRatesService {
     });
   }
 
-  async getGstSummary(from?: string, to?: string): Promise<GstSummaryReport> {
+  /**
+   * Internal HSN/SAC-wise outward-supply summary by tax rate (Phase 8.3). Reads only the
+   * invoice-line snapshots (`hsnSacCode`, `taxPercent`, taxable value, CGST/SGST/IGST amounts) —
+   * never the live HSN/SAC catalog — so later rate changes or catalog deactivation cannot rewrite
+   * history. Non-cancelled, non-soft-deleted invoices only; date bounds are inclusive and compare
+   * against the invoice creation date in India (Asia/Kolkata), consistent with GST business dates.
+   * Invoice-header totals for the same range are returned alongside for reconciliation.
+   */
+  async getGstSummary(from?: string, to?: string): Promise<GstSummaryReportDto> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const dateFilter = `
+           AND ($1::date IS NULL OR (i."createdAt" AT TIME ZONE 'Asia/Kolkata')::date >= $1::date)
+           AND ($2::date IS NULL OR (i."createdAt" AT TIME ZONE 'Asia/Kolkata')::date <= $2::date)`;
       const rawRows: {
         hsnSacCode: string;
         taxPercent: string;
@@ -411,21 +402,21 @@ export class HsnSacTaxRatesService {
         cgstAmount: string;
         sgstAmount: string;
         igstAmount: string;
+        invoiceCount: number | string;
       }[] = await manager.query(
         `SELECT
            COALESCE(NULLIF(TRIM(ii."hsnSacCode"), ''), 'UNSPECIFIED') AS "hsnSacCode",
            ii."taxPercent"::numeric AS "taxPercent",
-           COALESCE(SUM(ii.quantity * ii."unitPrice" - ii."discountAmount"), 0)::numeric AS "taxableAmount",
+           COALESCE(SUM(ROUND(ii.quantity * ii."unitPrice", 2) - ii."discountAmount"), 0)::numeric AS "taxableAmount",
            COALESCE(SUM(ii."cgstAmount"), 0)::numeric AS "cgstAmount",
            COALESCE(SUM(ii."sgstAmount"), 0)::numeric AS "sgstAmount",
-           COALESCE(SUM(ii."igstAmount"), 0)::numeric AS "igstAmount"
+           COALESCE(SUM(ii."igstAmount"), 0)::numeric AS "igstAmount",
+           COUNT(DISTINCT i.id)::int AS "invoiceCount"
          FROM invoice_items ii
          JOIN invoices i ON i.id = ii."invoiceId"
          WHERE i.status != 'Cancelled'
            AND i."deletedAt" IS NULL
-           AND ii."deletedAt" IS NULL
-           AND ($1::date IS NULL OR i."createdAt"::date >= $1::date)
-           AND ($2::date IS NULL OR i."createdAt"::date <= $2::date)
+${dateFilter}
          GROUP BY COALESCE(NULLIF(TRIM(ii."hsnSacCode"), ''), 'UNSPECIFIED'), ii."taxPercent"::numeric
          ORDER BY "hsnSacCode" ASC, "taxPercent" ASC`,
         [from ?? null, to ?? null],
@@ -436,7 +427,7 @@ export class HsnSacTaxRatesService {
       let totalSgst = 0;
       let totalIgst = 0;
 
-      const rows: GstSummaryRow[] = rawRows.map((row) => {
+      const rows: GstSummaryRowDto[] = rawRows.map((row) => {
         const taxableAmount = roundMoney(Number(row.taxableAmount));
         const cgstAmount = roundMoney(Number(row.cgstAmount));
         const sgstAmount = roundMoney(Number(row.sgstAmount));
@@ -456,19 +447,47 @@ export class HsnSacTaxRatesService {
           sgstAmount,
           igstAmount,
           totalTaxAmount,
+          invoiceCount: Number(row.invoiceCount),
         };
       });
+
+      const rawInvoiceTotals: {
+        invoiceCount: number | string;
+        taxableAmount: string;
+        taxAmount: string;
+        totalAmount: string;
+      }[] = await manager.query(
+        `SELECT
+           COUNT(*)::int AS "invoiceCount",
+           COALESCE(SUM(i."taxableAmount"), 0)::numeric AS "taxableAmount",
+           COALESCE(SUM(i."taxAmount"), 0)::numeric AS "taxAmount",
+           COALESCE(SUM(i."totalAmount"), 0)::numeric AS "totalAmount"
+         FROM invoices i
+         WHERE i.status != 'Cancelled'
+           AND i."deletedAt" IS NULL
+${dateFilter}`,
+        [from ?? null, to ?? null],
+      );
+      const invoiceTotalsRow = rawInvoiceTotals[0];
+
+      const totals: GstSummaryTotalsDto = {
+        taxableAmount: totalTaxable,
+        cgstAmount: totalCgst,
+        sgstAmount: totalSgst,
+        igstAmount: totalIgst,
+        totalTaxAmount: roundMoney(totalCgst + totalSgst + totalIgst),
+      };
 
       return {
         from: from ?? null,
         to: to ?? null,
         rows,
-        totals: {
-          taxableAmount: totalTaxable,
-          cgstAmount: totalCgst,
-          sgstAmount: totalSgst,
-          igstAmount: totalIgst,
-          totalTaxAmount: roundMoney(totalCgst + totalSgst + totalIgst),
+        totals,
+        invoiceTotals: {
+          invoiceCount: Number(invoiceTotalsRow?.invoiceCount ?? 0),
+          taxableAmount: roundMoney(Number(invoiceTotalsRow?.taxableAmount ?? 0)),
+          taxAmount: roundMoney(Number(invoiceTotalsRow?.taxAmount ?? 0)),
+          totalAmount: roundMoney(Number(invoiceTotalsRow?.totalAmount ?? 0)),
         },
       };
     });

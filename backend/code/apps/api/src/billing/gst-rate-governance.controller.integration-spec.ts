@@ -5,6 +5,7 @@ import { JwtService } from '@nestjs/jwt';
 import { DataSource } from 'typeorm';
 import { AuthContextMiddleware } from '@hospital/auth-guards';
 import { TenantContextMiddleware, TenantContextService } from '@hospital/tenant-context';
+import { ExcelService } from '@hospital/excel';
 import { createApiValidationPipe } from '../app/api-validation-pipe.js';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
 import {
@@ -19,6 +20,7 @@ import { HsnSacCatalogService } from './hsn-sac-catalog.service.js';
 import { HsnSacTaxRatesController } from './hsn-sac-tax-rates.controller.js';
 import { HsnSacTaxRatesService } from './hsn-sac-tax-rates.service.js';
 import { GstRateResolverService } from './gst-rate-resolver.service.js';
+import { GstSummaryExportService } from './gst-summary-export.service.js';
 import { todayInIndia } from './gst-date.util.js';
 
 const CODE_PREFIX = 'GSTGOVB';
@@ -89,6 +91,8 @@ describe('GST rate governance HTTP — permissions and tenant isolation (integra
         HsnSacTaxRatesService,
         HsnSacCatalogService,
         GstRateResolverService,
+        GstSummaryExportService,
+        ExcelService,
         { provide: TenantConnectionService, useValue: ctx.tenantConnection },
         { provide: TenantContextService, useValue: ctx.tenantContext },
         { provide: DataSource, useValue: ctx.dataSource },
