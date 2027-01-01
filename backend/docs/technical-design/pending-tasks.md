@@ -1044,13 +1044,13 @@ inside the task.
   `api:openapi-contract` and tracking the checked/missing counts here. Acceptance: every typed
   frontend response either has a non-empty response schema checked by the field contract or is
   documented as an exception, and the checker stays field-level and green.
-- [ ] **7.9 Alerting rules for API health, database, outbox, and backups.** Added 2026-12-31 from
+- [x] **7.9 Alerting rules for API health, database, outbox, and backups.** **Resolved (2027-01-01):** Added 2026-12-31 from
   7.4: `deploy/` has Prometheus scrape configuration plus Grafana dashboards/provisioning but no
   alert rules. Add and verify alert rules (API liveness/readiness failure, database unavailable,
   outbox pending/attempt backlog, failed backups) routed to an on-call channel, and record a
   firing/resolution drill. Acceptance: rules are provisioned, fire in a drill, and the route to
   the operator is documented in the Runbook.
-  **Implementation (2027-01-01, pending critic audit):** root commits `2f7935b` (alert rules,
+  **Implementation:** root commits `2f7935b` (alert rules,
   Alertmanager, operational metrics, backup heartbeat, drill harness) and `f5e2948` (Runbook §10
   and Deployment-Guide §11); CI run `53157511217` green (163 passed/1 skipped suites, 1395
   passed/1 skipped tests; typecheck/lint for 9 projects). `/api/metrics` now exposes
@@ -1066,7 +1066,14 @@ inside the task.
   and WAL/PITR alerts, and the Runbook §6 on-call owner placeholder. Operator actions:
   `OPS_ALERT_WEBHOOK_URL` must be set before bringing up the alerting services, and host-cron
   backups must set `BACKUP_METRICS_DIR` to the host directory mounted into node-exporter. Local
-  full suite/CI green; shared dev containers and DB untouched.
+  full suite/CI green; shared dev containers and DB untouched. **Critic audit PASS** (no blockers;
+  independent audit at `88cb9a5`). Non-blocking follow-ups from that audit: the drill cleanup can
+  leave a `$TMPDIR/vaidya-alert-drill.*` directory after the intentional `missing_db` run and
+  `DRILL_PROJECT` overrides break the nested backup call; outbox gauges do a full
+  `outbox_events` scan per tenant every 15s (index/retention work needed as volumes grow);
+  Deployment-Guide §8's cron example omits `BACKUP_METRICS_DIR` and still shows a stale
+  `new/code` path; timer lifecycle and promtool tests are not yet in CI. None block 7.9's
+  acceptance.
 - [ ] **7.10 Contract scanner coverage for `this.api` services.** Added 2026-12-31 from the final
   7.5 critic audit: both scanners only match `this.apiClient.*`, but 15 of the 39 frontend
   `*-api.service.ts` files at that time injected ApiClientService as `api` and called `this.api.*` (124 calls:
