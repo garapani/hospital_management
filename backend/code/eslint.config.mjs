@@ -1,6 +1,55 @@
 import nx from '@nx/eslint-plugin';
 import boundaries from 'eslint-plugin-boundaries';
 
+// Every top-level apps/api/src domain folder is tagged into a domain:<name> element. Kept in one
+// list because it is referenced by the platform allow policy, the domain -> platform policy, and
+// the element definitions below; a new domain folder must be added here (or have its exclusion
+// documented in Development-Standards §7) to stay under boundaries/* enforcement.
+const domainTypes = [
+  'domain:accounting',
+  'domain:accounts',
+  'domain:admissions',
+  'domain:appointments',
+  'domain:billing',
+  'domain:clinical-encounters',
+  'domain:clinical-triage',
+  'domain:clinical-vitals',
+  'domain:cssd',
+  'domain:directory',
+  'domain:employee',
+  'domain:fixed-assets',
+  'domain:fraction',
+  'domain:helpdesk',
+  'domain:insurance',
+  'domain:inventory',
+  'domain:lab',
+  'domain:marketing',
+  'domain:master-data',
+  'domain:maternity',
+  'domain:notifications',
+  'domain:nursing',
+  'domain:orders',
+  'domain:ot',
+  'domain:packages',
+  'domain:patient-portal',
+  'domain:patients',
+  'domain:payroll',
+  'domain:pharmacy',
+  'domain:platform-billing',
+  'domain:platform-branding',
+  'domain:privacy',
+  'domain:radiology',
+  'domain:ssu',
+  'domain:tenants',
+  'domain:vaccination',
+  'domain:ward-supply',
+];
+
+const domainElements = domainTypes.map((type) => ({
+  type,
+  pattern: `src/${type.slice('domain:'.length)}/**`,
+}));
+
 export default [
   ...nx.configs['flat/base'],
   ...nx.configs['flat/typescript'],
@@ -62,27 +111,21 @@ export default [
         // app.module.ts (wires every domain module together), database/* (DB connection +
         // DataSource configs that register every domain's entities, tenant provisioning, seeds
         // and the shared platform-tenant id helper), rbac/audit/auth/testing (shared infra and
-        // test scaffolding) are all composition-adjacent in this codebase — restricting what
-        // THEY may read isn't this guardrail's goal. Only domain-to-domain leakage is restricted
-        // (see the policies below).
+        // test scaffolding), common/* (global exception filter + security-header middleware),
+        // openapi/* (OpenAPI export/contract tooling) and outbox/* (the shared event-outbox
+        // entity every domain writes through) are all composition-adjacent in this codebase —
+        // restricting what THEY may read isn't this guardrail's goal. Only domain-to-domain
+        // leakage is restricted (see the policies below). Top-level src/*.ts files (bootstrap
+        // main.ts, the ESM interop checker, and cross-cutting top-level integration specs) are
+        // tagged the same way. `src/assets/` holds only static binary images (no TS sources), so
+        // it has no element and is intentionally outside boundaries/* coverage (Dev Standards §7).
         {
           type: 'scope:platform',
-          pattern: 'src/(app|database|rbac|audit|auth|testing)/**',
+          pattern:
+            'src/(app|database|rbac|audit|auth|testing|common|openapi|outbox)/**',
         },
-        { type: 'domain:accounts', pattern: 'src/accounts/**' },
-        { type: 'domain:admissions', pattern: 'src/admissions/**' },
-        { type: 'domain:appointments', pattern: 'src/appointments/**' },
-        { type: 'domain:billing', pattern: 'src/billing/**' },
-        { type: 'domain:clinical-vitals', pattern: 'src/clinical/vitals/**' },
-        {
-          type: 'domain:clinical-encounters',
-          pattern: 'src/clinical/encounters/**',
-        },
-        { type: 'domain:clinical-triage', pattern: 'src/clinical/triage/**' },
-        { type: 'domain:master-data', pattern: 'src/master-data/**' },
-        { type: 'domain:orders', pattern: 'src/orders/**' },
-        { type: 'domain:patients', pattern: 'src/patients/**' },
-        { type: 'domain:tenants', pattern: 'src/tenants/**' },
+        { type: 'scope:platform', pattern: 'src/*.ts' },
+        ...domainElements,
         { type: 'scope:reporting', pattern: 'src/reporting/**' },
       ],
     },
@@ -93,6 +136,7 @@ export default [
           default: 'disallow',
           policies: [
             {
+              // Platform/composition code may read every layer.
               from: { element: { type: 'scope:platform' } },
               allow: {
                 to: {
@@ -100,17 +144,7 @@ export default [
                     types: {
                       anyOf: [
                         'scope:platform',
-                        'domain:accounts',
-                        'domain:admissions',
-                        'domain:appointments',
-                        'domain:billing',
-                        'domain:clinical-vitals',
-                        'domain:clinical-encounters',
-                        'domain:clinical-triage',
-                        'domain:master-data',
-                        'domain:orders',
-                        'domain:patients',
-                        'domain:tenants',
+                        ...domainTypes,
                         'scope:reporting',
                       ],
                     },
@@ -119,25 +153,9 @@ export default [
               },
             },
             {
-              from: {
-                element: {
-                  types: {
-                    anyOf: [
-                      'domain:accounts',
-                      'domain:admissions',
-                      'domain:appointments',
-                      'domain:billing',
-                      'domain:clinical-vitals',
-                      'domain:clinical-encounters',
-                      'domain:clinical-triage',
-                      'domain:master-data',
-                      'domain:orders',
-                      'domain:patients',
-                      'domain:tenants',
-                    ],
-                  },
-                },
-              },
+              // Every domain may depend on platform scope (DB, audit, outbox entity, testing
+              // fixtures, etc.) — and on nothing else unless a policy below sanctions it.
+              from: { element: { types: { anyOf: domainTypes } } },
               allow: { to: { element: { type: 'scope:platform' } } },
             },
             {
@@ -170,8 +188,16 @@ export default [
               },
             },
             {
+              // Billing reads patients for invoice/deposit/export lookups and posts automatic
+              // journal entries (invoices/deposits/returns) through AccountingService (§63).
               from: { element: { type: 'domain:billing' } },
-              allow: { to: { element: { type: 'domain:patients' } } },
+              allow: {
+                to: {
+                  element: {
+                    types: { anyOf: ['domain:accounting', 'domain:patients'] },
+                  },
+                },
+              },
             },
             {
               // Clinical encounters validates that the patient a note/diagnosis/prescription
@@ -180,9 +206,85 @@ export default [
               allow: { to: { element: { type: 'domain:patients' } } },
             },
             {
+              from: { element: { type: 'domain:clinical-triage' } },
+              allow: { to: { element: { type: 'domain:patients' } } },
+            },
+            {
+              // Test-fixture seeding only — no production patient dependency: the vitals
+              // integration spec imports PatientsService/PatientNumberGeneratorService directly
+              // for its patient fixtures (matching §7's existing table entry).
+              from: { element: { type: 'domain:clinical-vitals' } },
+              allow: { to: { element: { type: 'domain:patients' } } },
+            },
+            {
+              // Fixed-asset depreciation accrual posts journal entries through AccountingService
+              // (§65/§91).
+              from: { element: { type: 'domain:fixed-assets' } },
+              allow: { to: { element: { type: 'domain:accounting' } } },
+            },
+            {
+              // Insurance settlement creates/updates the patient invoice/payment and writes off
+              // the covered balance through InvoicesService (§88).
+              from: { element: { type: 'domain:insurance' } },
+              allow: { to: { element: { type: 'domain:billing' } } },
+            },
+            {
+              // Lab requisitions/order cancellations work through OrdersService (complete the
+              // order item in the same transaction; react to order cancellation) — sanctioned
+              // since §23.
+              from: { element: { type: 'domain:lab' } },
+              allow: { to: { element: { type: 'domain:orders' } } },
+            },
+            {
+              // Notifications subscribe to admissions/appointments entity changes and resolve
+              // recipient accounts through the accounts table/Account entity.
+              from: { element: { type: 'domain:notifications' } },
+              allow: {
+                to: {
+                  element: {
+                    types: {
+                      anyOf: [
+                        'domain:accounts',
+                        'domain:admissions',
+                        'domain:appointments',
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+            {
               // Orders validate the patient an order is placed for.
               from: { element: { type: 'domain:orders' } },
               allow: { to: { element: { type: 'domain:patients' } } },
+            },
+            {
+              // PackagesService reads the tenant registry to resolve a hospital's package code
+              // (and the platform tenant's reserved package behaviour).
+              from: { element: { type: 'domain:packages' } },
+              allow: { to: { element: { type: 'domain:tenants' } } },
+            },
+            {
+              // Patient portal is the read-side aggregator for a portal user's own appointments,
+              // bills/invoices, encounters, lab/radiology reports, orders and patient record.
+              from: { element: { type: 'domain:patient-portal' } },
+              allow: {
+                to: {
+                  element: {
+                    types: {
+                      anyOf: [
+                        'domain:appointments',
+                        'domain:billing',
+                        'domain:clinical-encounters',
+                        'domain:lab',
+                        'domain:orders',
+                        'domain:patients',
+                        'domain:radiology',
+                      ],
+                    },
+                  },
+                },
+              },
             },
             {
               // Patients owns the patient-portal account lifecycle, delegating account creation
@@ -192,29 +294,71 @@ export default [
               allow: { to: { element: { type: 'domain:accounts' } } },
             },
             {
-              // Tenant provisioning creates the new tenant's bootstrap admin account through
-              // AccountsService. This is the only edge between the two domains: the shared
-              // platform-tenant id helper lives in scope:platform (database/platform-tenant.ts),
-              // so accounts does not depend back on tenants.
+              // Payroll runs post the salary journal through AccountingService (§90).
+              from: { element: { type: 'domain:payroll' } },
+              allow: { to: { element: { type: 'domain:accounting' } } },
+            },
+            {
+              // Pharmacy consumes Inventory's stock batches/balances and FEFO decrement service
+              // (§18), and completes/cascades order items through OrdersService (§23). Billing
+              // reacts to walk-in pharmacy dispensing rows via its own subscriber instead
+              // (§160), so there is no pharmacy -> billing edge.
+              from: { element: { type: 'domain:pharmacy' } },
+              allow: {
+                to: {
+                  element: {
+                    types: { anyOf: ['domain:inventory', 'domain:orders'] },
+                  },
+                },
+              },
+            },
+            {
+              // Vendor subscription billing reads the package catalog and tenant registry.
+              from: { element: { type: 'domain:platform-billing' } },
+              allow: {
+                to: {
+                  element: {
+                    types: { anyOf: ['domain:packages', 'domain:tenants'] },
+                  },
+                },
+              },
+            },
+            {
+              // Tenant branding validates the hospital tenant through TenantsService.
+              from: { element: { type: 'domain:platform-branding' } },
+              allow: { to: { element: { type: 'domain:tenants' } } },
+            },
+            {
+              // Radiology requisitions/order cancellations work through OrdersService —
+              // sanctioned since §23.
+              from: { element: { type: 'domain:radiology' } },
+              allow: { to: { element: { type: 'domain:orders' } } },
+            },
+            {
+              // Tenant provisioning creates the bootstrap admin through AccountsService, seeds
+              // departments from master-data's catalog, resolves the tenant's package through
+              // PackagesService and creates the initial branding row (Platform-branding entity).
               from: { element: { type: 'domain:tenants' } },
-              allow: { to: { element: { type: 'domain:accounts' } } },
+              allow: {
+                to: {
+                  element: {
+                    types: {
+                      anyOf: [
+                        'domain:accounts',
+                        'domain:master-data',
+                        'domain:packages',
+                        'domain:platform-branding',
+                      ],
+                    },
+                  },
+                },
+              },
             },
-            {
-              // Tenant provisioning seeds a new tenant's initial departments from the global
-              // department catalog (master-data's DepartmentCatalog/Department entities).
-              from: { element: { type: 'domain:tenants' } },
-              allow: { to: { element: { type: 'domain:master-data' } } },
-            },
-            {
-              // Triage's linkPatient validates the patient exists; triage and vitals integration
-              // specs also seed patient fixtures. Vitals has no production patient dependency.
-              from: { element: { type: 'domain:clinical-triage' } },
-              allow: { to: { element: { type: 'domain:patients' } } },
-            },
-            {
-              from: { element: { type: 'domain:clinical-vitals' } },
-              allow: { to: { element: { type: 'domain:patients' } } },
-            },
+            // -----------------------------------------------------------------------------
+            // Path-scoped test-only edges (Dev Standards §7): each allowance is restricted to one
+            // exact integration-spec file whose job is to drive or seed another domain's flow.
+            // Production code in the same domain still fails boundaries/dependencies.
+            // -----------------------------------------------------------------------------
             {
               // Test-fixture-only: the accounts audit-wiring spec inserts a tenants registry row
               // to verify audit recordId resolution from Tenant.hospitalId. Production accounts
@@ -226,14 +370,168 @@ export default [
               allow: { to: { element: { type: 'domain:tenants' } } },
             },
             {
-              // Test-fixture-only: billing's charge-capture integration spec drives OrdersService
-              // through AppModule to create the orders it then bills and asserts the resulting
-              // invoice / ledger state. Production billing never imports the orders domain.
+              // Cross-module charge-capture flow: drives OrdersService/Lab/Radiology/Pharmacy/
+              // Inventory through AppModule to create completed order items, then asserts
+              // billing's invoice/ledger state for each item type. Production billing never
+              // imports these domains.
               from: {
                 element: { type: 'domain:billing' },
                 file: { path: '**/billing/charge-capture.integration-spec.ts' },
               },
-              allow: { to: { element: { type: 'domain:orders' } } },
+              allow: {
+                to: {
+                  element: {
+                    types: {
+                      anyOf: [
+                        'domain:inventory',
+                        'domain:lab',
+                        'domain:orders',
+                        'domain:pharmacy',
+                        'domain:radiology',
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+            {
+              // Directory resolver integration spec seeds one row per resolved domain (orders,
+              // billing, employee, lab, radiology, inventory, master-data) to verify the
+              // bulk id -> display-name endpoint across all of them.
+              from: {
+                element: { type: 'domain:directory' },
+                file: {
+                  path: '**/directory/directory.service.integration-spec.ts',
+                },
+              },
+              allow: {
+                to: {
+                  element: {
+                    types: {
+                      anyOf: [
+                        'domain:billing',
+                        'domain:employee',
+                        'domain:inventory',
+                        'domain:lab',
+                        'domain:master-data',
+                        'domain:orders',
+                        'domain:radiology',
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+            {
+              // Fraction-reversal subscriber integration spec drives an invoice through
+              // InvoicesService to prove the subscriber reverses fraction entries on cancel/return.
+              from: {
+                element: { type: 'domain:fraction' },
+                file: {
+                  path: '**/fraction/fraction-reversal.subscriber.integration-spec.ts',
+                },
+              },
+              allow: { to: { element: { type: 'domain:billing' } } },
+            },
+            {
+              // Fraction service integration spec creates invoices/billing settings and asserts
+              // the journal postings produced through AccountingService.
+              from: {
+                element: { type: 'domain:fraction' },
+                file: {
+                  path: '**/fraction/fraction.service.integration-spec.ts',
+                },
+              },
+              allow: {
+                to: {
+                  element: {
+                    types: { anyOf: ['domain:accounting', 'domain:billing'] },
+                  },
+                },
+              },
+            },
+            {
+              // Insurance-claims integration spec asserts the settlement journal postings made
+              // through AccountingService (the billing invoice/payment edge is production).
+              from: {
+                element: { type: 'domain:insurance' },
+                file: {
+                  path: '**/insurance/insurance-claims.service.integration-spec.ts',
+                },
+              },
+              allow: { to: { element: { type: 'domain:accounting' } } },
+            },
+            {
+              // Inventory catalog integration spec drives PharmacyDispensingService through an
+              // order item to verify stock consumption/guards across inventory -> orders ->
+              // pharmacy. Production inventory imports neither orders nor pharmacy.
+              from: {
+                element: { type: 'domain:inventory' },
+                file: {
+                  path: '**/inventory/inventory-catalog.service.integration-spec.ts',
+                },
+              },
+              allow: {
+                to: {
+                  element: {
+                    types: { anyOf: ['domain:orders', 'domain:pharmacy'] },
+                  },
+                },
+              },
+            },
+            {
+              // Order-cancellation cascade spec drives cancellation of orders routed to lab,
+              // radiology, pharmacy and inventory to assert each workflow's cascade response.
+              from: {
+                element: { type: 'domain:orders' },
+                file: {
+                  path: '**/orders/order-cancellation-cascade.integration-spec.ts',
+                },
+              },
+              allow: {
+                to: {
+                  element: {
+                    types: {
+                      anyOf: [
+                        'domain:inventory',
+                        'domain:lab',
+                        'domain:pharmacy',
+                        'domain:radiology',
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+            {
+              // Patient-portal integration spec asserts the ledger postings behind a portal
+              // bill through AccountingService.
+              from: {
+                element: { type: 'domain:patient-portal' },
+                file: {
+                  path: '**/patient-portal/patient-portal.service.integration-spec.ts',
+                },
+              },
+              allow: { to: { element: { type: 'domain:accounting' } } },
+            },
+            {
+              // Pharmacy dispensing integration spec is the end-to-end walk-in sale billing
+              // test: it configures billing settings/GST and asserts invoice/invoice-item/ledger
+              // state created by billing's WalkInPharmacyChargeSubscriber. Production pharmacy
+              // has no billing or accounting import (Dev Standards §160).
+              from: {
+                element: { type: 'domain:pharmacy' },
+                file: {
+                  path: '**/pharmacy/pharmacy-dispensing.service.integration-spec.ts',
+                },
+              },
+              allow: {
+                to: {
+                  element: {
+                    types: { anyOf: ['domain:accounting', 'domain:billing'] },
+                  },
+                },
+              },
             },
             {
               from: { element: { type: 'scope:reporting' } },
@@ -241,20 +539,7 @@ export default [
                 to: {
                   element: {
                     types: {
-                      anyOf: [
-                        'scope:platform',
-                        'domain:accounts',
-                        'domain:admissions',
-                        'domain:appointments',
-                        'domain:billing',
-                        'domain:clinical-vitals',
-                        'domain:clinical-encounters',
-                        'domain:clinical-triage',
-                        'domain:master-data',
-                        'domain:orders',
-                        'domain:patients',
-                        'domain:tenants',
-                      ],
+                      anyOf: ['scope:platform', ...domainTypes],
                     },
                   },
                 },
