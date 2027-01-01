@@ -6077,7 +6077,12 @@ or `status`); get/update ids use `ParseUUIDPipe`. `privacy.read` gates list/get;
 gates create/update; there is no patient-portal route or permission. The RBAC seed adds both
 permissions and maps `privacy.manage` to Hospital Admin + Super Admin and `privacy.read` to those
 plus Auditor/Compliance (least privilege; no receptionist/clinical/patient grant). Rollout
-requires `api:seed-rbac` for existing DBs. Request/response DTOs carry `@ApiProperty` metadata
+requires `api:seed-rbac` for existing DBs. `privacy` is also listed in
+`ALWAYS_ON_PERMISSION_PREFIXES` (`packages/package-catalog.ts`): DPDP data-subject rights and
+grievance intake are compliance-wide for every package tier, so `PackagesService` keeps both
+permissions in tenant JWTs (Basic through Enterprise) instead of stripping an unmapped prefix;
+`packages.integration-spec.ts` asserts this at the filter and real Basic-tenant Hospital Admin
+login/JWT level. Request/response DTOs carry `@ApiProperty` metadata
 (`privacy-response.dto.ts`) for the OpenAPI contract.
 
 **Migration / rollback.** `0113-create-privacy-request-tables.ts` is additive and CREATE
