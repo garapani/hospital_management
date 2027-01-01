@@ -1101,8 +1101,15 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   configuration**, and **named breach contacts**. Per-patient erasure/anonymisation and
   patient-portal self-service/withdrawal are deferred; the portal remains staff-mediated.
 - **ABHA/ABDM, PM-JAY, ESI/PF, and notifiable-disease reporting remain deferred.**
+- **Billing/Accounts Staff stay read-only for tenant GST rates** (least privilege): only Hospital
+  Admin and Super Admin hold `billing.gst-override.manage`; 8.7 must hide Add/Edit/deactivate
+  controls when the user lacks it.
+- **Super Admin's lever is the platform-global catalog only**; tenant overrides stay with Hospital
+  Admin (no cross-tenant override endpoint).
+- **The global catalog starts empty**; Super Admin populates it via the 8.7 UI. Existing tenant
+  rates remain preserved as overrides.
 
-- [ ] **8.1 GST rate governance (backend).** Build a platform-global HSN/SAC catalog editable by
+- [x] **8.1 GST rate governance (backend).** **Resolved (2027-01-01):** Build a platform-global HSN/SAC catalog editable by
   Super Admin, with effective-dated rate versions and history, plus optional per-tenant overrides.
   Define and enforce precedence by date: tenant override effective for the date → global effective
   rate → no catalog match; global rates are not editable by hospital admins and do not leak across
@@ -1111,7 +1118,17 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   tests). Acceptance: effective-date boundaries and override precedence covered by tests; Super
   Admin can create/edit future-dated versions and view history with an audit trail; hospital
   admins cannot edit global rates; migration/backfill/rollback documented and tested; OpenAPI
-  metadata on new DTOs. UI is 8.7.
+  metadata on new DTOs. UI is 8.7. **Implementation:** public `hsn_sac_catalog` +
+  `hsn_sac_rate_versions` + `hsn_sac_rate_audit_log` (migration 0108) and tenant
+  `hsn_sac_rate_overrides`/`hsn_sac_rate_override_versions` (0109); the legacy table was renamed
+  `hsn_sac_tax_rates_legacy` and non-deleted rows were backfilled as overrides effective
+  `1970-01-01`; resolver uses tenant override then global by IST business date; passed versions are
+  immutable; audit is written in the same transaction. Permissions: Super Admin-only
+  `billing.gst-catalog.manage`; Hospital Admin + Super Admin `billing.gst-override.manage`;
+  billing staff stay read-only (Tech Lead decision) and the platform-only GST permission is
+  stripped from customer JWTs. Rollout requires `api:seed-rbac` (docs updated); isolated critic
+  audit PASS (153 suites / 1288 tests green in isolation). Commits `5750121`, `1eea435`,
+  `89011a2`.
 - [ ] **8.2 HSN/SAC-driven auto-capture and billing settings (backend).** Depends on 8.1. Add a
   nullable HSN/SAC code to billable lab tests, radiology imaging items, and inventory/pharmacy
   items with API support to set it; at charge-capture resolve the per-item code against the
@@ -1122,13 +1139,21 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   override precedence, and fallback tests; auto-captured invoice lines carry the resolved
   taxPercent; manual lookup and auto-capture agree; existing invoice snapshots unchanged; catalog-
   item tests/OpenAPI metadata updated.
-- [ ] **8.3 GST outward-supply reporting exports (backend).** Extend the internal GST summary
+- [x] **8.3 GST outward-supply reporting exports (backend).** **Resolved (2027-01-01):** Extend the internal GST summary
   (`/billing/reports/gst-summary` and the UI in 8.7) to produce HSN/SAC-wise outward-supply totals
   by tax rate with CGST/SGST/IGST split, taxable value, total tax, and invoice totals for a date
   range, using invoice-line snapshots; add permission-gated CSV and XLSX exports. No official
   GSTR-1/3B filing formats in this round. Acceptance: totals reconcile to invoice data; both
   export formats return correct, parseable content; date-range, permission, and snapshot tests;
-  endpoints documented with OpenAPI metadata.
+  endpoints documented with OpenAPI metadata. **Implementation:** the summary now returns
+  HSN/SAC × tax-rate rows, totals, and invoice-header totals from invoice-line snapshots; CSV and
+  XLSX exports include reconcilable `TOTAL` / `INVOICE_TOTALS` rows; bounds are date-only
+  `YYYY-MM-DD` matching the IST business-date rule; tests cover reconciliation, snapshot
+  immutability, date boundaries, permission gating, and tenant isolation. Critic audit PASS
+  (isolated full suite 155 suites / 1298 tests). Commits `362625a`, `dbb9a24`, `cbc2e33`,
+  `62d63fc`. Caveats: amount-based returns are not allocated to HSN/SAC buckets (documented);
+  CSV formula-injection hardening is an optional repo-wide follow-up; official GSTR formats are
+  deferred and UI is 8.7.
 - [ ] **8.4 DPDP consent completeness (backend).** Add `DataSharing` as a consent purpose (explicit
   opt-in, nothing pre-granted) across entity/DB constraint/API; store versioned consent notice
   text and record the notice version (and safe snapshot/reference) on each consent decision;
@@ -1159,7 +1184,10 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   billing settings; add HSN/SAC fields to the lab, radiology, and inventory/pharmacy item forms;
   add CSV/XLSX export controls to the GST summary UI. Honor the permission model (hospital admins
   cannot edit global rates). Acceptance: routes/menus permission-gated, component/API tests, and
-  frontend lint/typecheck/test/build green. Depends on 8.1–8.3.
+  frontend lint/typecheck/test/build green. Billing/Accounts Staff without
+  `billing.gst-override.manage` must not see Add/Edit/deactivate controls; Super Admin gets the
+  global-catalog UI only, and that UI must let Super Admin populate the initially empty catalog.
+  Depends on 8.1–8.3.
 - [ ] **8.8 DPDP frontend.** UI for DataSharing consent and versioned notice on registration and
   the consent-management dialog; staff UI for access/correction requests and grievance intake;
   retention-policy and breach-contact configuration screens. Keep the portal staff-mediated (no

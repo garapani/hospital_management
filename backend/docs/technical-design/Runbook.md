@@ -100,7 +100,18 @@ DB_PASSWORD=hospital_db_password DB_DATABASE=hospital_db \
   active patients in the target tenant; it targets the demo tenant and refuses the platform
   tenant, but `MASTER_ADMIN_TENANT_ID` can redirect it. Treat it as a demo-only tool.
 
-#### Rolling back `0105`–`0107` (or any additive tenant migration)
+#### Phase 8.1 GST governance rollout
+
+See Development-Standards §149 for the model and migration details. Upgrade order:
+`api:migrate` (0108 creates the platform catalog/version/audit tables), then
+`api:migrate-tenants` (0109 adds tenant overrides and renames the legacy tenant rate table), then
+**`api:seed-rbac`** — the new `billing.gst-catalog.manage` and `billing.gst-override.manage`
+permissions are seed rows, not migrations, so without this step every role gets 403 on the new
+write routes — then deploy/restart the API. The global catalog starts empty; existing tenant
+rates are preserved as overrides. Rollback is documented in §149; take a dump first, and note
+that tenant rollback (0109 → 0107 → 0106 → 0105) and platform rollback (0108) are separate.
+
+#### Rolling back additive tenant migrations (0105–0110)
 
 There is no `nx run api:rollback-tenants` target. Roll back one tenant schema with TypeORM's
 `undoLastMigration()` against a DataSource scoped to that schema (the same
@@ -110,6 +121,8 @@ script), which runs the last migration's `down()` and removes its `migrations` r
 ```ts
 const ds = createTenantMigrationDataSource('tenant_<hospitalId>');
 await ds.initialize();
+await ds.undoLastMigration(); // 0110 → drop consent notice columns + DataSharing rows
+await ds.undoLastMigration(); // 0109 → drop overrides, rename legacy table back
 await ds.undoLastMigration(); // 0107 → DROP TABLE patient_consents
 await ds.undoLastMigration(); // 0106 → DROP TABLE hsn_sac_tax_rates
 await ds.undoLastMigration(); // 0105 → DROP TABLE doctor_leaves, doctor_schedules
@@ -118,9 +131,11 @@ await ds.destroy();
 
 Rollback is per tenant schema; repeat for every affected schema, or rehearse in a fresh throwaway
 schema first. The integration spec
-`apps/api/src/database/migrations-0105-0107-rollback.integration-spec.ts` exercises exactly this
-sequence in a scratch schema and asserts each table and migration row disappears, then re-applies
-with `runMigrations({ transaction: 'each' })` and checks the tables return. Re-run the drill with:
+`apps/api/src/database/migrations-0105-0107-rollback.integration-spec.ts` exercises the
+0110 → 0109 → 0107 → 0106 → 0105 sequence in a scratch schema and asserts each table and migration
+row disappears, then re-applies with `runMigrations({ transaction: 'each' })` and checks the
+tables return. (0108 and 0111 are platform migrations, rolled back separately with a
+platform-scoped DataSource; see Development-Standards §149/§151.) Re-run the drill with:
 
 ```bash
 DB_HOST=localhost DB_PORT=5435 DB_USERNAME=hospital_db_user \
@@ -129,15 +144,18 @@ DB_PASSWORD=hospital_db_password DB_DATABASE=hospital_db \
   --testPathPatterns="src/database/migrations-0105-0107-rollback"
 ```
 
-**Data-loss limits:** `down()` for these three migrations is `DROP TABLE` — **every row in
-`doctor_schedules`, `doctor_leaves`, `hsn_sac_tax_rates` and `patient_consents` is destroyed** and
-is recoverable only from a backup or PITR (see "Restoring from Backup"). Other tables (e.g.
-`patients`) survive; the `patient_consents` foreign key drops with its table. Before rolling back
-an environment with real data: take a `pg_dump` of the schema (or confirm the nightly backup is
-current), stop writers / put the app in maintenance, and accept that consent evidence and schedule
-data captured since the last backup will be lost. `down()` does not restore any data a migration
-moved (`0105`–`0107` move none). Because these tables are additive, roll back only while the
-deployed app no longer references them — otherwise keep the tables and fix forward.
+**Data-loss limits:** 0110 `down()` deletes `DataSharing` consent rows and drops the notice
+attribution columns (other consent purposes survive); 0109 `down()` drops override
+entries/versions created after the migration but renames `hsn_sac_tax_rates_legacy` back to
+`hsn_sac_tax_rates`, preserving its pre-0109 rows; 0107/0106/0105 `down()` are `DROP TABLE` and
+destroy `patient_consents`, the (legacy) `hsn_sac_tax_rates` table, and
+`doctor_leaves`/`doctor_schedules`. All of that is recoverable only from a backup or PITR (see
+"Restoring from Backup"). Other tables such as `patients` survive; the `patient_consents` foreign
+key drops with its table. Before rolling back an environment with real data: take a `pg_dump` of
+the schema (or confirm the nightly backup is current), stop writers / put the app in maintenance,
+and accept that consent evidence and schedule data captured since the last backup will be lost.
+Roll back only while the deployed app no longer references the removed tables — otherwise keep
+them and fix forward.
 
 ## 2. Event Archiver and Audit Logs Missing
 We use asynchronous TypeORM `EntitySubscriberInterface` hooks (`AuditSubscriber`/

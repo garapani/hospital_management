@@ -85,6 +85,9 @@ docker compose -f docker-compose.prod.yml build api
 # a new migration is added).
 docker compose -f docker-compose.prod.yml run --rm migrate
 
+# Re-seed RBAC after upgrades that add permissions (seed rows are not migrations; idempotent).
+docker compose -f docker-compose.prod.yml run --rm seed-rbac
+
 # Start the stack.
 docker compose -f docker-compose.prod.yml up -d
 ```
@@ -337,6 +340,9 @@ docker compose -f docker-compose.prod.yml build api
 # Bring up dependencies first, then migrate (idempotent — safe to rerun)
 docker compose -f docker-compose.prod.yml up -d postgres redis minio
 docker compose -f docker-compose.prod.yml run --rm migrate
+
+# Re-seed RBAC (idempotent; required for releases that add permissions, e.g. Phase 8.1 GST)
+docker compose -f docker-compose.prod.yml run --rm seed-rbac
 
 # Bring up the rest (api, prometheus)
 docker compose -f docker-compose.prod.yml up -d

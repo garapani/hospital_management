@@ -5759,15 +5759,19 @@ in the same transaction (`.tableName = 'hsn_sac_rate_overrides'` or
 `'hsn_sac_rate_override_versions'`, `recordId` = the changed row id, standard
 `{field, before, after}` diff via `buildAuditDiff`, actor from `TenantContextService`), so the
 trail is immediately visible through `/billing/hsn-sac-rates/:id/history` and the existing audit
-search instead of waiting for the outbox dispatcher. History endpoints read newest-first.
+search instead of waiting for the outbox dispatcher. Both history endpoints return their
+`versions` array ascending by `effectiveFrom` (oldest first); the audit/change trail is
+newest-first.
 
 **Migration / backfill / rollback (docs + drills).**
 
 - Rollout: run platform `api:migrate` (0108 creates the public tables) **before** deploying code
   that resolves rates; then `api:migrate-tenants` (0109 applies to every live tenant schema). New
-  tenants get 0109 from `TenantProvisioningService`. Order matters: old code never reads the new
-  tables, and new code requires both. Roll back code only while the deployed schema matches;
-  otherwise fix forward.
+  tenants get 0109 from `TenantProvisioningService`. **Then re-run `api:seed-rbac`**: the new
+  `billing.gst-catalog.manage` and `billing.gst-override.manage` permissions are seed rows, not
+  migrations, so without re-seeding every role (including Super Admin and Hospital Admin) gets
+  403 on the new write routes. Order matters: old code never reads the new tables, and new code
+  requires both. Roll back code only while the deployed schema matches; otherwise fix forward.
 - Backfill: 0109 renames the legacy table to `hsn_sac_tax_rates_legacy` (rows untouched, including
   soft-deleted ones) and copies every non-deleted legacy row into one override entry + one
   version effective from `1970-01-01` (the legacy model had no date; the epoch preserves existing
@@ -5827,8 +5831,9 @@ the fix removes that predicate). `from`/`to` are optional, inclusive bounds comp
 invoice creation date in India: `(i."createdAt" AT TIME ZONE 'Asia/Kolkata')::date`. A late-UTC
 invoice (e.g. `2026-04-30T20:00:00Z`, `2026-05-01 01:30` IST) therefore belongs to May, matching
 the GST business-date convention in §149; the integration spec pins that boundary. `from`/`to`
-still pass through the existing `@IsISO8601` validation on `GstSummaryQueryDto` and echo back
-unchanged in the response.
+are validated as date-only `YYYY-MM-DD` (`@Matches(/^\d{4}-\d{2}-\d{2}$/)` on
+`GstSummaryQueryDto`) and echo back unchanged in the response. ISO instants are rejected, matching
+the IST business-date convention; callers pass dates, not instants.
 
 **Response shape (`GstSummaryReportDto`, DTOs carry `@ApiProperty`).**
 
@@ -5862,7 +5867,9 @@ Both formats flatten the report to one table with the same logical columns:
   `cgstAmount`, `sgstAmount`, `igstAmount`, `totalTaxAmount`, `invoiceCount`,
   `invoiceTotalAmount`. Rows are `recordType=HSN_SAC` per bucket (`invoiceTotalAmount` =
   taxable + total tax for the bucket), a `recordType=TOTAL` row (row sums; `invoiceCount` and
-  `invoiceTotalAmount` are the invoice-header count/total for the range), and a
+  `invoiceTotalAmount` are the invoice-header count and the line-based sum of row totals
+  respectively — they can differ from `INVOICE_TOTALS` when returns/voids reduce the invoice
+  header), and a
   `recordType=INVOICE_TOTALS` row (invoice-header `taxableAmount`, `taxAmount` in
   `totalTaxAmount`, `invoiceCount`, `totalAmount` in `invoiceTotalAmount`) so an exported sheet is
   independently reconcilable. Empty cells are `null` in XLSX and empty CSV fields; numbers are
