@@ -1265,8 +1265,22 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   Frontend staff-console 126 suites / 1095 tests green; lint/typecheck/build/format green;
   frontend CI green on `76e7a92`. Local OpenAPI contract check: 218 calls / 41 services, 390
   request fields / 82 requests, 385 response fields / 22 responses, 200 non-empty schemas, 0
-  violations (175 typed responses still lack response schemas → 7.8). Critic audit requested;
+  violations (175 typed responses still lack response schemas → 7.8). Critic audit PASS (no
+  blockers; the full 8.8 audit verified 8.8a and 8.8b together and confirmed all five 8.6
+  retention/breach operations are contract-covered);
   portal self-service and per-patient erasure remain out of scope.
+
+**Phase 8 final verification (2027-01-01):** all confirmed GST + DPDP scope (8.1–8.8) is
+implemented, pushed, CI-green, and critic-audited PASS with no blocking findings. Backend CI run
+`53138997444` on `742d6f1` succeeded (all suites, typecheck, lint, and the OpenAPI contract check
+against frontend `76e7a92`); frontend CI run `53138601286` on `76e7a92` succeeded (staff-console
+126 suites / 1095 tests plus lint, typecheck, format and build). OpenAPI contract: 218 frontend
+calls across 41 services, 390 request fields across 82 requests, 385 response fields across 22
+responses, 200 non-empty schemas, 0 violations. Known gaps carried forward: 16 `this.api`
+services / 136 calls remain outside the contract scanner (7.10); 175 typed frontend responses
+still lack Swagger response schemas (7.8); 7.6, 7.7 and 7.9 remain open. Deferred by confirmed
+product decision: official GSTR-1/3B formats, per-patient erasure/anonymisation, patient-portal
+self-service/withdrawal, and ABHA/ABDM, PM-JAY, ESI/PF and notifiable-disease reporting.
 
 ## Dependencies worth calling out explicitly
 
