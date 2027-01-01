@@ -77,4 +77,5 @@ task, conventional-commit prefixes, no AI co-authorship.
 
 ## Team Charter
 
-Roles and decision rights (Claude / Antigravity / DeepSeek Harness / Tech Lead) are defined in `AGENTS.md` at the repo root.
+Roles and decision rights (Tech Lead, Principal Engineer / Architect, Orchestrator, Senior
+Developer, Critic) are defined in `AGENTS.md` at the repo root.
