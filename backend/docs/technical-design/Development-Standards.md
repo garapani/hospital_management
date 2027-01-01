@@ -5802,3 +5802,86 @@ IST business-date boundary. Deliberately not in 8.1: the Super Admin/tenant UI (
 HSN/SAC codes and `defaultTaxPercent` fallback in auto-capture (8.2), GST outward-supply reporting
 exports (8.3), version deletion/cancellation, and promotion of legacy tenant rates into the
 global catalog.
+
+## 150. GST outward-supply summary and CSV/XLSX exports (Phase 8.3)
+
+`GET /billing/reports/gst-summary` (permission `billing.read`) is the internal HSN/SAC-wise
+outward-supply summary by tax rate; it is deliberately **not** a GSTR-1/3B filing format. The
+Tech Lead decision deferred official filing formats, so the report is built for internal
+reconciliation and accountant hand-off.
+
+**Data source — invoice-line snapshots only.** `HsnSacTaxRatesService.getGstSummary()` aggregates
+`invoice_items` joined to `invoices` and reads only the line snapshot columns: `hsnSacCode`
+(trimmed; blank/missing becomes `UNSPECIFIED`), `taxPercent`, the taxable formula
+`SUM(ROUND(quantity * unitPrice, 2) - discountAmount)`, and the snapshotted `cgstAmount`/
+`sgstAmount`/`igstAmount`. It never joins or resolves the live HSN/SAC catalog/overrides, so a
+later rate edit, new effective version, or catalog deactivation cannot rewrite historical
+reports; `gst-summary-report.integration-spec.ts` proves this by setting a live override to 18%
+while the invoice lines carry 12%. (`ROUND(quantity * unitPrice, 2)` per line matches
+`InvoicesService`'s per-line rounding so the aggregate reconciles to invoice headers.)
+
+**Scope filters.** Only `invoices.status != 'Cancelled'` and `invoices."deletedAt" IS NULL`
+contribute (`invoice_items` has no `deletedAt` — the pre-existing query filtered
+`ii."deletedAt"`, a column that does not exist and made the endpoint fail on a real database;
+the fix removes that predicate). `from`/`to` are optional, inclusive bounds compared against the
+invoice creation date in India: `(i."createdAt" AT TIME ZONE 'Asia/Kolkata')::date`. A late-UTC
+invoice (e.g. `2026-04-30T20:00:00Z`, `2026-05-01 01:30` IST) therefore belongs to May, matching
+the GST business-date convention in §149; the integration spec pins that boundary. `from`/`to`
+still pass through the existing `@IsISO8601` validation on `GstSummaryQueryDto` and echo back
+unchanged in the response.
+
+**Response shape (`GstSummaryReportDto`, DTOs carry `@ApiProperty`).**
+
+- `from` / `to`: echoed bounds or `null`.
+- `rows`: one per HSN/SAC × tax rate: `hsnSacCode`, `taxPercent`, `taxableAmount`, `cgstAmount`,
+  `sgstAmount`, `igstAmount`, `totalTaxAmount`, and `invoiceCount` (distinct invoices contributing
+  to that bucket — not additive across rows because one invoice can span several HSN/rate
+  buckets).
+- `totals`: the summed `taxableAmount`/`cgstAmount`/`sgstAmount`/`igstAmount`/`totalTaxAmount`
+  across the rows.
+- `invoiceTotals`: invoice-header totals for the same range — `invoiceCount`, `taxableAmount`,
+  `taxAmount` and `totalAmount` summed from `invoices` (`status != 'Cancelled'` and not
+  soft-deleted), so the line-based summary can be reconciled against invoice data. Caveat:
+  returns are amount-based in the current model and are not allocated back to HSN/SAC buckets,
+  so a post-issue return reduces `invoiceTotals` while the line snapshot rows stay gross;
+  reconciliation holds for invoices without returns/voids.
+
+**Exports.** `GstSummaryExportService` is a separate injectable (constructor takes
+`HsnSacTaxRatesService` + `ExcelService`) rather than adding `ExcelService` to
+`HsnSacTaxRatesService` — several specs construct the latter with `new` directly, the same
+service-boundary pattern as `AccountingExportService` (§131). `BillingModule` imports `ExcelModule`.
+Both formats flatten the report to one table with the same logical columns:
+
+- `GET /billing/reports/gst-summary/export.csv` — RFC 4180 (`gst-summary-csv.util.ts`, duplicated
+  from the reporting/accounting CSVs per §131 instead of adding a cross-domain import), CRLF rows,
+  `Content-Disposition: attachment; filename="gst-summary.csv"`, `text/csv; charset=utf-8`.
+- `GET /billing/reports/gst-summary/export.xlsx` — `@hospital/excel` workbook with a single
+  `GST Summary` sheet; returned as `StreamableFile` with the XLSX content type and
+  `filename="gst-summary.xlsx"`.
+- Columns (CSV keys / XLSX headers): `recordType`, `hsnSacCode`, `taxPercent`, `taxableAmount`,
+  `cgstAmount`, `sgstAmount`, `igstAmount`, `totalTaxAmount`, `invoiceCount`,
+  `invoiceTotalAmount`. Rows are `recordType=HSN_SAC` per bucket (`invoiceTotalAmount` =
+  taxable + total tax for the bucket), a `recordType=TOTAL` row (row sums; `invoiceCount` and
+  `invoiceTotalAmount` are the invoice-header count/total for the range), and a
+  `recordType=INVOICE_TOTALS` row (invoice-header `taxableAmount`, `taxAmount` in
+  `totalTaxAmount`, `invoiceCount`, `totalAmount` in `invoiceTotalAmount`) so an exported sheet is
+  independently reconcilable. Empty cells are `null` in XLSX and empty CSV fields; numbers are
+  plain numeric cells.
+
+**Permissions / docs.** All three endpoints use `@RequirePermission('billing.read')` — the same
+permission as the pre-existing summary endpoint (the exports expose exactly the same tenant
+data; no new RBAC permission was invented for this internal report). Routes declare
+`@ApiOperation` + `@ApiOkResponse` (and `@ApiProduces` for CSV/XLSX) in
+`HsnSacTaxRatesController`; the response DTOs have `@ApiProperty` metadata and live one class per
+file under `billing/dto/`.
+
+**Tests / leaving out.** `gst-summary-report.integration-spec.ts` boots the controller with the
+real tenant DB and covers: HSN/SAC × rate rows and CGST/SGST/IGST split; line-sum → totals →
+invoice-header reconciliation; inclusive date bounds, the IST midnight boundary, and exclusion of
+cancelled/soft-deleted/other-tenant invoices; unchanged output after a live catalog rate change;
+CSV and XLSX parse-back (both exports match the JSON report, including `TOTAL`/`INVOICE_TOTALS`);
+`billing.read` gating (including `billing.manage`-only denial) and tenant isolation.
+`gst-summary-csv.util.spec.ts` pins CSV escaping; `hsn-sac-tax-rates.spec.ts` retains a mocked
+controller-level summary/export test. Deliberately not in 8.3: official GSTR-1/3B filing
+formats (deferred), returns/credit-note allocation to HSN/SAC buckets, PDF export, per-item
+HSN/SAC auto-capture (8.2), and the Super Admin/UI export controls (8.7).
