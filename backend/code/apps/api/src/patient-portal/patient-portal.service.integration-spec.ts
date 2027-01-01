@@ -2,9 +2,6 @@ import { NotFoundException } from '@nestjs/common';
 import { PdfService } from '@hospital/pdf';
 import { ObjectStorageService } from '@hospital/object-storage';
 import { PatientPortalService } from './patient-portal.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 import { AppointmentsService } from '../appointments/appointments.service.js';
 import { InvoicesService } from '../billing/invoices.service.js';
 import { AccountingService } from '../accounting/accounting.service.js';
@@ -29,7 +26,7 @@ const STAFF_ACCOUNT_ID = '00000000-0000-4000-8000-0000000000e4';
 describe('PatientPortalService (integration)', () => {
   let ctx: TenantTestContext;
   let portalService: PatientPortalService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
   let ordersService: OrdersService;
   let labWorkflowService: LabWorkflowService;
   let labCatalogService: LabCatalogService;
@@ -38,13 +35,11 @@ describe('PatientPortalService (integration)', () => {
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'patient_portal' });
-    portalService = new PatientPortalService(ctx.tenantConnection, ctx.tenantContext);
-    patientsService = new PatientsService(
+    portalService = new PatientPortalService(
       ctx.tenantConnection,
-      new PatientNumberGeneratorService(ctx.tenantConnection),
-      new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext),
-      new PdfService(),
+      ctx.tenantContext,
     );
+    patientsService = ctx.patientsService;
     ordersService = new OrdersService(ctx.tenantConnection);
     labCatalogService = new LabCatalogService(ctx.tenantConnection);
     labWorkflowService = new LabWorkflowService(
@@ -52,7 +47,6 @@ describe('PatientPortalService (integration)', () => {
       new LabRequisitionNumberGeneratorService(ctx.tenantConnection),
       labCatalogService,
       ordersService,
-      patientsService,
       ctx.tenantContext,
       new PdfService(),
       new ObjectStorageService(),
@@ -71,8 +65,14 @@ describe('PatientPortalService (integration)', () => {
 
   afterAll(() => teardownTenantTestContext(ctx));
 
-  function inPatientContext<T>(patientId: string, work: () => Promise<T>): Promise<T> {
-    return ctx.tenantContext.run({ tenantId: ctx.tenantId, patientId, correlationId: 'test' }, work);
+  function inPatientContext<T>(
+    patientId: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    return ctx.tenantContext.run(
+      { tenantId: ctx.tenantId, patientId, correlationId: 'test' },
+      work,
+    );
   }
 
   // Fixture setup needs a staff accountId in context: several actor-derived NOT NULL columns
@@ -81,14 +81,22 @@ describe('PatientPortalService (integration)', () => {
   // the withActor() helper already established in invoices/lab-workflow's own integration specs.
   function withStaffActor<T>(work: () => Promise<T>): Promise<T> {
     return ctx.tenantContext.run(
-      { tenantId: ctx.tenantId, accountId: STAFF_ACCOUNT_ID, correlationId: 'test' },
+      {
+        tenantId: ctx.tenantId,
+        accountId: STAFF_ACCOUNT_ID,
+        correlationId: 'test',
+      },
       work,
     );
   }
 
   async function makePatient(firstName: string) {
     return withStaffActor(() =>
-      patientsService.create({ firstName, lastName: 'Portal', gender: 'Female' }),
+      patientsService.create({
+        firstName,
+        lastName: 'Portal',
+        gender: 'Female',
+      }),
     );
   }
 
@@ -97,7 +105,10 @@ describe('PatientPortalService (integration)', () => {
   // patient-portal caller only ever sees rows for the ONE patientId in its own JWT-derived
   // context, never another patient's, within the same tenant schema.
   it('scopes appointments, invoices, and prescriptions to the calling patient only', async () => {
-    const [patientA, patientB] = await Promise.all([makePatient('Alpha'), makePatient('Beta')]);
+    const [patientA, patientB] = await Promise.all([
+      makePatient('Alpha'),
+      makePatient('Beta'),
+    ]);
 
     await withStaffActor(async () => {
       const appointmentsService = new AppointmentsService(ctx.tenantConnection);
@@ -123,7 +134,11 @@ describe('PatientPortalService (integration)', () => {
       const invoicesService = new InvoicesService(
         ctx.tenantConnection,
         ctx.tenantContext,
-        new AccountingService(ctx.tenantConnection, new JournalNumberGeneratorService(ctx.tenantConnection), ctx.tenantContext),
+        new AccountingService(
+          ctx.tenantConnection,
+          new JournalNumberGeneratorService(ctx.tenantConnection),
+          ctx.tenantContext,
+        ),
       );
       await invoicesService.create({
         patientId: patientA.id,
@@ -134,7 +149,10 @@ describe('PatientPortalService (integration)', () => {
         items: [{ description: 'Consultation', quantity: 1, unitPrice: 500 }],
       });
 
-      const encountersService = new EncountersService(ctx.tenantConnection, ctx.tenantContext);
+      const encountersService = new EncountersService(
+        ctx.tenantConnection,
+        ctx.tenantContext,
+      );
       await encountersService.createPrescription({
         patientId: patientA.id,
         doctorId: DOCTOR_ID,
@@ -155,12 +173,14 @@ describe('PatientPortalService (integration)', () => {
       });
     });
 
-    const [appointmentsA, invoicesA, prescriptionsA] = await inPatientContext(patientA.id, () =>
-      Promise.all([
-        portalService.listAppointments(),
-        portalService.listInvoices(),
-        portalService.listPrescriptions(),
-      ]),
+    const [appointmentsA, invoicesA, prescriptionsA] = await inPatientContext(
+      patientA.id,
+      () =>
+        Promise.all([
+          portalService.listAppointments(),
+          portalService.listInvoices(),
+          portalService.listPrescriptions(),
+        ]),
     );
 
     expect(appointmentsA.data).toHaveLength(1);
@@ -170,7 +190,9 @@ describe('PatientPortalService (integration)', () => {
     expect(prescriptionsA.data).toHaveLength(1);
     expect(prescriptionsA.data[0].medicationName).toBe('Paracetamol');
 
-    const appointmentsB = await inPatientContext(patientB.id, () => portalService.listAppointments());
+    const appointmentsB = await inPatientContext(patientB.id, () =>
+      portalService.listAppointments(),
+    );
     expect(appointmentsB.data).toHaveLength(1);
     expect(appointmentsB.data[0].patientId).toBe(patientB.id);
   });
@@ -182,19 +204,26 @@ describe('PatientPortalService (integration)', () => {
     ]);
 
     const { labTest, component } = await withStaffActor(async () => {
-      const category = await labCatalogService.createCategory({ name: `Cat ${Date.now()}` });
+      const category = await labCatalogService.createCategory({
+        name: `Cat ${Date.now()}`,
+      });
       const labTest = await labCatalogService.createTest({
         categoryId: category.id,
         name: 'Complete Blood Count',
         code: `CBC-${Date.now()}`,
         specimenType: 'Blood',
       });
-      const component = await labCatalogService.createComponent(labTest.id, { name: 'Hemoglobin', unit: 'g/dL' });
+      const component = await labCatalogService.createComponent(labTest.id, {
+        name: 'Hemoglobin',
+        unit: 'g/dL',
+      });
       return { labTest, component };
     });
 
     const { imagingItem } = await withStaffActor(async () => {
-      const imagingType = await radiologyCatalogService.createType({ name: `X-Ray ${Date.now()}` });
+      const imagingType = await radiologyCatalogService.createType({
+        name: `X-Ray ${Date.now()}`,
+      });
       const imagingItem = await radiologyCatalogService.createItem({
         imagingTypeId: imagingType.id,
         name: 'Chest X-Ray',
@@ -216,7 +245,10 @@ describe('PatientPortalService (integration)', () => {
           specimenType: 'Blood',
         });
         await labWorkflowService.collectSample(requisition.id);
-        await labWorkflowService.enterResult(requisition.id, { componentId: component.id, value });
+        await labWorkflowService.enterResult(requisition.id, {
+          componentId: component.id,
+          value,
+        });
         return labWorkflowService.verify(requisition.id);
       });
     }
@@ -239,7 +271,10 @@ describe('PatientPortalService (integration)', () => {
       });
     }
 
-    async function buildVerifiedRadiologyResult(patientId: string, reportText: string) {
+    async function buildVerifiedRadiologyResult(
+      patientId: string,
+      reportText: string,
+    ) {
       return withStaffActor(async () => {
         const order = await ordersService.create({
           patientId,
@@ -252,7 +287,9 @@ describe('PatientPortalService (integration)', () => {
           imagingItemId: imagingItem.id,
         });
         await radiologyWorkflowService.markScanned(requisition.id);
-        await radiologyWorkflowService.enterReport(requisition.id, { reportText });
+        await radiologyWorkflowService.enterReport(requisition.id, {
+          reportText,
+        });
         return radiologyWorkflowService.verify(requisition.id);
       });
     }
@@ -263,10 +300,14 @@ describe('PatientPortalService (integration)', () => {
     await buildVerifiedRadiologyResult(patientA.id, 'No acute findings.');
     await buildVerifiedRadiologyResult(patientB.id, 'Unrelated finding.');
 
-    const resultsA = await inPatientContext(patientA.id, () => portalService.listResults());
+    const resultsA = await inPatientContext(patientA.id, () =>
+      portalService.listResults(),
+    );
 
     const labResultsA = resultsA.data.filter((r) => r.type === 'lab');
-    const radiologyResultsA = resultsA.data.filter((r) => r.type === 'radiology');
+    const radiologyResultsA = resultsA.data.filter(
+      (r) => r.type === 'radiology',
+    );
 
     expect(labResultsA).toHaveLength(1);
     expect(labResultsA[0].value).toBe('13.5');
@@ -277,10 +318,12 @@ describe('PatientPortalService (integration)', () => {
 
     // Never patient B's values, and never the unverified pending requisition.
     expect(resultsA.data.some((r) => r.value === '9.0')).toBe(false);
-    expect(resultsA.data.some((r) => r.reportText === 'Unrelated finding.')).toBe(false);
+    expect(
+      resultsA.data.some((r) => r.reportText === 'Unrelated finding.'),
+    ).toBe(false);
   });
 
-  it('getMe returns the calling patient\'s own basic profile', async () => {
+  it("getMe returns the calling patient's own basic profile", async () => {
     const patient = await makePatient('Self');
     const me = await inPatientContext(patient.id, () => portalService.getMe());
     expect(me.id).toBe(patient.id);
@@ -291,27 +334,27 @@ describe('PatientPortalService (integration)', () => {
     const patient = await makePatient('Deactivated');
     await withStaffActor(() => patientsService.deactivate(patient.id));
 
-    await expect(inPatientContext(patient.id, () => portalService.getMe())).rejects.toThrow(
-      NotFoundException,
-    );
+    await expect(
+      inPatientContext(patient.id, () => portalService.getMe()),
+    ).rejects.toThrow(NotFoundException);
   });
 
   it('rejects every list endpoint for a deactivated patient, not just getMe', async () => {
     const patient = await makePatient('DeactivatedLists');
     await withStaffActor(() => patientsService.deactivate(patient.id));
 
-    await expect(inPatientContext(patient.id, () => portalService.listAppointments())).rejects.toThrow(
-      NotFoundException,
-    );
-    await expect(inPatientContext(patient.id, () => portalService.listInvoices())).rejects.toThrow(
-      NotFoundException,
-    );
-    await expect(inPatientContext(patient.id, () => portalService.listPrescriptions())).rejects.toThrow(
-      NotFoundException,
-    );
-    await expect(inPatientContext(patient.id, () => portalService.listResults())).rejects.toThrow(
-      NotFoundException,
-    );
+    await expect(
+      inPatientContext(patient.id, () => portalService.listAppointments()),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      inPatientContext(patient.id, () => portalService.listInvoices()),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      inPatientContext(patient.id, () => portalService.listPrescriptions()),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      inPatientContext(patient.id, () => portalService.listResults()),
+    ).rejects.toThrow(NotFoundException);
   });
 
   it('excludes internal staff-only fields (audit columns, internal notes) from the appointment/invoice views', async () => {
@@ -329,15 +372,24 @@ describe('PatientPortalService (integration)', () => {
         appointmentType: 'OPD',
       });
       // Sets cancelledRemarks — an internal front-desk note the finding flags as leaked.
-      return appointmentsService.cancel(created.id, 'Front-desk-only cancellation note');
+      return appointmentsService.cancel(
+        created.id,
+        'Front-desk-only cancellation note',
+      );
     });
-    expect(appointment.cancelledRemarks).toBe('Front-desk-only cancellation note');
+    expect(appointment.cancelledRemarks).toBe(
+      'Front-desk-only cancellation note',
+    );
 
     await withStaffActor(() => {
       const invoicesService = new InvoicesService(
         ctx.tenantConnection,
         ctx.tenantContext,
-        new AccountingService(ctx.tenantConnection, new JournalNumberGeneratorService(ctx.tenantConnection), ctx.tenantContext),
+        new AccountingService(
+          ctx.tenantConnection,
+          new JournalNumberGeneratorService(ctx.tenantConnection),
+          ctx.tenantContext,
+        ),
       );
       return invoicesService.create({
         patientId: patient.id,
@@ -345,20 +397,26 @@ describe('PatientPortalService (integration)', () => {
       });
     });
 
-    const appointmentsView = await inPatientContext(patient.id, () => portalService.listAppointments());
-    const invoicesView = await inPatientContext(patient.id, () => portalService.listInvoices());
+    const appointmentsView = await inPatientContext(patient.id, () =>
+      portalService.listAppointments(),
+    );
+    const invoicesView = await inPatientContext(patient.id, () =>
+      portalService.listInvoices(),
+    );
 
-    const appointmentView = appointmentsView.data.find((a) => a.id === appointment.id) as unknown as Record<
-      string,
-      unknown
-    >;
+    const appointmentView = appointmentsView.data.find(
+      (a) => a.id === appointment.id,
+    ) as unknown as Record<string, unknown>;
     expect(appointmentView).toBeDefined();
     expect(appointmentView.patientId).toBe(patient.id); // legitimate fields still present
     expect(appointmentView.cancelledRemarks).toBeUndefined();
     expect(appointmentView.createdBy).toBeUndefined();
     expect(appointmentView.updatedBy).toBeUndefined();
 
-    const invoiceView = invoicesView.data[0] as unknown as Record<string, unknown>;
+    const invoiceView = invoicesView.data[0] as unknown as Record<
+      string,
+      unknown
+    >;
     expect(invoiceView.totalAmount).toBeDefined(); // legitimate field still present
     expect(invoiceView.notes).toBeUndefined();
     expect(invoiceView.createdBy).toBeUndefined();

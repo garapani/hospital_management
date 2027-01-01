@@ -1,13 +1,14 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { PdfService } from '@hospital/pdf';
 import { ObjectStorageService } from '@hospital/object-storage';
 import { LabCatalogService } from './lab-catalog.service.js';
 import { LabWorkflowService } from './lab-workflow.service.js';
 import { LabRequisitionNumberGeneratorService } from './lab-requisition-number-generator.service.js';
 import { OrdersService } from '../orders/orders.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
@@ -19,19 +20,18 @@ describe('LabCatalogService catalog update/deactivate (integration)', () => {
   let catalogService: LabCatalogService;
   let labWorkflowService: LabWorkflowService;
   let ordersService: OrdersService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'lab_catalog_gap' });
     catalogService = new LabCatalogService(ctx.tenantConnection);
     ordersService = new OrdersService(ctx.tenantConnection);
-    patientsService = new PatientsService(ctx.tenantConnection, new PatientNumberGeneratorService(ctx.tenantConnection), new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext), new PdfService());
+    patientsService = ctx.patientsService;
     labWorkflowService = new LabWorkflowService(
       ctx.tenantConnection,
       new LabRequisitionNumberGeneratorService(ctx.tenantConnection),
       catalogService,
       ordersService,
-      patientsService,
       ctx.tenantContext,
       new PdfService(),
       new ObjectStorageService(),
@@ -43,7 +43,9 @@ describe('LabCatalogService catalog update/deactivate (integration)', () => {
   const DOCTOR_ID = '00000000-0000-4000-8000-0000000000e3';
 
   async function makeCategory(suffix: string) {
-    return ctx.inTenant(() => catalogService.createCategory({ name: `Category ${suffix}` }));
+    return ctx.inTenant(() =>
+      catalogService.createCategory({ name: `Category ${suffix}` }),
+    );
   }
 
   async function makeTest(suffix: string) {
@@ -84,7 +86,10 @@ describe('LabCatalogService catalog update/deactivate (integration)', () => {
       const { test } = await makeTest('update-fields');
 
       const updated = await ctx.inTenant(() =>
-        catalogService.updateTest(test.id, { name: 'Updated Name', price: 250.5 }),
+        catalogService.updateTest(test.id, {
+          name: 'Updated Name',
+          price: 250.5,
+        }),
       );
 
       expect(updated.name).toBe('Updated Name');
@@ -92,7 +97,9 @@ describe('LabCatalogService catalog update/deactivate (integration)', () => {
       expect(updated.specimenType).toBe(test.specimenType);
       expect(updated.price).toBe(250.5);
 
-      const refetched = await ctx.inTenant(() => catalogService.getTest(test.id));
+      const refetched = await ctx.inTenant(() =>
+        catalogService.getTest(test.id),
+      );
       expect(refetched.name).toBe('Updated Name');
       expect(refetched.price).toBe(250.5);
     });
@@ -101,7 +108,10 @@ describe('LabCatalogService catalog update/deactivate (integration)', () => {
       const { test } = await makeTest('update-code');
 
       const updated = await ctx.inTenant(() =>
-        catalogService.updateTest(test.id, { code: 'TEST-UPD', specimenType: 'Urine' }),
+        catalogService.updateTest(test.id, {
+          code: 'TEST-UPD',
+          specimenType: 'Urine',
+        }),
       );
 
       expect(updated.code).toBe('TEST-UPD');
@@ -121,14 +131,18 @@ describe('LabCatalogService catalog update/deactivate (integration)', () => {
       const { test } = await makeTest('update-nan-price');
 
       await expect(
-        ctx.inTenant(() => catalogService.updateTest(test.id, { price: Number.NaN })),
+        ctx.inTenant(() =>
+          catalogService.updateTest(test.id, { price: Number.NaN }),
+        ),
       ).rejects.toThrow(BadRequestException);
     });
 
     it('throws NotFoundException for an unknown id', async () => {
       await expect(
         ctx.inTenant(() =>
-          catalogService.updateTest('00000000-0000-0000-0000-000000000000', { name: 'Ghost' }),
+          catalogService.updateTest('00000000-0000-0000-0000-000000000000', {
+            name: 'Ghost',
+          }),
         ),
       ).rejects.toThrow(NotFoundException);
     });
@@ -138,32 +152,40 @@ describe('LabCatalogService catalog update/deactivate (integration)', () => {
     it('deactivates a test; a second deactivate throws ConflictException', async () => {
       const { test } = await makeTest('deactivate-twice');
 
-      const deactivated = await ctx.inTenant(() => catalogService.deactivateTest(test.id));
+      const deactivated = await ctx.inTenant(() =>
+        catalogService.deactivateTest(test.id),
+      );
       expect(deactivated.isActive).toBe(false);
 
-      await expect(ctx.inTenant(() => catalogService.deactivateTest(test.id))).rejects.toThrow(
-        ConflictException,
-      );
-      await expect(ctx.inTenant(() => catalogService.deactivateTest(test.id))).rejects.toThrow(
-        'is already deactivated',
-      );
+      await expect(
+        ctx.inTenant(() => catalogService.deactivateTest(test.id)),
+      ).rejects.toThrow(ConflictException);
+      await expect(
+        ctx.inTenant(() => catalogService.deactivateTest(test.id)),
+      ).rejects.toThrow('is already deactivated');
     });
 
     it('reactivates a deactivated test', async () => {
       const { test } = await makeTest('reactivate');
 
       await ctx.inTenant(() => catalogService.deactivateTest(test.id));
-      const reactivated = await ctx.inTenant(() => catalogService.reactivateTest(test.id));
+      const reactivated = await ctx.inTenant(() =>
+        catalogService.reactivateTest(test.id),
+      );
 
       expect(reactivated.isActive).toBe(true);
     });
 
     it('deactivate/reactivate on an unknown id throws NotFoundException', async () => {
       await expect(
-        ctx.inTenant(() => catalogService.deactivateTest('00000000-0000-0000-0000-000000000000')),
+        ctx.inTenant(() =>
+          catalogService.deactivateTest('00000000-0000-0000-0000-000000000000'),
+        ),
       ).rejects.toThrow(NotFoundException);
       await expect(
-        ctx.inTenant(() => catalogService.reactivateTest('00000000-0000-0000-0000-000000000000')),
+        ctx.inTenant(() =>
+          catalogService.reactivateTest('00000000-0000-0000-0000-000000000000'),
+        ),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -172,32 +194,44 @@ describe('LabCatalogService catalog update/deactivate (integration)', () => {
     it('deactivates a category; a second deactivate throws ConflictException', async () => {
       const { category } = await makeTest('category-deactivate');
 
-      const deactivated = await ctx.inTenant(() => catalogService.deactivateCategory(category.id));
+      const deactivated = await ctx.inTenant(() =>
+        catalogService.deactivateCategory(category.id),
+      );
       expect(deactivated.isActive).toBe(false);
 
-      await expect(ctx.inTenant(() => catalogService.deactivateCategory(category.id))).rejects.toThrow(
-        ConflictException,
-      );
-      await expect(ctx.inTenant(() => catalogService.deactivateCategory(category.id))).rejects.toThrow(
-        'is already deactivated',
-      );
+      await expect(
+        ctx.inTenant(() => catalogService.deactivateCategory(category.id)),
+      ).rejects.toThrow(ConflictException);
+      await expect(
+        ctx.inTenant(() => catalogService.deactivateCategory(category.id)),
+      ).rejects.toThrow('is already deactivated');
     });
 
     it('reactivates a deactivated category', async () => {
       const { category } = await makeTest('category-reactivate');
 
       await ctx.inTenant(() => catalogService.deactivateCategory(category.id));
-      const reactivated = await ctx.inTenant(() => catalogService.reactivateCategory(category.id));
+      const reactivated = await ctx.inTenant(() =>
+        catalogService.reactivateCategory(category.id),
+      );
 
       expect(reactivated.isActive).toBe(true);
     });
 
     it('deactivate/reactivate on an unknown id throws NotFoundException', async () => {
       await expect(
-        ctx.inTenant(() => catalogService.deactivateCategory('00000000-0000-0000-0000-000000000000')),
+        ctx.inTenant(() =>
+          catalogService.deactivateCategory(
+            '00000000-0000-0000-0000-000000000000',
+          ),
+        ),
       ).rejects.toThrow(NotFoundException);
       await expect(
-        ctx.inTenant(() => catalogService.reactivateCategory('00000000-0000-0000-0000-000000000000')),
+        ctx.inTenant(() =>
+          catalogService.reactivateCategory(
+            '00000000-0000-0000-0000-000000000000',
+          ),
+        ),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -208,8 +242,12 @@ describe('LabCatalogService catalog update/deactivate (integration)', () => {
 
       await ctx.inTenant(() => catalogService.deactivateTest(test.id));
 
-      const list = await ctx.inTenant(() => catalogService.listTestsByCategory(category.id));
-      expect(list.some((t) => t.id === test.id && t.isActive === false)).toBe(true);
+      const list = await ctx.inTenant(() =>
+        catalogService.listTestsByCategory(category.id),
+      );
+      expect(list.some((t) => t.id === test.id && t.isActive === false)).toBe(
+        true,
+      );
 
       const found = await ctx.inTenant(() => catalogService.getTest(test.id));
       expect(found.isActive).toBe(false);
@@ -221,7 +259,9 @@ describe('LabCatalogService catalog update/deactivate (integration)', () => {
       await ctx.inTenant(() => catalogService.deactivateCategory(category.id));
 
       const list = await ctx.inTenant(() => catalogService.listCategories());
-      expect(list.some((c) => c.id === category.id && c.isActive === false)).toBe(true);
+      expect(
+        list.some((c) => c.id === category.id && c.isActive === false),
+      ).toBe(true);
     });
   });
 
@@ -249,7 +289,9 @@ describe('LabCatalogService catalog update/deactivate (integration)', () => {
             specimenType: 'Blood',
           }),
         ),
-      ).rejects.toThrow('is deactivated; cannot create a new requisition against it');
+      ).rejects.toThrow(
+        'is deactivated; cannot create a new requisition against it',
+      );
     });
 
     it('accepts creating a requisition against an active test', async () => {
@@ -289,17 +331,32 @@ describe('LabCatalogService catalog update/deactivate (integration)', () => {
     it('rejects a duplicate test code with ConflictException', async () => {
       const category = await makeCategory('dup-code');
       await ctx.inTenant(() =>
-        catalogService.createTest({ categoryId: category.id, name: 'First', code: 'DUP-CODE-1', specimenType: 'Blood' }),
+        catalogService.createTest({
+          categoryId: category.id,
+          name: 'First',
+          code: 'DUP-CODE-1',
+          specimenType: 'Blood',
+        }),
       );
 
       await expect(
         ctx.inTenant(() =>
-          catalogService.createTest({ categoryId: category.id, name: 'Second', code: 'DUP-CODE-1', specimenType: 'Blood' }),
+          catalogService.createTest({
+            categoryId: category.id,
+            name: 'Second',
+            code: 'DUP-CODE-1',
+            specimenType: 'Blood',
+          }),
         ),
       ).rejects.toThrow(ConflictException);
       await expect(
         ctx.inTenant(() =>
-          catalogService.createTest({ categoryId: category.id, name: 'Second', code: 'DUP-CODE-1', specimenType: 'Blood' }),
+          catalogService.createTest({
+            categoryId: category.id,
+            name: 'Second',
+            code: 'DUP-CODE-1',
+            specimenType: 'Blood',
+          }),
         ),
       ).rejects.toThrow('is already in use');
     });

@@ -5,9 +5,6 @@ import { LabWorkflowService } from './lab-workflow.service.js';
 import { LabCatalogService } from './lab-catalog.service.js';
 import { LabRequisitionNumberGeneratorService } from './lab-requisition-number-generator.service.js';
 import { OrdersService } from '../orders/orders.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
@@ -19,19 +16,18 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
   let catalogService: LabCatalogService;
   let labWorkflowService: LabWorkflowService;
   let ordersService: OrdersService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'lab_workflow_list' });
     catalogService = new LabCatalogService(ctx.tenantConnection);
     ordersService = new OrdersService(ctx.tenantConnection);
-    patientsService = new PatientsService(ctx.tenantConnection, new PatientNumberGeneratorService(ctx.tenantConnection), new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext), new PdfService());
+    patientsService = ctx.patientsService;
     labWorkflowService = new LabWorkflowService(
       ctx.tenantConnection,
       new LabRequisitionNumberGeneratorService(ctx.tenantConnection),
       catalogService,
       ordersService,
-      patientsService,
       ctx.tenantContext,
       new PdfService(),
       new ObjectStorageService(),
@@ -62,7 +58,9 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
 
   async function makeTest(suffix: string) {
     return ctx.inTenant(async () => {
-      const category = await catalogService.createCategory({ name: `Category ${suffix}` });
+      const category = await catalogService.createCategory({
+        name: `Category ${suffix}`,
+      });
       const test = await catalogService.createTest({
         categoryId: category.id,
         name: `Test ${suffix}`,
@@ -83,12 +81,25 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
     const orderItemCollected = await makeOrderItem('4450000096');
 
     const pendingReq = await ctx.inTenant(() =>
-      labWorkflowService.createRequisition({ orderItemId: orderItemPending.id, testId: test.id, specimenType: 'Blood' }),
+      labWorkflowService.createRequisition({
+        orderItemId: orderItemPending.id,
+        testId: test.id,
+        specimenType: 'Blood',
+      }),
     );
     const collectedReq = await ctx.inTenant(() =>
-      labWorkflowService.createRequisition({ orderItemId: orderItemCollected.id, testId: test.id, specimenType: 'Blood' }),
+      labWorkflowService.createRequisition({
+        orderItemId: orderItemCollected.id,
+        testId: test.id,
+        specimenType: 'Blood',
+      }),
     );
-    await ctx.inTenant(() => labWorkflowService.collectSample(collectedReq.id, '00000000-0000-4000-8000-0000000000e5'));
+    await ctx.inTenant(() =>
+      labWorkflowService.collectSample(
+        collectedReq.id,
+        '00000000-0000-4000-8000-0000000000e5',
+      ),
+    );
 
     const pendingWorklist = await ctx.inTenant(() =>
       labWorkflowService.listByOrderItem({ status: 'Pending' } as any),
@@ -105,7 +116,7 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
     expect(collectedIds).not.toContain(pendingReq.id);
   });
 
-  it('returns only the requested order item\'s requisitions, paginated', async () => {
+  it("returns only the requested order item's requisitions, paginated", async () => {
     const test = await makeTest('order-item-filter');
     const orderItemA = await makeOrderItem('4450000001');
     const orderItemB = await makeOrderItem('4450000002');
@@ -154,24 +165,43 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
     );
     const orderItem = order.items[0];
     const requisition = await ctx.inTenant(() =>
-      labWorkflowService.createRequisition({ orderItemId: orderItem.id, testId: test.id, specimenType: 'Blood' }),
+      labWorkflowService.createRequisition({
+        orderItemId: orderItem.id,
+        testId: test.id,
+        specimenType: 'Blood',
+      }),
     );
 
-    const found = await ctx.inTenant(() => labWorkflowService.findOne(requisition.id));
+    const found = await ctx.inTenant(() =>
+      labWorkflowService.findOne(requisition.id),
+    );
     expect(found.patientId).toBe(patient.id);
 
-    const worklist = await ctx.inTenant(() => labWorkflowService.listByOrderItem({ orderItemId: orderItem.id }));
+    const worklist = await ctx.inTenant(() =>
+      labWorkflowService.listByOrderItem({ orderItemId: orderItem.id }),
+    );
     expect(worklist.data[0].patientId).toBe(patient.id);
   });
 
   it('listResultsByRequisition returns the entered results for a requisition (frontend review 2026-08-30: verification was previously blind — no read path for entered values existed)', async () => {
     const test = await makeTest('list-results');
-    const component = await ctx.inTenant(() => catalogService.listComponentsByTest(test.id));
+    const component = await ctx.inTenant(() =>
+      catalogService.listComponentsByTest(test.id),
+    );
     const orderItem = await makeOrderItem('4450000098');
     const requisition = await ctx.inTenant(() =>
-      labWorkflowService.createRequisition({ orderItemId: orderItem.id, testId: test.id, specimenType: 'Blood' }),
+      labWorkflowService.createRequisition({
+        orderItemId: orderItem.id,
+        testId: test.id,
+        specimenType: 'Blood',
+      }),
     );
-    await ctx.inTenant(() => labWorkflowService.collectSample(requisition.id, '00000000-0000-4000-8000-0000000000e5'));
+    await ctx.inTenant(() =>
+      labWorkflowService.collectSample(
+        requisition.id,
+        '00000000-0000-4000-8000-0000000000e5',
+      ),
+    );
     await ctx.inTenant(() =>
       labWorkflowService.enterResult(requisition.id, {
         componentId: component[0].id,
@@ -180,7 +210,9 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
       }),
     );
 
-    const results = await ctx.inTenant(() => labWorkflowService.listResultsByRequisition(requisition.id));
+    const results = await ctx.inTenant(() =>
+      labWorkflowService.listResultsByRequisition(requisition.id),
+    );
 
     expect(results).toHaveLength(1);
     expect(results[0].componentId).toBe(component[0].id);
@@ -189,7 +221,11 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
 
   it('listResultsByRequisition 404s for a non-existent requisition', async () => {
     await expect(
-      ctx.inTenant(() => labWorkflowService.listResultsByRequisition('00000000-0000-4000-8000-000000000abc')),
+      ctx.inTenant(() =>
+        labWorkflowService.listResultsByRequisition(
+          '00000000-0000-4000-8000-000000000abc',
+        ),
+      ),
     ).rejects.toThrow('not found');
   });
 
@@ -201,7 +237,11 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
 
     function withActor<T>(work: () => Promise<T>): Promise<T> {
       return ctx.tenantContext.run(
-        { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'actor-test' },
+        {
+          tenantId: ctx.tenantId,
+          accountId: AUTHENTICATED_ACCOUNT,
+          correlationId: 'actor-test',
+        },
         work,
       );
     }
@@ -210,7 +250,9 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
     async function makeRequisition() {
       requisitionSeq += 1;
       const test = await makeTest(`actor-derivation-${requisitionSeq}`);
-      const orderItem = await makeOrderItem(`44500001${String(requisitionSeq).padStart(2, '0')}`);
+      const orderItem = await makeOrderItem(
+        `44500001${String(requisitionSeq).padStart(2, '0')}`,
+      );
       const requisition = await ctx.inTenant(() =>
         labWorkflowService.createRequisition({
           orderItemId: orderItem.id,
@@ -225,14 +267,20 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
       const { requisition } = await makeRequisition();
       const spoofed = '00000000-0000-4000-8000-0000000000ff';
 
-      const collected = await withActor(() => labWorkflowService.collectSample(requisition.id, spoofed));
+      const collected = await withActor(() =>
+        labWorkflowService.collectSample(requisition.id, spoofed),
+      );
       expect(collected.sampleCollectedBy).toBe(AUTHENTICATED_ACCOUNT);
     });
 
     it('enterResult records the authenticated account as enteredBy on the result row', async () => {
       const { test, requisition } = await makeRequisition();
-      await withActor(() => labWorkflowService.collectSample(requisition.id, 'ignored'));
-      const component = await ctx.inTenant(() => catalogService.listComponentsByTest(test.id));
+      await withActor(() =>
+        labWorkflowService.collectSample(requisition.id, 'ignored'),
+      );
+      const component = await ctx.inTenant(() =>
+        catalogService.listComponentsByTest(test.id),
+      );
 
       const spoofed = '00000000-0000-4000-8000-0000000000ff';
       const result = await withActor(() =>
@@ -247,26 +295,43 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
 
     it('re-entering a result for the same component overwrites the value in place (one row)', async () => {
       const { test, requisition } = await makeRequisition();
-      await withActor(() => labWorkflowService.collectSample(requisition.id, 'ignored'));
-      const component = await ctx.inTenant(() => catalogService.listComponentsByTest(test.id));
+      await withActor(() =>
+        labWorkflowService.collectSample(requisition.id, 'ignored'),
+      );
+      const component = await ctx.inTenant(() =>
+        catalogService.listComponentsByTest(test.id),
+      );
 
       const first = await withActor(() =>
-        labWorkflowService.enterResult(requisition.id, { componentId: component[0].id, value: '12.5' }),
+        labWorkflowService.enterResult(requisition.id, {
+          componentId: component[0].id,
+          value: '12.5',
+        }),
       );
       const second = await withActor(() =>
-        labWorkflowService.enterResult(requisition.id, { componentId: component[0].id, value: '13.1', isAbnormal: true }),
+        labWorkflowService.enterResult(requisition.id, {
+          componentId: component[0].id,
+          value: '13.1',
+          isAbnormal: true,
+        }),
       );
 
       expect(second.id).toBe(first.id);
       expect(second.value).toBe('13.1');
       expect(second.isAbnormal).toBe(true);
-      expect(second.enteredAt.getTime()).toBeGreaterThanOrEqual(first.enteredAt.getTime());
+      expect(second.enteredAt.getTime()).toBeGreaterThanOrEqual(
+        first.enteredAt.getTime(),
+      );
     });
 
     it('verify records the authenticated account as verifiedBy and as the order item completedBy', async () => {
       const { test, orderItem, requisition } = await makeRequisition();
-      await withActor(() => labWorkflowService.collectSample(requisition.id, 'ignored'));
-      const component = await ctx.inTenant(() => catalogService.listComponentsByTest(test.id));
+      await withActor(() =>
+        labWorkflowService.collectSample(requisition.id, 'ignored'),
+      );
+      const component = await ctx.inTenant(() =>
+        catalogService.listComponentsByTest(test.id),
+      );
       await withActor(() =>
         labWorkflowService.enterResult(requisition.id, {
           componentId: component[0].id,
@@ -276,7 +341,9 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
       );
 
       const spoofed = '00000000-0000-4000-8000-0000000000ff';
-      const verified = await withActor(() => labWorkflowService.verify(requisition.id, spoofed));
+      const verified = await withActor(() =>
+        labWorkflowService.verify(requisition.id, spoofed),
+      );
       expect(verified.verifiedBy).toBe(AUTHENTICATED_ACCOUNT);
 
       const completedItem = await ctx.inTenant(async () => {
@@ -290,7 +357,9 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
   describe('reference range evaluation (code-review-findings-2026-08-25 lab P2)', () => {
     async function makeRangedTest(suffix: string) {
       return ctx.inTenant(async () => {
-        const category = await catalogService.createCategory({ name: `Ranged Category ${suffix}` });
+        const category = await catalogService.createCategory({
+          name: `Ranged Category ${suffix}`,
+        });
         const test = await catalogService.createTest({
           categoryId: category.id,
           name: `Ranged Test ${suffix}`,
@@ -310,9 +379,18 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
       const { test, component } = await makeRangedTest('override');
       const orderItem = await makeOrderItem('4450000095');
       const requisition = await ctx.inTenant(() =>
-        labWorkflowService.createRequisition({ orderItemId: orderItem.id, testId: test.id, specimenType: 'Blood' }),
+        labWorkflowService.createRequisition({
+          orderItemId: orderItem.id,
+          testId: test.id,
+          specimenType: 'Blood',
+        }),
       );
-      await ctx.inTenant(() => labWorkflowService.collectSample(requisition.id, '00000000-0000-4000-8000-0000000000e5'));
+      await ctx.inTenant(() =>
+        labWorkflowService.collectSample(
+          requisition.id,
+          '00000000-0000-4000-8000-0000000000e5',
+        ),
+      );
 
       // In range, but operator explicitly (and wrongly) flags it abnormal — the range must win.
       const inRange = await ctx.inTenant(() =>
@@ -340,9 +418,18 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
       const { test, component } = await makeRangedTest('non-numeric');
       const orderItem = await makeOrderItem('4450000094');
       const requisition = await ctx.inTenant(() =>
-        labWorkflowService.createRequisition({ orderItemId: orderItem.id, testId: test.id, specimenType: 'Blood' }),
+        labWorkflowService.createRequisition({
+          orderItemId: orderItem.id,
+          testId: test.id,
+          specimenType: 'Blood',
+        }),
       );
-      await ctx.inTenant(() => labWorkflowService.collectSample(requisition.id, '00000000-0000-4000-8000-0000000000e5'));
+      await ctx.inTenant(() =>
+        labWorkflowService.collectSample(
+          requisition.id,
+          '00000000-0000-4000-8000-0000000000e5',
+        ),
+      );
 
       const result = await ctx.inTenant(() =>
         labWorkflowService.enterResult(requisition.id, {
@@ -364,43 +451,80 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
     async function makePendingRequisition() {
       seq += 1;
       const test = await makeTest(`status-machine-${seq}`);
-      const orderItem = await makeOrderItem(`44500009${String(seq).padStart(2, '0')}`);
-      const requisition = await ctx.inTenant(() =>
-        labWorkflowService.createRequisition({ orderItemId: orderItem.id, testId: test.id, specimenType: 'Blood' }),
+      const orderItem = await makeOrderItem(
+        `44500009${String(seq).padStart(2, '0')}`,
       );
-      const component = (await ctx.inTenant(() => catalogService.listComponentsByTest(test.id)))[0];
+      const requisition = await ctx.inTenant(() =>
+        labWorkflowService.createRequisition({
+          orderItemId: orderItem.id,
+          testId: test.id,
+          specimenType: 'Blood',
+        }),
+      );
+      const component = (
+        await ctx.inTenant(() => catalogService.listComponentsByTest(test.id))
+      )[0];
       return { test, orderItem, requisition, component };
     }
 
     it('rejects enterResult on a Pending requisition (no sample collected yet)', async () => {
       const { requisition, component } = await makePendingRequisition();
       await expect(
-        ctx.inTenant(() => labWorkflowService.enterResult(requisition.id, { componentId: component.id, value: '1' })),
+        ctx.inTenant(() =>
+          labWorkflowService.enterResult(requisition.id, {
+            componentId: component.id,
+            value: '1',
+          }),
+        ),
       ).rejects.toThrow(ConflictException);
     });
 
     it('rejects verify on a Pending requisition (no sample collected yet)', async () => {
       const { requisition } = await makePendingRequisition();
-      await expect(ctx.inTenant(() => labWorkflowService.verify(requisition.id))).rejects.toThrow(ConflictException);
+      await expect(
+        ctx.inTenant(() => labWorkflowService.verify(requisition.id)),
+      ).rejects.toThrow(ConflictException);
     });
 
     it('rejects collectSample a second time (already SampleCollected)', async () => {
       const { requisition } = await makePendingRequisition();
-      await ctx.inTenant(() => labWorkflowService.collectSample(requisition.id, '00000000-0000-4000-8000-0000000000e5'));
+      await ctx.inTenant(() =>
+        labWorkflowService.collectSample(
+          requisition.id,
+          '00000000-0000-4000-8000-0000000000e5',
+        ),
+      );
       await expect(
-        ctx.inTenant(() => labWorkflowService.collectSample(requisition.id, '00000000-0000-4000-8000-0000000000e5')),
+        ctx.inTenant(() =>
+          labWorkflowService.collectSample(
+            requisition.id,
+            '00000000-0000-4000-8000-0000000000e5',
+          ),
+        ),
       ).rejects.toThrow(ConflictException);
     });
 
     it('rejects verify while a component still has no entered result', async () => {
       const { requisition } = await makePendingRequisition();
-      await ctx.inTenant(() => labWorkflowService.collectSample(requisition.id, '00000000-0000-4000-8000-0000000000e5'));
-      await expect(ctx.inTenant(() => labWorkflowService.verify(requisition.id))).rejects.toThrow(ConflictException);
+      await ctx.inTenant(() =>
+        labWorkflowService.collectSample(
+          requisition.id,
+          '00000000-0000-4000-8000-0000000000e5',
+        ),
+      );
+      await expect(
+        ctx.inTenant(() => labWorkflowService.verify(requisition.id)),
+      ).rejects.toThrow(ConflictException);
     });
 
     it('rejects enterResult, verify, and cancel on an already-Verified requisition', async () => {
       const { requisition, component } = await makePendingRequisition();
-      await ctx.inTenant(() => labWorkflowService.collectSample(requisition.id, '00000000-0000-4000-8000-0000000000e5'));
+      await ctx.inTenant(() =>
+        labWorkflowService.collectSample(
+          requisition.id,
+          '00000000-0000-4000-8000-0000000000e5',
+        ),
+      );
       await ctx.inTenant(() =>
         labWorkflowService.enterResult(requisition.id, {
           componentId: component.id,
@@ -408,26 +532,54 @@ describe('LabWorkflowService.listByOrderItem (integration)', () => {
           enteredBy: '00000000-0000-4000-8000-0000000000e5',
         }),
       );
-      await ctx.inTenant(() => labWorkflowService.verify(requisition.id, '00000000-0000-4000-8000-0000000000e5'));
+      await ctx.inTenant(() =>
+        labWorkflowService.verify(
+          requisition.id,
+          '00000000-0000-4000-8000-0000000000e5',
+        ),
+      );
 
       await expect(
-        ctx.inTenant(() => labWorkflowService.enterResult(requisition.id, { componentId: component.id, value: '2' })),
+        ctx.inTenant(() =>
+          labWorkflowService.enterResult(requisition.id, {
+            componentId: component.id,
+            value: '2',
+          }),
+        ),
       ).rejects.toThrow(ConflictException);
-      await expect(ctx.inTenant(() => labWorkflowService.verify(requisition.id))).rejects.toThrow(ConflictException);
-      await expect(ctx.inTenant(() => labWorkflowService.cancel(requisition.id))).rejects.toThrow(ConflictException);
+      await expect(
+        ctx.inTenant(() => labWorkflowService.verify(requisition.id)),
+      ).rejects.toThrow(ConflictException);
+      await expect(
+        ctx.inTenant(() => labWorkflowService.cancel(requisition.id)),
+      ).rejects.toThrow(ConflictException);
     });
 
     it('rejects enterResult, collectSample, and verify on a Cancelled requisition', async () => {
       const { requisition, component } = await makePendingRequisition();
-      await ctx.inTenant(() => labWorkflowService.cancel(requisition.id, 'Ordered in error'));
+      await ctx.inTenant(() =>
+        labWorkflowService.cancel(requisition.id, 'Ordered in error'),
+      );
 
       await expect(
-        ctx.inTenant(() => labWorkflowService.collectSample(requisition.id, '00000000-0000-4000-8000-0000000000e5')),
+        ctx.inTenant(() =>
+          labWorkflowService.collectSample(
+            requisition.id,
+            '00000000-0000-4000-8000-0000000000e5',
+          ),
+        ),
       ).rejects.toThrow(ConflictException);
       await expect(
-        ctx.inTenant(() => labWorkflowService.enterResult(requisition.id, { componentId: component.id, value: '1' })),
+        ctx.inTenant(() =>
+          labWorkflowService.enterResult(requisition.id, {
+            componentId: component.id,
+            value: '1',
+          }),
+        ),
       ).rejects.toThrow(ConflictException);
-      await expect(ctx.inTenant(() => labWorkflowService.verify(requisition.id))).rejects.toThrow(ConflictException);
+      await expect(
+        ctx.inTenant(() => labWorkflowService.verify(requisition.id)),
+      ).rejects.toThrow(ConflictException);
     });
   });
 });

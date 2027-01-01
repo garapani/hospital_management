@@ -2,7 +2,10 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AuthContextMiddleware } from '@hospital/auth-guards';
-import { TenantContextMiddleware, TenantContextService } from '@hospital/tenant-context';
+import {
+  TenantContextMiddleware,
+  TenantContextService,
+} from '@hospital/tenant-context';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { PdfService } from '@hospital/pdf';
@@ -13,8 +16,6 @@ import { LabWorkflowService } from './lab-workflow.service.js';
 import { LabCatalogService } from './lab-catalog.service.js';
 import { LabRequisitionNumberGeneratorService } from './lab-requisition-number-generator.service.js';
 import { OrdersService } from '../orders/orders.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
@@ -22,7 +23,6 @@ import {
 } from '../testing/tenant-test-context.js';
 import { signTestToken } from '../testing/test-jwt.js';
 import { resolveJwtSecret } from '../auth/jwt-secret.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 
 describe('Lab report PDF export (integration)', () => {
   let app: INestApplication;
@@ -32,7 +32,7 @@ describe('Lab report PDF export (integration)', () => {
   let catalogService: LabCatalogService;
   let labWorkflowService: LabWorkflowService;
   let ordersService: OrdersService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'lab_report_pdf' });
@@ -43,7 +43,9 @@ describe('Lab report PDF export (integration)', () => {
       permissions: ['lab.read'],
     });
 
-    const moduleRef = await Test.createTestingModule({ imports: [DatabaseModule, LabModule] })
+    const moduleRef = await Test.createTestingModule({
+      imports: [DatabaseModule, LabModule],
+    })
       .overrideProvider(DataSource)
       .useValue(ctx.dataSource)
       .compile();
@@ -53,25 +55,27 @@ describe('Lab report PDF export (integration)', () => {
 
     app = moduleRef.createNestApplication();
     app.setGlobalPrefix('api');
-    app.use(new AuthContextMiddleware(jwtService).use.bind(new AuthContextMiddleware(jwtService)));
-    app.use(new TenantContextMiddleware(tenantContext).use.bind(new TenantContextMiddleware(tenantContext)));
+    app.use(
+      new AuthContextMiddleware(jwtService).use.bind(
+        new AuthContextMiddleware(jwtService),
+      ),
+    );
+    app.use(
+      new TenantContextMiddleware(tenantContext).use.bind(
+        new TenantContextMiddleware(tenantContext),
+      ),
+    );
     await app.init();
 
     // Standalone service instances for the setup flow (same construction as the workflow spec).
     catalogService = new LabCatalogService(ctx.tenantConnection);
     ordersService = new OrdersService(ctx.tenantConnection);
-    patientsService = new PatientsService(
-      ctx.tenantConnection,
-      new PatientNumberGeneratorService(ctx.tenantConnection),
-      new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext),
-      new PdfService(),
-    );
+    patientsService = ctx.patientsService;
     labWorkflowService = new LabWorkflowService(
       ctx.tenantConnection,
       new LabRequisitionNumberGeneratorService(ctx.tenantConnection),
       catalogService,
       ordersService,
-      patientsService,
       ctx.tenantContext,
       new PdfService(),
       new ObjectStorageService(),
@@ -91,7 +95,10 @@ describe('Lab report PDF export (integration)', () => {
   let phoneSeq = 0;
 
   /** Walks a lab requisition through collect → results → (optionally) verify. */
-  async function setupRequisition(phone: string, { verify }: { verify: boolean }) {
+  async function setupRequisition(
+    phone: string,
+    { verify }: { verify: boolean },
+  ) {
     return ctx.inTenant(async () => {
       const patient = await patientsService.create({
         firstName: 'PDF',
@@ -105,7 +112,9 @@ describe('Lab report PDF export (integration)', () => {
         orderedBy: DOCTOR_ID,
         items: [{ itemType: 'Lab', itemDescription: 'CBC (PDF export)' }],
       });
-      const category = await catalogService.createCategory({ name: 'PDF Category' });
+      const category = await catalogService.createCategory({
+        name: 'PDF Category',
+      });
       const test = await catalogService.createTest({
         categoryId: category.id,
         name: 'CBC PDF',
@@ -113,7 +122,10 @@ describe('Lab report PDF export (integration)', () => {
         specimenType: 'Blood',
         price: 150,
       });
-      const component = await catalogService.createComponent(test.id, { name: 'Hemoglobin', unit: 'g/dL' });
+      const component = await catalogService.createComponent(test.id, {
+        name: 'Hemoglobin',
+        unit: 'g/dL',
+      });
 
       const requisition = await labWorkflowService.createRequisition({
         orderItemId: order.items[0].id,
@@ -158,7 +170,9 @@ describe('Lab report PDF export (integration)', () => {
       .set('Authorization', `Bearer ${labToken}`);
 
     expect(response.status).toBe(409);
-    expect(response.body.message).toMatch(/Report is only available for Verified requisitions/);
+    expect(response.body.message).toMatch(
+      /Report is only available for Verified requisitions/,
+    );
   });
 
   it('exports a specimen label as application/pdf, available even before the sample is collected', async () => {
@@ -175,7 +189,9 @@ describe('Lab report PDF export (integration)', () => {
         orderedBy: DOCTOR_ID,
         items: [{ itemType: 'Lab', itemDescription: 'CBC (label export)' }],
       });
-      const category = await catalogService.createCategory({ name: 'Label Category' });
+      const category = await catalogService.createCategory({
+        name: 'Label Category',
+      });
       const test = await catalogService.createTest({
         categoryId: category.id,
         name: 'CBC Label',
@@ -183,7 +199,10 @@ describe('Lab report PDF export (integration)', () => {
         specimenType: 'Blood',
         price: 150,
       });
-      await catalogService.createComponent(test.id, { name: 'Hemoglobin', unit: 'g/dL' });
+      await catalogService.createComponent(test.id, {
+        name: 'Hemoglobin',
+        unit: 'g/dL',
+      });
       return labWorkflowService.createRequisition({
         orderItemId: order.items[0].id,
         testId: test.id,

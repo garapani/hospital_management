@@ -1,14 +1,16 @@
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { TenantContextService } from '@hospital/tenant-context';
-import { AUDIT_EVENT_PUBLISHER, AuditEvent, AuditEventPublisher } from '@hospital/audit-emitter';
+import {
+  AUDIT_EVENT_PUBLISHER,
+  AuditEvent,
+  AuditEventPublisher,
+} from '@hospital/audit-emitter';
 import { LabModule } from './lab.module.js';
 import { LabCatalogService } from './lab-catalog.service.js';
 import { LabWorkflowService } from './lab-workflow.service.js';
 import { OrdersModule } from '../orders/orders.module.js';
 import { OrdersService } from '../orders/orders.service.js';
-import { PatientsModule } from '../patients/patients.module.js';
-import { PatientsService } from '../patients/patients.service.js';
 import { AuditModule } from '../audit/audit.module.js';
 import {
   setupTenantTestContext,
@@ -30,10 +32,12 @@ describe('Lab result audit wiring (integration)', () => {
       },
     };
 
-    const ctx = await setupTenantTestContext({ namePrefix: 'lab_audit_wiring' });
+    const ctx = await setupTenantTestContext({
+      namePrefix: 'lab_audit_wiring',
+    });
 
     const moduleRef = await Test.createTestingModule({
-      imports: [LabModule, OrdersModule, PatientsModule, AuditModule],
+      imports: [LabModule, OrdersModule, AuditModule],
     })
       .overrideProvider(AUDIT_EVENT_PUBLISHER)
       .useValue(testPublisher)
@@ -47,25 +51,32 @@ describe('Lab result audit wiring (integration)', () => {
     const catalogService = moduleRef.get(LabCatalogService);
     const labWorkflowService = moduleRef.get(LabWorkflowService);
     const ordersService = moduleRef.get(OrdersService);
-    const patientsService = moduleRef.get(PatientsService);
 
     const AUTHENTICATED_ACCOUNT = '00000000-0000-4000-8000-0000000000aa';
     const withActor = <T>(work: () => Promise<T>): Promise<T> =>
       ctx.tenantContext.run(
-        { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'lab-audit-test' },
+        {
+          tenantId: ctx.tenantId,
+          accountId: AUTHENTICATED_ACCOUNT,
+          correlationId: 'lab-audit-test',
+        },
         work,
       );
 
     const { requisitionId, componentId } = await withActor(async () => {
-      const category = await catalogService.createCategory({ name: 'Audit Wiring Category' });
+      const category = await catalogService.createCategory({
+        name: 'Audit Wiring Category',
+      });
       const test = await catalogService.createTest({
         categoryId: category.id,
         name: 'Audit Wiring Test',
         code: 'AUDIT-WIRE-1',
         specimenType: 'Blood',
       });
-      const component = await catalogService.createComponent(test.id, { name: 'Component 1' });
-      const patient = await patientsService.create({
+      const component = await catalogService.createComponent(test.id, {
+        name: 'Component 1',
+      });
+      const patient = await ctx.patientsService.create({
         firstName: 'Audit',
         lastName: 'Wiring',
         dateOfBirth: '1990-01-01',
@@ -86,14 +97,28 @@ describe('Lab result audit wiring (integration)', () => {
       return { requisitionId: requisition.id, componentId: component.id };
     });
 
-    await withActor(() => labWorkflowService.enterResult(requisitionId, { componentId, value: '12.5' }));
-    await withActor(() => labWorkflowService.enterResult(requisitionId, { componentId, value: '13.1' }));
+    await withActor(() =>
+      labWorkflowService.enterResult(requisitionId, {
+        componentId,
+        value: '12.5',
+      }),
+    );
+    await withActor(() =>
+      labWorkflowService.enterResult(requisitionId, {
+        componentId,
+        value: '13.1',
+      }),
+    );
 
-    const resultEvents = published.filter((event) => event.tableName === 'lab_results');
+    const resultEvents = published.filter(
+      (event) => event.tableName === 'lab_results',
+    );
     expect(resultEvents.some((event) => event.action === 'create')).toBe(true);
     expect(resultEvents.some((event) => event.action === 'update')).toBe(true);
     const updateEvent = resultEvents.find((event) => event.action === 'update');
-    expect(updateEvent?.diff.some((entry) => entry.field === 'value')).toBe(true);
+    expect(updateEvent?.diff.some((entry) => entry.field === 'value')).toBe(
+      true,
+    );
 
     await teardownTenantTestContext(ctx);
     await moduleRef.close();

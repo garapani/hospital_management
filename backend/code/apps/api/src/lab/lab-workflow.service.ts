@@ -1,4 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Not, QueryFailedError } from 'typeorm';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
 import { TenantContextService } from '@hospital/tenant-context';
@@ -7,7 +12,6 @@ import { PdfService } from '@hospital/pdf';
 import { ObjectStorageService } from '@hospital/object-storage';
 import { OrderItem } from '../orders/entities/order-item.entity.js';
 import { OrdersService } from '../orders/orders.service.js';
-import { PatientsService } from '../patients/patients.service.js';
 import { LabRequisition } from './entities/lab-requisition.entity.js';
 import { LabResult } from './entities/lab-result.entity.js';
 import { LabTestComponent } from './entities/lab-test-component.entity.js';
@@ -33,7 +37,11 @@ export interface EnterResultInput {
   enteredBy?: string;
 }
 
-export const NON_TERMINAL_STATUSES = ['Pending', 'SampleCollected', 'ResultsEntered'];
+export const NON_TERMINAL_STATUSES = [
+  'Pending',
+  'SampleCollected',
+  'ResultsEntered',
+];
 
 /**
  * Evaluates a result value against its component's numeric reference range, when both are usable
@@ -42,11 +50,21 @@ export const NON_TERMINAL_STATUSES = ['Pending', 'SampleCollected', 'ResultsEnte
  * components (no numeric range — e.g. a Negative/Positive result via `referenceRangeText`) or a
  * non-numeric entered value, since the range can't govern either of those cases.
  */
-function computeIsAbnormal(component: LabTestComponent, value: string, operatorSupplied?: boolean): boolean {
-  if (component.referenceRangeLow != null && component.referenceRangeHigh != null) {
+function computeIsAbnormal(
+  component: LabTestComponent,
+  value: string,
+  operatorSupplied?: boolean,
+): boolean {
+  if (
+    component.referenceRangeLow != null &&
+    component.referenceRangeHigh != null
+  ) {
     const numericValue = Number(value);
     if (Number.isFinite(numericValue)) {
-      return numericValue < Number(component.referenceRangeLow) || numericValue > Number(component.referenceRangeHigh);
+      return (
+        numericValue < Number(component.referenceRangeLow) ||
+        numericValue > Number(component.referenceRangeHigh)
+      );
     }
   }
   return operatorSupplied ?? false;
@@ -61,14 +79,6 @@ export class LabWorkflowService {
     private readonly requisitionNumberGenerator: LabRequisitionNumberGeneratorService,
     private readonly labCatalogService: LabCatalogService,
     private readonly ordersService: OrdersService,
-    // domain:lab -> domain:patients: needed for renderReportPdf's patient name/phone lookup
-    // (previously fetched via raw cross-domain SQL joins — see that method for the boundary-check
-    // note). `eslint.config.mjs` needs a matching `boundaries/element-types` edge; the repo's
-    // config-file guard hook blocks Claude from adding it, so `nx lint` will flag this import until
-    // a human adds that edge (not part of CI, so this doesn't block anything today) — same
-    // situation as the appointments -> patients and clinical-encounters -> patients edges added in
-    // earlier passes of this same findings file.
-    private readonly patientsService: PatientsService,
     private readonly tenantContext: TenantContextService,
     private readonly pdfService: PdfService,
     private readonly objectStorage: ObjectStorageService,
@@ -85,32 +95,45 @@ export class LabWorkflowService {
     return this.tenantContext.getAccountId() ?? (fallback as string);
   }
 
-  async createRequisition(input: CreateRequisitionInput): Promise<LabRequisition> {
+  async createRequisition(
+    input: CreateRequisitionInput,
+  ): Promise<LabRequisition> {
     const test = await this.labCatalogService.getTest(input.testId); // throws NotFoundException if missing
     if (!test.isActive) {
       throw new ConflictException(
         `Test ${input.testId} is deactivated; cannot create a new requisition against it`,
       );
     }
-    const components = await this.labCatalogService.listComponentsByTest(input.testId);
+    const components = await this.labCatalogService.listComponentsByTest(
+      input.testId,
+    );
     if (components.length === 0) {
       throw new BadRequestException(
         `Test ${input.testId} has no components defined; cannot create a requisition against it`,
       );
     }
 
-    const requisitionNumber = await this.requisitionNumberGenerator.generateNextRequisitionNumber();
+    const requisitionNumber =
+      await this.requisitionNumberGenerator.generateNextRequisitionNumber();
 
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const orderItem = await manager.getRepository(OrderItem).findOne({ where: { id: input.orderItemId } });
+      const orderItem = await manager
+        .getRepository(OrderItem)
+        .findOne({ where: { id: input.orderItemId } });
       if (!orderItem) {
-        throw new NotFoundException(`Order item ${input.orderItemId} not found`);
+        throw new NotFoundException(
+          `Order item ${input.orderItemId} not found`,
+        );
       }
       if (orderItem.itemType !== 'Lab') {
-        throw new BadRequestException(`Order item ${input.orderItemId} is not a Lab order (itemType: ${orderItem.itemType})`);
+        throw new BadRequestException(
+          `Order item ${input.orderItemId} is not a Lab order (itemType: ${orderItem.itemType})`,
+        );
       }
       if (orderItem.status === 'Cancelled') {
-        throw new BadRequestException(`Order item ${input.orderItemId} is cancelled and cannot be requisitioned`);
+        throw new BadRequestException(
+          `Order item ${input.orderItemId} is cancelled and cannot be requisitioned`,
+        );
       }
 
       const requisitionRepository = manager.getRepository(LabRequisition);
@@ -148,9 +171,13 @@ export class LabWorkflowService {
     });
   }
 
-  async findOne(id: string): Promise<LabRequisition & { patientId: string | null }> {
+  async findOne(
+    id: string,
+  ): Promise<LabRequisition & { patientId: string | null }> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const requisition = await manager.getRepository(LabRequisition).findOne({ where: { id } });
+      const requisition = await manager
+        .getRepository(LabRequisition)
+        .findOne({ where: { id } });
       if (!requisition) {
         throw new NotFoundException(`Lab requisition ${id} not found`);
       }
@@ -174,11 +201,17 @@ export class LabWorkflowService {
    */
   async listByOrderItem(
     query: SearchLabRequisitionsDto,
-  ): Promise<PaginatedResponseDto<LabRequisition & { patientId: string | null }>> {
+  ): Promise<
+    PaginatedResponseDto<LabRequisition & { patientId: string | null }>
+  > {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const qb = manager.getRepository(LabRequisition).createQueryBuilder('req');
+      const qb = manager
+        .getRepository(LabRequisition)
+        .createQueryBuilder('req');
       if (query.orderItemId) {
-        qb.andWhere('req.orderItemId = :orderItemId', { orderItemId: query.orderItemId });
+        qb.andWhere('req.orderItemId = :orderItemId', {
+          orderItemId: query.orderItemId,
+        });
       }
       if (query.status) {
         qb.andWhere('req.status = :status', { status: query.status });
@@ -190,24 +223,36 @@ export class LabWorkflowService {
       }
       // One bulk lookup for the whole page rather than one query per row — same ANY($1) shape
       // directory.service.ts's bulk resolver already uses for this exact class of problem.
-      const orderRows: Array<{ orderItemId: string; patientId: string }> = await manager.query(
-        `SELECT oi.id AS "orderItemId", o."patientId" AS "patientId"
+      const orderRows: Array<{ orderItemId: string; patientId: string }> =
+        await manager.query(
+          `SELECT oi.id AS "orderItemId", o."patientId" AS "patientId"
          FROM order_items oi JOIN orders o ON o.id = oi."orderId"
          WHERE oi.id = ANY($1)`,
-        [result.data.map((r) => r.orderItemId)],
+          [result.data.map((r) => r.orderItemId)],
+        );
+      const patientIdByOrderItem = new Map(
+        orderRows.map((r) => [r.orderItemId, r.patientId]),
       );
-      const patientIdByOrderItem = new Map(orderRows.map((r) => [r.orderItemId, r.patientId]));
       return {
         ...result,
-        data: result.data.map((r) => ({ ...r, patientId: patientIdByOrderItem.get(r.orderItemId) ?? null })),
+        data: result.data.map((r) => ({
+          ...r,
+          patientId: patientIdByOrderItem.get(r.orderItemId) ?? null,
+        })),
       };
     });
   }
 
-  async collectSample(id: string, collectedBy?: string): Promise<LabRequisition> {
+  async collectSample(
+    id: string,
+    collectedBy?: string,
+  ): Promise<LabRequisition> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       const repository = manager.getRepository(LabRequisition);
-      const requisition = await repository.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      const requisition = await repository.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!requisition) {
         throw new NotFoundException(`Lab requisition ${id} not found`);
       }
@@ -224,7 +269,10 @@ export class LabWorkflowService {
     });
   }
 
-  async enterResult(requisitionId: string, input: EnterResultInput): Promise<LabResult> {
+  async enterResult(
+    requisitionId: string,
+    input: EnterResultInput,
+  ): Promise<LabResult> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       const requisitionRepository = manager.getRepository(LabRequisition);
       const requisition = await requisitionRepository.findOne({
@@ -232,13 +280,19 @@ export class LabWorkflowService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!requisition) {
-        throw new NotFoundException(`Lab requisition ${requisitionId} not found`);
+        throw new NotFoundException(
+          `Lab requisition ${requisitionId} not found`,
+        );
       }
       if (requisition.status === 'Verified') {
-        throw new ConflictException(`Requisition ${requisitionId} is already verified; results are locked`);
+        throw new ConflictException(
+          `Requisition ${requisitionId} is already verified; results are locked`,
+        );
       }
       if (requisition.status === 'Cancelled') {
-        throw new ConflictException(`Requisition ${requisitionId} is cancelled`);
+        throw new ConflictException(
+          `Requisition ${requisitionId} is cancelled`,
+        );
       }
       if (requisition.status === 'Pending') {
         throw new ConflictException(
@@ -246,16 +300,21 @@ export class LabWorkflowService {
         );
       }
 
-      const components = await manager
-        .getRepository(LabTestComponent)
-        .find({ where: { testId: requisition.testId }, order: { displaySequence: 'ASC' } });
+      const components = await manager.getRepository(LabTestComponent).find({
+        where: { testId: requisition.testId },
+        order: { displaySequence: 'ASC' },
+      });
       const component = components.find((c) => c.id === input.componentId);
       if (!component) {
         throw new BadRequestException(
           `Component ${input.componentId} does not belong to requisition ${requisitionId}'s test`,
         );
       }
-      const isAbnormal = computeIsAbnormal(component, input.value, input.isAbnormal);
+      const isAbnormal = computeIsAbnormal(
+        component,
+        input.value,
+        input.isAbnormal,
+      );
 
       // Uses find-then-save (not a raw INSERT ... ON CONFLICT upsert) so a result overwrite goes
       // through TypeORM's repository layer and fires AuditSubscriber's afterInsert/afterUpdate —
@@ -288,7 +347,9 @@ export class LabWorkflowService {
       }
 
       if (requisition.status !== 'ResultsEntered') {
-        const enteredResults = await manager.getRepository(LabResult).find({ where: { requisitionId } });
+        const enteredResults = await manager
+          .getRepository(LabResult)
+          .find({ where: { requisitionId } });
         const allComponentsResulted = components.every((c) =>
           enteredResults.some((r) => r.componentId === c.id),
         );
@@ -306,18 +367,27 @@ export class LabWorkflowService {
    * had no way to see what they were signing off on before that status transition. */
   async listResultsByRequisition(requisitionId: string): Promise<LabResult[]> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const requisition = await manager.getRepository(LabRequisition).findOne({ where: { id: requisitionId } });
+      const requisition = await manager
+        .getRepository(LabRequisition)
+        .findOne({ where: { id: requisitionId } });
       if (!requisition) {
-        throw new NotFoundException(`Lab requisition ${requisitionId} not found`);
+        throw new NotFoundException(
+          `Lab requisition ${requisitionId} not found`,
+        );
       }
-      return manager.getRepository(LabResult).find({ where: { requisitionId } });
+      return manager
+        .getRepository(LabResult)
+        .find({ where: { requisitionId } });
     });
   }
 
   async verify(id: string, verifiedBy?: string): Promise<LabRequisition> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       const repository = manager.getRepository(LabRequisition);
-      const requisition = await repository.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      const requisition = await repository.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!requisition) {
         throw new NotFoundException(`Lab requisition ${id} not found`);
       }
@@ -328,17 +398,24 @@ export class LabWorkflowService {
         throw new ConflictException(`Requisition ${id} is cancelled`);
       }
       if (requisition.status === 'Pending') {
-        throw new ConflictException(`Requisition ${id} must have a sample collected before verification`);
+        throw new ConflictException(
+          `Requisition ${id} must have a sample collected before verification`,
+        );
       }
 
       const components = await manager
         .getRepository(LabTestComponent)
         .find({ where: { testId: requisition.testId } });
-      const results = await manager.getRepository(LabResult).find({ where: { requisitionId: id } });
+      const results = await manager
+        .getRepository(LabResult)
+        .find({ where: { requisitionId: id } });
       const allComponentsResulted =
-        components.length > 0 && components.every((c) => results.some((r) => r.componentId === c.id));
+        components.length > 0 &&
+        components.every((c) => results.some((r) => r.componentId === c.id));
       if (!allComponentsResulted) {
-        throw new ConflictException(`Requisition ${id} still has components without entered results`);
+        throw new ConflictException(
+          `Requisition ${id} still has components without entered results`,
+        );
       }
       requisition.status = 'Verified';
       requisition.verifiedBy = this.resolveActor(verifiedBy);
@@ -350,9 +427,13 @@ export class LabWorkflowService {
       // ChargeCaptureSubscriber (billing, Dev Standards §27), which captures a charge for the
       // patient's open invoice — best-effort: unpriced/unsupported items are skipped, never
       // rolled back.
-      await this.ordersService.completeItemInTransaction(manager, savedRequisition.orderItemId, {
-        completedBy: requisition.verifiedBy,
-      });
+      await this.ordersService.completeItemInTransaction(
+        manager,
+        savedRequisition.orderItemId,
+        {
+          completedBy: requisition.verifiedBy,
+        },
+      );
 
       return savedRequisition;
     });
@@ -361,7 +442,10 @@ export class LabWorkflowService {
   async cancel(id: string, cancelReason?: string): Promise<LabRequisition> {
     return this.tenantConnection.runInTenantSchema(async (manager) => {
       const repository = manager.getRepository(LabRequisition);
-      const requisition = await repository.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
+      const requisition = await repository.findOne({
+        where: { id },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!requisition) {
         throw new NotFoundException(`Lab requisition ${id} not found`);
       }
@@ -381,27 +465,41 @@ export class LabWorkflowService {
   async renderReportPdf(id: string): Promise<Buffer> {
     const requisition = await this.findOne(id);
     if (requisition.status !== 'Verified') {
-      throw new ConflictException(`Report is only available for Verified requisitions (current: ${requisition.status})`);
+      throw new ConflictException(
+        `Report is only available for Verified requisitions (current: ${requisition.status})`,
+      );
     }
 
-    // Goes through OrdersService/PatientsService (typed, module-boundary-checked calls) instead of
-    // the raw cross-domain-join SQL this replaced (code-review-findings-2026-08-25 lab P3) — see
-    // the constructor's boundary-edge note on `patientsService`.
+    // The order comes from OrdersService; the patient display fields come from a tenant-scoped
+    // read of the `patients` row (Dev Standards §160) rather than a lab -> patients service
+    // dependency, matching findOne()'s active-only/soft-delete semantics and 404 message.
     const orderItem = await this.tenantConnection.runInTenantSchema((manager) =>
-      manager.getRepository(OrderItem).findOne({ where: { id: requisition.orderItemId } }),
+      manager
+        .getRepository(OrderItem)
+        .findOne({ where: { id: requisition.orderItemId } }),
     );
-    const order = orderItem ? await this.ordersService.findOne(orderItem.orderId) : null;
-    const patient = order ? await this.patientsService.findOne(order.patientId) : null;
-    const patientName = patient ? `${patient.firstName} ${patient.lastName}` : 'Unknown';
+    const order = orderItem
+      ? await this.ordersService.findOne(orderItem.orderId)
+      : null;
+    const patient = order
+      ? await this.findReportPatient(order.patientId)
+      : null;
+    const patientName = patient
+      ? `${patient.firstName} ${patient.lastName}`
+      : 'Unknown';
     const patientPhone = patient?.phoneNumber ?? '';
 
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const test = await manager.getRepository(LabTest).findOne({ where: { id: requisition.testId } });
+      const test = await manager
+        .getRepository(LabTest)
+        .findOne({ where: { id: requisition.testId } });
       const components = await manager.getRepository(LabTestComponent).find({
         where: { testId: requisition.testId },
         order: { displaySequence: 'ASC' },
       });
-      const results = await manager.getRepository(LabResult).find({ where: { requisitionId: id } });
+      const results = await manager
+        .getRepository(LabResult)
+        .find({ where: { requisitionId: id } });
       const resultByComponent = new Map(results.map((r) => [r.componentId, r]));
 
       const buffer = await this.pdfService.render(
@@ -456,12 +554,18 @@ export class LabWorkflowService {
    */
   async renderSpecimenLabelPdf(id: string): Promise<Buffer> {
     const requisition = await this.findOne(id);
-    const patient = requisition.patientId ? await this.patientsService.findOne(requisition.patientId) : null;
-    const patientName = patient ? `${patient.firstName} ${patient.lastName}` : 'Unknown';
+    const patient = requisition.patientId
+      ? await this.findReportPatient(requisition.patientId)
+      : null;
+    const patientName = patient
+      ? `${patient.firstName} ${patient.lastName}`
+      : 'Unknown';
     const patientNo = patient?.patientNo ?? '';
 
     return this.tenantConnection.runInTenantSchema(async (manager) => {
-      const test = await manager.getRepository(LabTest).findOne({ where: { id: requisition.testId } });
+      const test = await manager
+        .getRepository(LabTest)
+        .findOne({ where: { id: requisition.testId } });
       return this.pdfService.render(
         buildLabSpecimenLabelDocument({
           requisitionId: requisition.id,
@@ -473,6 +577,37 @@ export class LabWorkflowService {
           collectedAt: requisition.sampleCollectedAt?.toISOString() ?? null,
         }),
       );
+    });
+  }
+
+  /**
+   * Patient display fields needed by the report/specimen-label PDFs, read directly from the
+   * tenant's `patients` row (same projection as the old PatientsService.findOne call, without the
+   * lab -> patients domain edge — Dev Standards §160). Mirrors findOne(): an unknown, inactive or
+   * soft-deleted patient is a 404 with the same message.
+   */
+  private async findReportPatient(patientId: string): Promise<{
+    firstName: string;
+    lastName: string;
+    phoneNumber: string | null;
+    patientNo: string;
+  }> {
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const rows: Array<{
+        firstName: string;
+        lastName: string;
+        phoneNumber: string | null;
+        patientNo: string;
+      }> = await manager.query(
+        `SELECT "firstName", "lastName", "phoneNumber", "patientNo"
+           FROM patients
+          WHERE id = $1 AND "isActive" = true AND "deletedAt" IS NULL`,
+        [patientId],
+      );
+      if (rows.length === 0) {
+        throw new NotFoundException(`Patient with ID "${patientId}" not found`);
+      }
+      return rows[0];
     });
   }
 }
