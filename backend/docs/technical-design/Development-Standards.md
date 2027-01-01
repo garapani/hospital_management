@@ -6308,3 +6308,38 @@ rules/config change. Host-cron backup jobs must set `BACKUP_METRICS_DIR` to the 
 directory mounted into node-exporter or the backup signals will not be seen. Out of scope:
 paging/escalation/inhibition, object-storage and WAL/PITR backup alerts (no script/PITR enabled
 today), and the Runbook §6 on-call owner placeholder.
+
+## 159. Typed frontend responses carry explicit response DTOs and a non-empty Swagger response schema (Phase 7.8)
+
+Every typed frontend API call (`apiClient.get<Model>(...)`, `post<Model>(...)`, ...) now maps to an
+explicit response DTO and `@ApiOkResponse`/`@ApiCreatedResponse` on the NestJS route. The field
+contract (`api-contract-fields.ts`) fails when a typed call's operation has no 2xx response
+schema, when that response schema is empty, or when frontend and schema fields disagree;
+`responseSchemasMissing` and `responseSchemasEmpty` are asserted at 0 in
+`api-contract.integration-spec.ts`, and negative cases are pinned in
+`api-contract-fields.spec.ts`. The checker stays field-level: no operation-level waiver or
+empty-object schema was added.
+
+Response DTOs live next to the controller (`<domain>/dto/<controller>-response.dto.ts`) and mirror
+the staff-console response model field-for-field, including nested objects and arrays;
+`required: false` / `nullable: true` mirror optional/nullable frontend fields. They are metadata
+only — there is no runtime serialization layer and controllers still return entities/service
+results. Server-internal columns the console does not consume (for example `passwordHash` and
+tenant internals) are not exposed, and these DTOs do not claim to enumerate every server-side
+column. DTO class names are domain-prefixed so Swagger's class-name-keyed schemas stay unique
+(§157).
+
+**Coverage before → after (2027-01-01):** 34 → 336 responses field-checked and 548 → 4194
+response fields; 203 → 481 non-empty component schemas; 305 → 0 typed frontend responses without
+a Swagger response schema. Requests are unchanged (634 fields across 137 requests), as are
+operations/calls (362 calls across 41 services against 424 Swagger operations). 0 exceptions were
+needed. Explicit limitation: three calls type their frontend generic as `void`
+(`PATCH /notifications/:id/read`, `POST /notifications/mark-all-read`,
+`DELETE /accounts/:id/roles/:accountRoleId`). Their routes now document the real JSON bodies
+(`Notification`, `{ success }`, `{ revoked }`) and the checker still requires a non-empty schema
+for them, but they contribute 0 field-checked responses because the frontend type exposes no
+fields; that is not a current mismatch, just an untestable-by-field-name surface. The check
+compares field names, not primitive types or optionality.
+
+When adding a new typed frontend call, add the response DTO and decorator in the same change; the
+contract check now rejects an undocumented response rather than merely counting it.
