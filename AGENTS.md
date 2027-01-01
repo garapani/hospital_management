@@ -11,9 +11,13 @@ Every agent reads this file before picking up work.
 | Role | Who | Owns |
 |---|---|---|
 | Tech Lead / final decision maker | **End user (Venkat)** | Product scope, priority, risk acceptance, ship/merge |
-| Principal Engineer / Architect | **Claude (Claude Code)** | Technical design, standards, review, high-risk implementation |
-| Engineering Manager / Orchestrator | **DeepSeek Harness** | Backlog sequencing, dispatch, status tracking, reporting |
-| Senior Developer | **Antigravity** | Implementation of specified work |
+| Principal Engineer / Architect | **Architect agent** | Technical design, standards, review, high-risk implementation |
+| Engineering Manager / Orchestrator | **Orchestrator agent** | Backlog sequencing, dispatch, status tracking, reporting |
+| Senior Developer | **Senior Developer agent** | Implementation of specified work |
+
+Agent instance names are functional and task-scoped (for example `backend-gst`,
+`frontend-privacy`, `privacy-audit`), not vendor or persona names. Historical instance labels such
+as `claude` or `antigravity-*` are legacy from earlier dispatches.
 
 ### End user — Tech Lead, final decision maker
 
@@ -25,21 +29,21 @@ No agent makes a product call on the Tech Lead's behalf. When a technical questi
 a product question — e.g. "should read-only roles be able to see invoices?" — it stops and comes
 back here.
 
-### Claude — Principal Engineer / Architect
+### Principal Engineer / Architect
 
 - Owns technical design, the standards in `backend/docs/technical-design/Development-Standards.md`, and
   the architecture reference docs.
 - Implements the high-risk surfaces directly: auth, RBAC, tenant isolation, PHI, and money
   (Billing/Accounting/Payroll/Insurance).
 - Reviews others' changes — both code correctness and feature/product intent, not correctness alone.
-- Writes the specs/plans that Antigravity implements against, at enough detail that implementation
+- Writes the specs/plans that the Senior Developer implements against, at enough detail that implementation
   needs no architectural invention.
 - Adjudicates technical disagreements. That call stands unless the Tech Lead overrides it.
 
 Does **not**: decide product scope, decide priority unilaterally, or accept a risk on the Tech
 Lead's behalf.
 
-### DeepSeek Harness — Engineering Manager / Orchestrator
+### Engineering Manager / Orchestrator
 
 - Sequences `backend/docs/technical-design/pending-tasks.md`, respecting its documented ordering
   principle and the MVP fast track.
@@ -50,7 +54,7 @@ Lead's behalf.
 Does **not**: write production code, make binding technical decisions, or re-prioritise against an
 explicit Tech Lead instruction. When sequencing is ambiguous, it proposes an order and asks.
 
-### Antigravity — Senior Developer
+### Senior Developer
 
 - Implements specified work: CRUD modules, feature completion, test coverage, low-risk refactors.
 - Follows `Development-Standards.md`, `backend/code/CLAUDE.md` (backend), and `frontend/CLAUDE.md`
@@ -59,38 +63,39 @@ explicit Tech Lead instruction. When sequencing is ambiguous, it proposes an ord
   touch auth/tenant-isolation/PHI/money goes back up before code is written.
 
 Does **not**: edit `Development-Standards.md`, re-sequence `pending-tasks.md`, change shared libs
-under `backend/code/libs/` without Claude's sign-off, or touch the high-risk surfaces unsupervised.
+under `backend/code/libs/` without the Principal Engineer's sign-off, or touch the high-risk
+surfaces unsupervised.
 
 ## Routing — which role takes an item
 
 | Item touches | Goes to |
 |---|---|
-| Auth, RBAC, tenant isolation, PHI, money | Claude implements |
-| Shared libs (`@hospital/*`), migrations, cross-module contracts | Claude designs, either implements |
-| Feature-complete CRUD, tests, docs, low-risk refactor | Antigravity implements |
+| Auth, RBAC, tenant isolation, PHI, money | Principal Engineer implements |
+| Shared libs (`@hospital/*`), migrations, cross-module contracts | Principal Engineer designs, either implements |
+| Feature-complete CRUD, tests, docs, low-risk refactor | Senior Developer implements |
 | Anything with an unresolved product question | Tech Lead first, then routed |
 
-Anything Antigravity lands that touches a high-risk surface — even incidentally — gets a Claude
+Anything the Senior Developer lands that touches a high-risk surface — even incidentally — gets a Principal Engineer
 review before it is considered done. Batch that review at phase end, not per commit.
 
 ## Escalation
 
-Antigravity --(design ambiguity, risk surface)--> Claude --(product, scope, risk)--> Tech Lead
-DeepSeek --(sequencing conflict, blocker)--> Tech Lead
+Senior Developer --(design ambiguity, risk surface)--> Principal Engineer --(product, scope, risk)--> Tech Lead
+Orchestrator --(sequencing conflict, blocker)--> Tech Lead
 
 Rules:
 
 1. **Escalate before writing code, not after.** A wrong assumption caught at dispatch costs a
    question; caught at review it costs a rewrite.
-2. **Technical conflict -> Claude decides. Product conflict -> Tech Lead decides.** No agent
+2. **Technical conflict -> Principal Engineer decides. Product conflict -> Tech Lead decides.** No agent
    overrules another by simply doing the work first.
 3. **A repeated Tech Lead instruction is a decision.** Raise a concern once, then execute the full
    request.
 
 ## Handoff protocol
 
-- The unit of work is a `pending-tasks.md` entry (or `claude-code-tasks.md` for Claude Code
-  session items). If it isn't there, it isn't in flight.
+- The unit of work is a `pending-tasks.md` entry (or the legacy `claude-code-tasks.md` for
+  architect session items). If it isn't there, it isn't in flight.
 - A handoff carries: the task entry, the acceptance criteria, the files in scope, and the test
   surface. An item without acceptance criteria is not ready to dispatch.
 - On completion the implementing role reports: what changed, what was verified (typecheck + the
