@@ -1,13 +1,13 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { FractionService } from './fraction.service.js';
 import { FractionEntry } from './entities/fraction.entity.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
 import { InvoicesService } from '../billing/invoices.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 import { AccountingService } from '../accounting/accounting.service.js';
 import { JournalNumberGeneratorService } from '../accounting/journal-number-generator.service.js';
-import { PdfService } from '@hospital/pdf';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
@@ -17,20 +17,30 @@ import {
 describe('FractionService (integration)', () => {
   let ctx: TenantTestContext;
   let fractionService: FractionService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
   let invoicesService: InvoicesService;
 
   const STAFF_ID = '00000000-0000-4000-8000-0000000000e1';
   const AUTHENTICATED_ACCOUNT = '00000000-0000-4000-8000-0000000000aa';
 
   beforeAll(async () => {
-    ctx = await setupTenantTestContext({ namePrefix: 'fraction', seedRbac: true });
-    fractionService = new FractionService(ctx.tenantConnection, ctx.tenantContext);
-    patientsService = new PatientsService(ctx.tenantConnection, new PatientNumberGeneratorService(ctx.tenantConnection), new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext), new PdfService());
+    ctx = await setupTenantTestContext({
+      namePrefix: 'fraction',
+      seedRbac: true,
+    });
+    fractionService = new FractionService(
+      ctx.tenantConnection,
+      ctx.tenantContext,
+    );
+    patientsService = ctx.patientsService;
     invoicesService = new InvoicesService(
       ctx.tenantConnection,
       ctx.tenantContext,
-      new AccountingService(ctx.tenantConnection, new JournalNumberGeneratorService(ctx.tenantConnection), ctx.tenantContext),
+      new AccountingService(
+        ctx.tenantConnection,
+        new JournalNumberGeneratorService(ctx.tenantConnection),
+        ctx.tenantContext,
+      ),
     );
   });
 
@@ -38,7 +48,11 @@ describe('FractionService (integration)', () => {
 
   function withActor<T>(work: () => Promise<T>): Promise<T> {
     return ctx.tenantContext.run(
-      { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'fraction-test' },
+      {
+        tenantId: ctx.tenantId,
+        accountId: AUTHENTICATED_ACCOUNT,
+        correlationId: 'fraction-test',
+      },
       work,
     );
   }
@@ -91,10 +105,17 @@ describe('FractionService (integration)', () => {
     expect(rule.isActive).toBe(true);
 
     await expect(
-      ctx.inTenant(() => fractionService.createRule({ doctorId: doctor.id, fractionPercent: 0 })),
+      ctx.inTenant(() =>
+        fractionService.createRule({ doctorId: doctor.id, fractionPercent: 0 }),
+      ),
     ).rejects.toThrow(BadRequestException);
     await expect(
-      ctx.inTenant(() => fractionService.createRule({ doctorId: doctor.id, fractionPercent: 101 })),
+      ctx.inTenant(() =>
+        fractionService.createRule({
+          doctorId: doctor.id,
+          fractionPercent: 101,
+        }),
+      ),
     ).rejects.toThrow(BadRequestException);
     await expect(
       ctx.inTenant(() =>
@@ -112,13 +133,17 @@ describe('FractionService (integration)', () => {
       fractionService.createRule({ doctorId: doctor.id, fractionPercent: 20 }),
     );
     await ctx.inTenant(() => fractionService.deactivateRule(rule.id));
-    await expect(ctx.inTenant(() => fractionService.deactivateRule(rule.id))).rejects.toThrow(
-      ConflictException,
+    await expect(
+      ctx.inTenant(() => fractionService.deactivateRule(rule.id)),
+    ).rejects.toThrow(ConflictException);
+    const reactivated = await ctx.inTenant(() =>
+      fractionService.reactivateRule(rule.id),
     );
-    const reactivated = await ctx.inTenant(() => fractionService.reactivateRule(rule.id));
     expect(reactivated.isActive).toBe(true);
     await expect(
-      ctx.inTenant(() => fractionService.deactivateRule('00000000-0000-0000-0000-000000000000')),
+      ctx.inTenant(() =>
+        fractionService.deactivateRule('00000000-0000-0000-0000-000000000000'),
+      ),
     ).rejects.toThrow(NotFoundException);
   });
 
@@ -168,7 +193,9 @@ describe('FractionService (integration)', () => {
     const doctor = await makeDoctor();
     const patient = await makePatient();
     const invoice = await makeInvoice(patient.id, 500);
-    await ctx.inTenant(() => fractionService.createRule({ doctorId: doctor.id, fractionPercent: 10 }));
+    await ctx.inTenant(() =>
+      fractionService.createRule({ doctorId: doctor.id, fractionPercent: 10 }),
+    );
 
     // A caller (or a stale client) attempting the old, now-removed field — must be ignored.
     const maliciousInput = {
@@ -178,7 +205,9 @@ describe('FractionService (integration)', () => {
       baseAmount: 1000000,
     } as unknown as Parameters<typeof fractionService.recordEntry>[0];
 
-    const entry = await ctx.inTenant(() => fractionService.recordEntry(maliciousInput));
+    const entry = await ctx.inTenant(() =>
+      fractionService.recordEntry(maliciousInput),
+    );
     expect(entry.baseAmount).toBe(500);
     expect(entry.shareAmount).toBe(50); // 500 * 10%, not 1000000 * 10%
   });
@@ -286,24 +315,43 @@ describe('FractionService (integration)', () => {
     const doctor = await makeDoctor();
     const patient = await makePatient();
     const invoice = await makeInvoice(patient.id);
-    await ctx.inTenant(() => fractionService.createRule({ doctorId: doctor.id, fractionPercent: 10 }));
+    await ctx.inTenant(() =>
+      fractionService.createRule({ doctorId: doctor.id, fractionPercent: 10 }),
+    );
 
     await ctx.inTenant(() =>
-      fractionService.recordEntry({ invoiceId: invoice.id, doctorId: doctor.id, recordedBy: STAFF_ID }),
+      fractionService.recordEntry({
+        invoiceId: invoice.id,
+        doctorId: doctor.id,
+        recordedBy: STAFF_ID,
+      }),
     );
 
     await expect(
       ctx.inTenant(() =>
-        fractionService.recordEntry({ invoiceId: invoice.id, doctorId: doctor.id, recordedBy: STAFF_ID }),
+        fractionService.recordEntry({
+          invoiceId: invoice.id,
+          doctorId: doctor.id,
+          recordedBy: STAFF_ID,
+        }),
       ),
     ).rejects.toThrow(ConflictException);
 
     // Different doctor, same invoice — not a duplicate, must still succeed.
     const otherDoctor = await makeDoctor();
-    await ctx.inTenant(() => fractionService.createRule({ doctorId: otherDoctor.id, fractionPercent: 5 }));
+    await ctx.inTenant(() =>
+      fractionService.createRule({
+        doctorId: otherDoctor.id,
+        fractionPercent: 5,
+      }),
+    );
     await expect(
       ctx.inTenant(() =>
-        fractionService.recordEntry({ invoiceId: invoice.id, doctorId: otherDoctor.id, recordedBy: STAFF_ID }),
+        fractionService.recordEntry({
+          invoiceId: invoice.id,
+          doctorId: otherDoctor.id,
+          recordedBy: STAFF_ID,
+        }),
       ),
     ).resolves.toBeDefined();
   });
@@ -349,7 +397,12 @@ describe('FractionService (integration)', () => {
 
     // A second active default (null-department) rule is ambiguous by definition — rejected.
     await expect(
-      ctx.inTenant(() => fractionService.createRule({ doctorId: doctor.id, fractionPercent: 20 })),
+      ctx.inTenant(() =>
+        fractionService.createRule({
+          doctorId: doctor.id,
+          fractionPercent: 20,
+        }),
+      ),
     ).rejects.toThrow(ConflictException);
 
     // Department-specific rules coexist with the default.
@@ -388,12 +441,20 @@ describe('FractionService (integration)', () => {
     const doctor = await makeDoctor();
     const patient = await makePatient();
     const invoice = await makeInvoice(patient.id);
-    await ctx.inTenant(() => fractionService.createRule({ doctorId: doctor.id, fractionPercent: 10 }));
+    await ctx.inTenant(() =>
+      fractionService.createRule({ doctorId: doctor.id, fractionPercent: 10 }),
+    );
     const entry = await ctx.inTenant(() =>
-      fractionService.recordEntry({ invoiceId: invoice.id, doctorId: doctor.id, recordedBy: STAFF_ID }),
+      fractionService.recordEntry({
+        invoiceId: invoice.id,
+        doctorId: doctor.id,
+        recordedBy: STAFF_ID,
+      }),
     );
 
-    const reversed = await ctx.inTenant(() => fractionService.reverseEntry(entry.id, STAFF_ID));
+    const reversed = await ctx.inTenant(() =>
+      fractionService.reverseEntry(entry.id, STAFF_ID),
+    );
     expect(reversed.reversedAt).not.toBeNull();
     expect(reversed.reversedBy).toBe(STAFF_ID);
 
@@ -401,7 +462,9 @@ describe('FractionService (integration)', () => {
       ctx.inTenant(() => fractionService.reverseEntry(entry.id, STAFF_ID)),
     ).rejects.toThrow(ConflictException);
     await expect(
-      ctx.inTenant(() => fractionService.reverseEntry('00000000-0000-0000-0000-000000000000')),
+      ctx.inTenant(() =>
+        fractionService.reverseEntry('00000000-0000-0000-0000-000000000000'),
+      ),
     ).rejects.toThrow(NotFoundException);
   });
 
@@ -410,13 +473,25 @@ describe('FractionService (integration)', () => {
     const doctorB = await makeDoctor();
     const patient = await makePatient();
     const invoice = await makeInvoice(patient.id);
-    await ctx.inTenant(() => fractionService.createRule({ doctorId: doctorA.id, fractionPercent: 10 }));
-    await ctx.inTenant(() => fractionService.createRule({ doctorId: doctorB.id, fractionPercent: 5 }));
     await ctx.inTenant(() =>
-      fractionService.recordEntry({ invoiceId: invoice.id, doctorId: doctorA.id, recordedBy: STAFF_ID }),
+      fractionService.createRule({ doctorId: doctorA.id, fractionPercent: 10 }),
     );
     await ctx.inTenant(() =>
-      fractionService.recordEntry({ invoiceId: invoice.id, doctorId: doctorB.id, recordedBy: STAFF_ID }),
+      fractionService.createRule({ doctorId: doctorB.id, fractionPercent: 5 }),
+    );
+    await ctx.inTenant(() =>
+      fractionService.recordEntry({
+        invoiceId: invoice.id,
+        doctorId: doctorA.id,
+        recordedBy: STAFF_ID,
+      }),
+    );
+    await ctx.inTenant(() =>
+      fractionService.recordEntry({
+        invoiceId: invoice.id,
+        doctorId: doctorB.id,
+        recordedBy: STAFF_ID,
+      }),
     );
 
     await ctx.inTenant(() =>
@@ -425,7 +500,9 @@ describe('FractionService (integration)', () => {
       ),
     );
 
-    const entries = await ctx.inTenant(() => fractionService.listEntries({ invoiceId: invoice.id }));
+    const entries = await ctx.inTenant(() =>
+      fractionService.listEntries({ invoiceId: invoice.id }),
+    );
     expect(entries.data).toHaveLength(2);
     expect(entries.data.every((e) => e.reversedAt !== null)).toBe(true);
 
@@ -435,7 +512,9 @@ describe('FractionService (integration)', () => {
         fractionService.reverseEntriesForInvoice(manager, invoice.id),
       ),
     );
-    const again = await ctx.inTenant(() => fractionService.listEntries({ invoiceId: invoice.id }));
+    const again = await ctx.inTenant(() =>
+      fractionService.listEntries({ invoiceId: invoice.id }),
+    );
     expect(again.data.every((e) => e.reversedAt !== null)).toBe(true);
   });
 
@@ -444,8 +523,12 @@ describe('FractionService (integration)', () => {
     const doctorB = await makeDoctor();
     const patient = await makePatient();
     const invoice = await makeInvoice(patient.id);
-    await ctx.inTenant(() => fractionService.createRule({ doctorId: doctorA.id, fractionPercent: 15 }));
-    await ctx.inTenant(() => fractionService.createRule({ doctorId: doctorB.id, fractionPercent: 10 }));
+    await ctx.inTenant(() =>
+      fractionService.createRule({ doctorId: doctorA.id, fractionPercent: 15 }),
+    );
+    await ctx.inTenant(() =>
+      fractionService.createRule({ doctorId: doctorB.id, fractionPercent: 10 }),
+    );
 
     const entryA = await ctx.inTenant(() =>
       fractionService.recordEntry({
@@ -462,18 +545,26 @@ describe('FractionService (integration)', () => {
       }),
     );
 
-    const byInvoice = await ctx.inTenant(() => fractionService.listEntries({ invoiceId: invoice.id }));
+    const byInvoice = await ctx.inTenant(() =>
+      fractionService.listEntries({ invoiceId: invoice.id }),
+    );
     expect(byInvoice.data).toHaveLength(2);
     expect(byInvoice.meta.total).toBe(2);
 
-    const byDoctor = await ctx.inTenant(() => fractionService.listEntries({ doctorId: doctorA.id }));
+    const byDoctor = await ctx.inTenant(() =>
+      fractionService.listEntries({ doctorId: doctorA.id }),
+    );
     expect(byDoctor.data).toHaveLength(1);
     expect(byDoctor.data[0].id).toBe(entryA.id);
 
-    const fetched = await ctx.inTenant(() => fractionService.getEntry(entryA.id));
+    const fetched = await ctx.inTenant(() =>
+      fractionService.getEntry(entryA.id),
+    );
     expect(fetched.shareAmount).toBe(225); // invoice totalAmount 1500 * 15%
     await expect(
-      ctx.inTenant(() => fractionService.getEntry('00000000-0000-0000-0000-000000000000')),
+      ctx.inTenant(() =>
+        fractionService.getEntry('00000000-0000-0000-0000-000000000000'),
+      ),
     ).rejects.toThrow(NotFoundException);
   });
 
@@ -513,7 +604,12 @@ describe('FractionService (integration)', () => {
     const tenantB = await ctx.createTenant();
     await expect(
       tenantB.inTenant(() => fractionService.listRules({})),
-    ).resolves.toEqual(expect.objectContaining({ data: [], meta: expect.objectContaining({ total: 0 }) }));
+    ).resolves.toEqual(
+      expect.objectContaining({
+        data: [],
+        meta: expect.objectContaining({ total: 0 }),
+      }),
+    );
     await expect(
       tenantB.inTenant(() => fractionService.getEntry(entry.id)),
     ).rejects.toThrow(NotFoundException);

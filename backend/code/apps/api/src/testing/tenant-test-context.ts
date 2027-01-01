@@ -1,9 +1,12 @@
 import { DataSource } from 'typeorm';
 import { TenantContextService } from '@hospital/tenant-context';
+import { PdfService } from '@hospital/pdf';
 import { createDataSource } from '../database/data-source.js';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
 import { TenantProvisioningService } from '../database/tenant-provisioning.service.js';
 import { AccountsService } from '../accounts/accounts.service.js';
+import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
+import { PatientsService } from '../patients/patients.service.js';
 import { seedRbacCatalog } from '../rbac/seed-rbac-catalog.js';
 import { seedPackagesCatalog } from '../packages/seed-packages-catalog.js';
 
@@ -12,6 +15,7 @@ export interface TenantTestContext {
   tenantContext: TenantContextService;
   tenantConnection: TenantConnectionService;
   accountsService: AccountsService;
+  patientsService: PatientsService;
   tenantId: string;
   inTenant<T>(work: () => Promise<T>): Promise<T>;
   createTenant(): Promise<TenantTestContext>;
@@ -49,6 +53,7 @@ function buildContext(
   tenantConnection: TenantConnectionService,
   tenantProvisioning: TenantProvisioningService,
   accountsService: AccountsService,
+  patientsService: PatientsService,
   namePrefix: string,
   sequence: { next: number },
 ): TenantTestContext {
@@ -59,6 +64,7 @@ function buildContext(
     tenantContext,
     tenantConnection,
     accountsService,
+    patientsService,
     tenantId,
     inTenant<T>(work: () => Promise<T>): Promise<T> {
       return tenantContext.run({ tenantId, correlationId: 'test' }, work);
@@ -71,6 +77,7 @@ function buildContext(
         tenantConnection,
         tenantProvisioning,
         accountsService,
+        patientsService,
         namePrefix,
         sequence,
       );
@@ -84,7 +91,9 @@ export async function setupTenantTestContext(
   options: TenantTestContextOptions,
 ): Promise<TenantTestContext> {
   if (!/^[a-z0-9_]+$/.test(options.namePrefix)) {
-    throw new Error(`namePrefix must match /^[a-z0-9_]+$/ (got: ${options.namePrefix})`);
+    throw new Error(
+      `namePrefix must match /^[a-z0-9_]+$/ (got: ${options.namePrefix})`,
+    );
   }
 
   const dataSource = createDataSource();
@@ -101,9 +110,22 @@ export async function setupTenantTestContext(
   await seedPackagesCatalog(dataSource);
 
   const tenantContext = new TenantContextService();
-  const tenantConnection = new TenantConnectionService(dataSource, tenantContext);
+  const tenantConnection = new TenantConnectionService(
+    dataSource,
+    tenantContext,
+  );
   const tenantProvisioning = new TenantProvisioningService(dataSource);
-  const accountsService = new AccountsService(tenantConnection, dataSource, tenantContext);
+  const accountsService = new AccountsService(
+    tenantConnection,
+    dataSource,
+    tenantContext,
+  );
+  const patientsService = new PatientsService(
+    tenantConnection,
+    new PatientNumberGeneratorService(tenantConnection),
+    accountsService,
+    new PdfService(),
+  );
   const sequence = { next: 1 };
 
   const ctx = buildContext(
@@ -112,6 +134,7 @@ export async function setupTenantTestContext(
     tenantConnection,
     tenantProvisioning,
     accountsService,
+    patientsService,
     options.namePrefix,
     sequence,
   );
@@ -120,11 +143,15 @@ export async function setupTenantTestContext(
   return ctx;
 }
 
-export async function teardownTenantTestContext(ctx?: TenantTestContext): Promise<void> {
+export async function teardownTenantTestContext(
+  ctx?: TenantTestContext,
+): Promise<void> {
   if (ctx?.dataSource?.isInitialized) {
     const tenantIds = tenantRegistry.get(ctx.dataSource) ?? [ctx.tenantId];
     for (const tenantId of tenantIds) {
-      await ctx.dataSource.query(`DROP SCHEMA IF EXISTS "tenant_${tenantId}" CASCADE`);
+      await ctx.dataSource.query(
+        `DROP SCHEMA IF EXISTS "tenant_${tenantId}" CASCADE`,
+      );
       await ctx.dataSource.query(`DROP ROLE IF EXISTS "tenant_${tenantId}"`);
     }
     tenantRegistry.delete(ctx.dataSource);

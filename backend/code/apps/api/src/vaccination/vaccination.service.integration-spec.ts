@@ -1,9 +1,9 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { VaccinationService } from './vaccination.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
-import { PdfService } from '@hospital/pdf';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
@@ -13,27 +13,29 @@ import {
 describe('VaccinationService (integration)', () => {
   let ctx: TenantTestContext;
   let vaccinationService: VaccinationService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
 
   const STAFF_ID = '00000000-0000-4000-8000-0000000000e1';
   const AUTHENTICATED_ACCOUNT = '00000000-0000-4000-8000-0000000000aa';
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'vaccination' });
-    vaccinationService = new VaccinationService(ctx.tenantConnection, ctx.tenantContext);
-    patientsService = new PatientsService(
+    vaccinationService = new VaccinationService(
       ctx.tenantConnection,
-      new PatientNumberGeneratorService(ctx.tenantConnection),
-      new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext),
-      new PdfService(),
+      ctx.tenantContext,
     );
+    patientsService = ctx.patientsService;
   });
 
   afterAll(() => teardownTenantTestContext(ctx));
 
   function withActor<T>(work: () => Promise<T>): Promise<T> {
     return ctx.tenantContext.run(
-      { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'vaccination-test' },
+      {
+        tenantId: ctx.tenantId,
+        accountId: AUTHENTICATED_ACCOUNT,
+        correlationId: 'vaccination-test',
+      },
       work,
     );
   }
@@ -52,7 +54,10 @@ describe('VaccinationService (integration)', () => {
     );
   }
 
-  async function makeRecord(patientId: string, overrides: Record<string, unknown> = {}) {
+  async function makeRecord(
+    patientId: string,
+    overrides: Record<string, unknown> = {},
+  ) {
     seq += 1;
     return ctx.inTenant(() =>
       vaccinationService.record({
@@ -87,18 +92,32 @@ describe('VaccinationService (integration)', () => {
 
     await expect(
       ctx.inTenant(() =>
-        vaccinationService.record({ patientId: patient.id, vaccine: '   ', administeredDate: '2025-03-10' }),
+        vaccinationService.record({
+          patientId: patient.id,
+          vaccine: '   ',
+          administeredDate: '2025-03-10',
+        }),
       ),
     ).rejects.toThrow(BadRequestException);
 
     await expect(
       ctx.inTenant(() =>
-        vaccinationService.record({ patientId: patient.id, vaccine: 'Polio', doseNumber: 0, administeredDate: '2025-03-10' }),
+        vaccinationService.record({
+          patientId: patient.id,
+          vaccine: 'Polio',
+          doseNumber: 0,
+          administeredDate: '2025-03-10',
+        }),
       ),
     ).rejects.toThrow(BadRequestException);
     await expect(
       ctx.inTenant(() =>
-        vaccinationService.record({ patientId: patient.id, vaccine: 'Polio', doseNumber: -2, administeredDate: '2025-03-10' }),
+        vaccinationService.record({
+          patientId: patient.id,
+          vaccine: 'Polio',
+          doseNumber: -2,
+          administeredDate: '2025-03-10',
+        }),
       ),
     ).rejects.toThrow(BadRequestException);
 
@@ -113,7 +132,11 @@ describe('VaccinationService (integration)', () => {
     ).rejects.toThrow(BadRequestException);
     await expect(
       ctx.inTenant(() =>
-        vaccinationService.record({ patientId: patient.id, vaccine: 'Polio', administeredDate: 'not-a-date' }),
+        vaccinationService.record({
+          patientId: patient.id,
+          vaccine: 'Polio',
+          administeredDate: 'not-a-date',
+        }),
       ),
     ).rejects.toThrow(BadRequestException);
 
@@ -128,7 +151,9 @@ describe('VaccinationService (integration)', () => {
     ).rejects.toThrow(NotFoundException);
 
     await expect(
-      ctx.inTenant(() => vaccinationService.getRecord('00000000-0000-0000-0000-000000000000')),
+      ctx.inTenant(() =>
+        vaccinationService.getRecord('00000000-0000-0000-0000-000000000000'),
+      ),
     ).rejects.toThrow(NotFoundException);
   });
 
@@ -171,7 +196,9 @@ describe('VaccinationService (integration)', () => {
 
   it('rejects a future administeredDate', async () => {
     const patient = await makePatient();
-    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
 
     await expect(
       ctx.inTenant(() =>
@@ -199,7 +226,9 @@ describe('VaccinationService (integration)', () => {
     // The authenticated principal wins over any caller-supplied value.
     expect(record.administeredBy).toBe(AUTHENTICATED_ACCOUNT);
 
-    const fetched = await ctx.inTenant(() => vaccinationService.getRecord(record.id));
+    const fetched = await ctx.inTenant(() =>
+      vaccinationService.getRecord(record.id),
+    );
     expect(fetched.administeredBy).toBe(AUTHENTICATED_ACCOUNT);
   });
 
@@ -231,23 +260,34 @@ describe('VaccinationService (integration)', () => {
       vaccinationService.listRecords({ patientId: patientA.id }),
     );
     expect(byPatient.meta.total).toBe(3);
-    expect(byPatient.data.map((r) => r.id)).toEqual([newer.id, otherVaccine.id, older.id]);
+    expect(byPatient.data.map((r) => r.id)).toEqual([
+      newer.id,
+      otherVaccine.id,
+      older.id,
+    ]);
 
     // Filter by patient + vaccine.
     const mmr = await ctx.inTenant(() =>
-      vaccinationService.listRecords({ patientId: patientA.id, vaccine: 'MMR' }),
+      vaccinationService.listRecords({
+        patientId: patientA.id,
+        vaccine: 'MMR',
+      }),
     );
     expect(mmr.meta.total).toBe(2);
     expect(mmr.data.map((r) => r.id)).toEqual([newer.id, older.id]);
     expect(mmr.data[0].doseNumber).toBe(2);
 
     // Filter by vaccine alone spans patients.
-    const allMmr = await ctx.inTenant(() => vaccinationService.listRecords({ vaccine: 'MMR' }));
+    const allMmr = await ctx.inTenant(() =>
+      vaccinationService.listRecords({ vaccine: 'MMR' }),
+    );
     expect(allMmr.meta.total).toBe(3);
     expect(allMmr.data.map((r) => r.id)).toContain(otherPatient.id);
 
     // Pagination shape: limit respected, totalPages derived from the tenant-wide total.
-    const page = await ctx.inTenant(() => vaccinationService.listRecords({ page: 1, limit: 2 }));
+    const page = await ctx.inTenant(() =>
+      vaccinationService.listRecords({ page: 1, limit: 2 }),
+    );
     expect(page.data).toHaveLength(2);
     expect(page.meta.page).toBe(1);
     expect(page.meta.limit).toBe(2);
@@ -260,10 +300,12 @@ describe('VaccinationService (integration)', () => {
     const patient = await makePatient();
     const record = await makeRecord(patient.id, { vaccine: 'Isolation Only' });
 
-    await expect(tenantB.inTenant(() => vaccinationService.getRecord(record.id))).rejects.toThrow(
-      NotFoundException,
+    await expect(
+      tenantB.inTenant(() => vaccinationService.getRecord(record.id)),
+    ).rejects.toThrow(NotFoundException);
+    const list = await tenantB.inTenant(() =>
+      vaccinationService.listRecords({}),
     );
-    const list = await tenantB.inTenant(() => vaccinationService.listRecords({}));
     expect(list.data.map((r) => r.id)).not.toContain(record.id);
   });
 });

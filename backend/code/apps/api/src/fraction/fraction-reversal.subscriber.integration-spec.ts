@@ -8,10 +8,8 @@ import {
 } from '../testing/tenant-test-context.js';
 import { TenantConnectionService } from '../database/tenant-connection.service.js';
 import { TenantContextService } from '@hospital/tenant-context';
-import { PatientsService } from '../patients/patients.service.js';
 import { InvoicesService } from '../billing/invoices.service.js';
 import { FractionService } from './fraction.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 import { FractionEntry } from './entities/fraction.entity.js';
 
 /**
@@ -25,10 +23,8 @@ describe('FractionReversalSubscriber (integration)', () => {
   let ctx: TenantTestContext;
   let tenantConnection: TenantConnectionService;
   let tenantContextService: TenantContextService;
-  let patientsService: PatientsService;
   let invoicesService: InvoicesService;
   let fractionService: FractionService;
-  let accountsService: AccountsService;
 
   const STAFF_ID = '00000000-0000-4000-8000-0000000000e1';
 
@@ -40,14 +36,15 @@ describe('FractionReversalSubscriber (integration)', () => {
     app = moduleFixture.createNestApplication();
     await app.init();
 
-    ctx = await setupTenantTestContext({ namePrefix: 'fraction_sub' });
+    ctx = await setupTenantTestContext({
+      namePrefix: 'fraction_sub',
+      seedRbac: true,
+    });
 
     tenantConnection = moduleFixture.get(TenantConnectionService);
     tenantContextService = moduleFixture.get(TenantContextService);
-    patientsService = moduleFixture.get(PatientsService);
     invoicesService = moduleFixture.get(InvoicesService);
     fractionService = moduleFixture.get(FractionService);
-    accountsService = moduleFixture.get(AccountsService);
   });
 
   afterAll(async () => {
@@ -60,7 +57,10 @@ describe('FractionReversalSubscriber (integration)', () => {
   // @Global()). ctx.inTenant() runs on ctx's own separate TenantContextService — a different
   // AsyncLocalStorage entirely.
   function inTenant<T>(work: () => Promise<T>): Promise<T> {
-    return tenantContextService.run({ tenantId: ctx.tenantId, correlationId: 'test' }, work);
+    return tenantContextService.run(
+      { tenantId: ctx.tenantId, correlationId: 'test' },
+      work,
+    );
   }
 
   async function entriesFor(invoiceId: string): Promise<FractionEntry[]> {
@@ -73,8 +73,8 @@ describe('FractionReversalSubscriber (integration)', () => {
 
   async function makeDoctor(): Promise<string> {
     seq += 1;
-    const account = await inTenant(() =>
-      accountsService.createStaffAccount({
+    const account = await ctx.inTenant(() =>
+      ctx.accountsService.createStaffAccount({
         username: `fraction_sub_dr${seq}`,
         email: `fraction_sub_dr${seq}@example.com`,
         displayName: `Fraction Sub Dr ${seq}`,
@@ -87,8 +87,8 @@ describe('FractionReversalSubscriber (integration)', () => {
 
   async function makePatient(): Promise<string> {
     seq += 1;
-    const patient = await inTenant(() =>
-      patientsService.create({
+    const patient = await ctx.inTenant(() =>
+      ctx.patientsService.create({
         firstName: 'FractionSub',
         lastName: `Patient${seq}`,
         dateOfBirth: '1985-05-05',
@@ -99,13 +99,20 @@ describe('FractionReversalSubscriber (integration)', () => {
     return patient.id;
   }
 
-  async function makeEntry(invoiceId: string, doctorId: string): Promise<FractionEntry> {
+  async function makeEntry(
+    invoiceId: string,
+    doctorId: string,
+  ): Promise<FractionEntry> {
     return inTenant(() =>
-      fractionService.recordEntry({ invoiceId, doctorId, recordedBy: STAFF_ID }),
+      fractionService.recordEntry({
+        invoiceId,
+        doctorId,
+        recordedBy: STAFF_ID,
+      }),
     );
   }
 
-  it('reverses the invoice\'s fraction entries when the invoice is cancelled', async () => {
+  it("reverses the invoice's fraction entries when the invoice is cancelled", async () => {
     await inTenant(async () => {
       const doctorId = await makeDoctor();
       const patientId = await makePatient();
@@ -125,7 +132,7 @@ describe('FractionReversalSubscriber (integration)', () => {
     });
   });
 
-  it('reverses the invoice\'s fraction entries when a return is created against it', async () => {
+  it("reverses the invoice's fraction entries when a return is created against it", async () => {
     await inTenant(async () => {
       const doctorId = await makeDoctor();
       const patientId = await makePatient();

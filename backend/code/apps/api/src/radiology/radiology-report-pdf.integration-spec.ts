@@ -2,7 +2,10 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AuthContextMiddleware } from '@hospital/auth-guards';
-import { TenantContextMiddleware, TenantContextService } from '@hospital/tenant-context';
+import {
+  TenantContextMiddleware,
+  TenantContextService,
+} from '@hospital/tenant-context';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { PdfService } from '@hospital/pdf';
@@ -13,8 +16,6 @@ import { RadiologyWorkflowService } from './radiology-workflow.service.js';
 import { RadiologyCatalogService } from './radiology-catalog.service.js';
 import { RadiologyRequisitionNumberGeneratorService } from './radiology-requisition-number-generator.service.js';
 import { OrdersService } from '../orders/orders.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
@@ -22,7 +23,6 @@ import {
 } from '../testing/tenant-test-context.js';
 import { signTestToken } from '../testing/test-jwt.js';
 import { resolveJwtSecret } from '../auth/jwt-secret.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 
 describe('Radiology report PDF export (integration)', () => {
   let app: INestApplication;
@@ -32,7 +32,7 @@ describe('Radiology report PDF export (integration)', () => {
   let catalogService: RadiologyCatalogService;
   let workflowService: RadiologyWorkflowService;
   let ordersService: OrdersService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'radiology_report_pdf' });
@@ -43,7 +43,9 @@ describe('Radiology report PDF export (integration)', () => {
       permissions: ['radiology.read'],
     });
 
-    const moduleRef = await Test.createTestingModule({ imports: [DatabaseModule, RadiologyModule] })
+    const moduleRef = await Test.createTestingModule({
+      imports: [DatabaseModule, RadiologyModule],
+    })
       .overrideProvider(DataSource)
       .useValue(ctx.dataSource)
       .compile();
@@ -53,8 +55,16 @@ describe('Radiology report PDF export (integration)', () => {
 
     app = moduleRef.createNestApplication();
     app.setGlobalPrefix('api');
-    app.use(new AuthContextMiddleware(jwtService).use.bind(new AuthContextMiddleware(jwtService)));
-    app.use(new TenantContextMiddleware(tenantContext).use.bind(new TenantContextMiddleware(tenantContext)));
+    app.use(
+      new AuthContextMiddleware(jwtService).use.bind(
+        new AuthContextMiddleware(jwtService),
+      ),
+    );
+    app.use(
+      new TenantContextMiddleware(tenantContext).use.bind(
+        new TenantContextMiddleware(tenantContext),
+      ),
+    );
     await app.init();
 
     catalogService = new RadiologyCatalogService(ctx.tenantConnection);
@@ -68,12 +78,7 @@ describe('Radiology report PDF export (integration)', () => {
       new PdfService(),
       new ObjectStorageService(),
     );
-    patientsService = new PatientsService(
-      ctx.tenantConnection,
-      new PatientNumberGeneratorService(ctx.tenantConnection),
-      new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext),
-      new PdfService(),
-    );
+    patientsService = ctx.patientsService;
   });
 
   afterAll(async () => {
@@ -88,7 +93,10 @@ describe('Radiology report PDF export (integration)', () => {
   const DOCTOR_ID = '00000000-0000-4000-8000-0000000000e4';
 
   /** Walks a radiology requisition through scanned → report entered → (optionally) verify. */
-  async function setupRequisition(phone: string, { verify }: { verify: boolean }) {
+  async function setupRequisition(
+    phone: string,
+    { verify }: { verify: boolean },
+  ) {
     return ctx.inTenant(async () => {
       const patient = await patientsService.create({
         firstName: 'PDF',
@@ -100,7 +108,12 @@ describe('Radiology report PDF export (integration)', () => {
       const order = await ordersService.create({
         patientId: patient.id,
         orderedBy: DOCTOR_ID,
-        items: [{ itemType: 'Radiology', itemDescription: 'Chest X-Ray (PDF export)' }],
+        items: [
+          {
+            itemType: 'Radiology',
+            itemDescription: 'Chest X-Ray (PDF export)',
+          },
+        ],
       });
       const type = await catalogService.createType({ name: 'X-Ray' });
       const item = await catalogService.createItem({
@@ -152,7 +165,9 @@ describe('Radiology report PDF export (integration)', () => {
       .set('Authorization', `Bearer ${radiologyToken}`);
 
     expect(response.status).toBe(409);
-    expect(response.body.message).toMatch(/Report is only available for Verified requisitions/);
+    expect(response.body.message).toMatch(
+      /Report is only available for Verified requisitions/,
+    );
   });
 
   it('exports a requisition label as application/pdf, available even before the scan happens', async () => {
@@ -167,7 +182,12 @@ describe('Radiology report PDF export (integration)', () => {
       const order = await ordersService.create({
         patientId: patient.id,
         orderedBy: DOCTOR_ID,
-        items: [{ itemType: 'Radiology', itemDescription: 'Chest X-Ray (label export)' }],
+        items: [
+          {
+            itemType: 'Radiology',
+            itemDescription: 'Chest X-Ray (label export)',
+          },
+        ],
       });
       const type = await catalogService.createType({ name: 'X-Ray Label' });
       const item = await catalogService.createItem({
@@ -176,11 +196,16 @@ describe('Radiology report PDF export (integration)', () => {
         procedureCode: 'XR-CHEST-LABEL',
         price: 500,
       });
-      return workflowService.createRequisition({ orderItemId: order.items[0].id, imagingItemId: item.id });
+      return workflowService.createRequisition({
+        orderItemId: order.items[0].id,
+        imagingItemId: item.id,
+      });
     });
 
     const response = await request(app.getHttpServer())
-      .get(`/api/radiology/requisitions/${requisition.id}/requisition-label.pdf`)
+      .get(
+        `/api/radiology/requisitions/${requisition.id}/requisition-label.pdf`,
+      )
       .set('Authorization', `Bearer ${radiologyToken}`);
 
     expect(response.status).toBe(200);

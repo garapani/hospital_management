@@ -5,9 +5,6 @@ import { RadiologyWorkflowService } from './radiology-workflow.service.js';
 import { RadiologyCatalogService } from './radiology-catalog.service.js';
 import { RadiologyRequisitionNumberGeneratorService } from './radiology-requisition-number-generator.service.js';
 import { OrdersService } from '../orders/orders.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
@@ -19,7 +16,7 @@ describe('RadiologyWorkflowService (integration)', () => {
   let catalogService: RadiologyCatalogService;
   let ordersService: OrdersService;
   let workflowService: RadiologyWorkflowService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'radiology_workflow' });
@@ -34,12 +31,7 @@ describe('RadiologyWorkflowService (integration)', () => {
       new PdfService(),
       new ObjectStorageService(),
     );
-    patientsService = new PatientsService(
-      ctx.tenantConnection,
-      new PatientNumberGeneratorService(ctx.tenantConnection),
-      new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext),
-      new PdfService(),
-    );
+    patientsService = ctx.patientsService;
   });
 
   afterAll(() => teardownTenantTestContext(ctx));
@@ -69,7 +61,10 @@ describe('RadiologyWorkflowService (integration)', () => {
   async function makeImagingItem(suffix: string) {
     return ctx.inTenant(async () => {
       const type = await catalogService.createType({ name: `Type ${suffix}` });
-      return catalogService.createItem({ imagingTypeId: type.id, name: `Item ${suffix}` });
+      return catalogService.createItem({
+        imagingTypeId: type.id,
+        name: `Item ${suffix}`,
+      });
     });
   }
 
@@ -79,7 +74,10 @@ describe('RadiologyWorkflowService (integration)', () => {
       const orderItem = await makeOrderItem('4460000001');
 
       const requisition = await ctx.inTenant(() =>
-        workflowService.createRequisition({ orderItemId: orderItem.id, imagingItemId: item.id }),
+        workflowService.createRequisition({
+          orderItemId: orderItem.id,
+          imagingItemId: item.id,
+        }),
       );
 
       expect(requisition.status).toBe('Pending');
@@ -92,7 +90,10 @@ describe('RadiologyWorkflowService (integration)', () => {
 
       await expect(
         ctx.inTenant(() =>
-          workflowService.createRequisition({ orderItemId: orderItem.id, imagingItemId: item.id }),
+          workflowService.createRequisition({
+            orderItemId: orderItem.id,
+            imagingItemId: item.id,
+          }),
         ),
       ).rejects.toThrow(BadRequestException);
     });
@@ -102,12 +103,18 @@ describe('RadiologyWorkflowService (integration)', () => {
       const orderItem = await makeOrderItem('4460000003');
 
       await ctx.inTenant(() =>
-        workflowService.createRequisition({ orderItemId: orderItem.id, imagingItemId: item.id }),
+        workflowService.createRequisition({
+          orderItemId: orderItem.id,
+          imagingItemId: item.id,
+        }),
       );
 
       await expect(
         ctx.inTenant(() =>
-          workflowService.createRequisition({ orderItemId: orderItem.id, imagingItemId: item.id }),
+          workflowService.createRequisition({
+            orderItemId: orderItem.id,
+            imagingItemId: item.id,
+          }),
         ),
       ).rejects.toThrow(ConflictException);
     });
@@ -134,13 +141,20 @@ describe('RadiologyWorkflowService (integration)', () => {
       );
       const orderItem = order.items[0];
       const requisition = await ctx.inTenant(() =>
-        workflowService.createRequisition({ orderItemId: orderItem.id, imagingItemId: item.id }),
+        workflowService.createRequisition({
+          orderItemId: orderItem.id,
+          imagingItemId: item.id,
+        }),
       );
 
-      const found = await ctx.inTenant(() => workflowService.findOne(requisition.id));
+      const found = await ctx.inTenant(() =>
+        workflowService.findOne(requisition.id),
+      );
       expect(found.patientId).toBe(patient.id);
 
-      const list = await ctx.inTenant(() => workflowService.findAll({ orderItemId: orderItem.id }));
+      const list = await ctx.inTenant(() =>
+        workflowService.findAll({ orderItemId: orderItem.id }),
+      );
       expect(list.data[0].patientId).toBe(patient.id);
     });
   });
@@ -150,24 +164,38 @@ describe('RadiologyWorkflowService (integration)', () => {
       const item = await makeImagingItem('walk');
       const orderItem = await makeOrderItem('4460000004');
       const requisition = await ctx.inTenant(() =>
-        workflowService.createRequisition({ orderItemId: orderItem.id, imagingItemId: item.id }),
+        workflowService.createRequisition({
+          orderItemId: orderItem.id,
+          imagingItemId: item.id,
+        }),
       );
 
-      const scanned = await ctx.inTenant(() => workflowService.markScanned(requisition.id, TECH_ID));
+      const scanned = await ctx.inTenant(() =>
+        workflowService.markScanned(requisition.id, TECH_ID),
+      );
       expect(scanned.status).toBe('Scanned');
 
       const reported = await ctx.inTenant(() =>
-        workflowService.enterReport(requisition.id, { reportText: 'Normal study', reportEnteredBy: TECH_ID }),
+        workflowService.enterReport(requisition.id, {
+          reportText: 'Normal study',
+          reportEnteredBy: TECH_ID,
+        }),
       );
       expect(reported.status).toBe('ReportEntered');
 
-      const verified = await ctx.inTenant(() => workflowService.verify(requisition.id, RADIOLOGIST_ID));
+      const verified = await ctx.inTenant(() =>
+        workflowService.verify(requisition.id, RADIOLOGIST_ID),
+      );
       expect(verified.status).toBe('Verified');
 
       // Confirms the OrdersService.completeItemInTransaction routing (not a raw repository
       // mutation) actually lands: the order item should be Completed after verify().
-      const completedOrder = await ctx.inTenant(() => ordersService.findOne(orderItem.orderId));
-      const completedItem = completedOrder.items.find((i) => i.id === orderItem.id);
+      const completedOrder = await ctx.inTenant(() =>
+        ordersService.findOne(orderItem.orderId),
+      );
+      const completedItem = completedOrder.items.find(
+        (i) => i.id === orderItem.id,
+      );
       expect(completedItem?.status).toBe('Completed');
       expect(completedItem?.completedBy).toBe(RADIOLOGIST_ID);
     });
@@ -176,12 +204,19 @@ describe('RadiologyWorkflowService (integration)', () => {
       const item = await makeImagingItem('scan-guard');
       const orderItem = await makeOrderItem('4460000005');
       const requisition = await ctx.inTenant(() =>
-        workflowService.createRequisition({ orderItemId: orderItem.id, imagingItemId: item.id }),
+        workflowService.createRequisition({
+          orderItemId: orderItem.id,
+          imagingItemId: item.id,
+        }),
       );
-      await ctx.inTenant(() => workflowService.markScanned(requisition.id, TECH_ID));
+      await ctx.inTenant(() =>
+        workflowService.markScanned(requisition.id, TECH_ID),
+      );
 
       await expect(
-        ctx.inTenant(() => workflowService.markScanned(requisition.id, TECH_ID)),
+        ctx.inTenant(() =>
+          workflowService.markScanned(requisition.id, TECH_ID),
+        ),
       ).rejects.toThrow(ConflictException);
     });
 
@@ -189,13 +224,21 @@ describe('RadiologyWorkflowService (integration)', () => {
       const item = await makeImagingItem('report-guard');
       const orderItem = await makeOrderItem('4460000006');
       const requisition = await ctx.inTenant(() =>
-        workflowService.createRequisition({ orderItemId: orderItem.id, imagingItemId: item.id }),
+        workflowService.createRequisition({
+          orderItemId: orderItem.id,
+          imagingItemId: item.id,
+        }),
       );
-      await ctx.inTenant(() => workflowService.markScanned(requisition.id, TECH_ID));
+      await ctx.inTenant(() =>
+        workflowService.markScanned(requisition.id, TECH_ID),
+      );
 
       await expect(
         ctx.inTenant(() =>
-          workflowService.enterReport(requisition.id, { reportText: '', reportEnteredBy: TECH_ID }),
+          workflowService.enterReport(requisition.id, {
+            reportText: '',
+            reportEnteredBy: TECH_ID,
+          }),
         ),
       ).rejects.toThrow(BadRequestException);
     });
@@ -204,11 +247,16 @@ describe('RadiologyWorkflowService (integration)', () => {
       const item = await makeImagingItem('verify-guard');
       const orderItem = await makeOrderItem('4460000007');
       const requisition = await ctx.inTenant(() =>
-        workflowService.createRequisition({ orderItemId: orderItem.id, imagingItemId: item.id }),
+        workflowService.createRequisition({
+          orderItemId: orderItem.id,
+          imagingItemId: item.id,
+        }),
       );
 
       await expect(
-        ctx.inTenant(() => workflowService.verify(requisition.id, RADIOLOGIST_ID)),
+        ctx.inTenant(() =>
+          workflowService.verify(requisition.id, RADIOLOGIST_ID),
+        ),
       ).rejects.toThrow(ConflictException);
     });
 
@@ -223,19 +271,33 @@ describe('RadiologyWorkflowService (integration)', () => {
       const item = await makeImagingItem('verify-vs-cancelled-item');
       const orderItem = await makeOrderItem('4460000098');
       const requisition = await ctx.inTenant(() =>
-        workflowService.createRequisition({ orderItemId: orderItem.id, imagingItemId: item.id }),
+        workflowService.createRequisition({
+          orderItemId: orderItem.id,
+          imagingItemId: item.id,
+        }),
       );
-      await ctx.inTenant(() => workflowService.markScanned(requisition.id, TECH_ID));
       await ctx.inTenant(() =>
-        workflowService.enterReport(requisition.id, { reportText: 'Normal study', reportEnteredBy: TECH_ID }),
+        workflowService.markScanned(requisition.id, TECH_ID),
+      );
+      await ctx.inTenant(() =>
+        workflowService.enterReport(requisition.id, {
+          reportText: 'Normal study',
+          reportEnteredBy: TECH_ID,
+        }),
       );
 
-      await ctx.inTenant(() => ordersService.cancelItem(orderItem.orderId, orderItem.id, {}));
+      await ctx.inTenant(() =>
+        ordersService.cancelItem(orderItem.orderId, orderItem.id, {}),
+      );
 
-      const verified = await ctx.inTenant(() => workflowService.verify(requisition.id, RADIOLOGIST_ID));
+      const verified = await ctx.inTenant(() =>
+        workflowService.verify(requisition.id, RADIOLOGIST_ID),
+      );
       expect(verified.status).toBe('Verified');
 
-      const order = await ctx.inTenant(() => ordersService.findOne(orderItem.orderId));
+      const order = await ctx.inTenant(() =>
+        ordersService.findOne(orderItem.orderId),
+      );
       const item2 = order.items.find((i) => i.id === orderItem.id);
       expect(item2?.status).toBe('Cancelled');
       expect(item2?.completedAt).toBeNull();
@@ -250,7 +312,11 @@ describe('RadiologyWorkflowService (integration)', () => {
 
     function withActor<T>(work: () => Promise<T>): Promise<T> {
       return ctx.tenantContext.run(
-        { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'actor-test' },
+        {
+          tenantId: ctx.tenantId,
+          accountId: AUTHENTICATED_ACCOUNT,
+          correlationId: 'actor-test',
+        },
         work,
       );
     }
@@ -259,9 +325,14 @@ describe('RadiologyWorkflowService (integration)', () => {
     async function makeRequisition() {
       requisitionSeq += 1;
       const item = await makeImagingItem(`actor-derivation-${requisitionSeq}`);
-      const orderItem = await makeOrderItem(`44610000${String(requisitionSeq).padStart(2, '0')}`);
+      const orderItem = await makeOrderItem(
+        `44610000${String(requisitionSeq).padStart(2, '0')}`,
+      );
       const requisition = await ctx.inTenant(() =>
-        workflowService.createRequisition({ orderItemId: orderItem.id, imagingItemId: item.id }),
+        workflowService.createRequisition({
+          orderItemId: orderItem.id,
+          imagingItemId: item.id,
+        }),
       );
       return { item, orderItem, requisition };
     }
@@ -270,13 +341,17 @@ describe('RadiologyWorkflowService (integration)', () => {
       const { requisition } = await makeRequisition();
       const spoofed = '00000000-0000-4000-8000-0000000000ff';
 
-      const scanned = await withActor(() => workflowService.markScanned(requisition.id, spoofed));
+      const scanned = await withActor(() =>
+        workflowService.markScanned(requisition.id, spoofed),
+      );
       expect(scanned.scannedBy).toBe(AUTHENTICATED_ACCOUNT);
     });
 
     it('enterReport records the authenticated account as reportEnteredBy, not the body value', async () => {
       const { requisition } = await makeRequisition();
-      await withActor(() => workflowService.markScanned(requisition.id, 'ignored'));
+      await withActor(() =>
+        workflowService.markScanned(requisition.id, 'ignored'),
+      );
 
       const spoofed = '00000000-0000-4000-8000-0000000000ff';
       const reported = await withActor(() =>
@@ -290,7 +365,9 @@ describe('RadiologyWorkflowService (integration)', () => {
 
     it('verify records the authenticated account as verifiedBy and as the order item completedBy', async () => {
       const { orderItem, requisition } = await makeRequisition();
-      await withActor(() => workflowService.markScanned(requisition.id, 'ignored'));
+      await withActor(() =>
+        workflowService.markScanned(requisition.id, 'ignored'),
+      );
       await withActor(() =>
         workflowService.enterReport(requisition.id, {
           reportText: 'Normal study',
@@ -299,7 +376,9 @@ describe('RadiologyWorkflowService (integration)', () => {
       );
 
       const spoofed = '00000000-0000-4000-8000-0000000000ff';
-      const verified = await withActor(() => workflowService.verify(requisition.id, spoofed));
+      const verified = await withActor(() =>
+        workflowService.verify(requisition.id, spoofed),
+      );
       expect(verified.verifiedBy).toBe(AUTHENTICATED_ACCOUNT);
 
       const completedItem = await ctx.inTenant(async () => {
@@ -315,10 +394,15 @@ describe('RadiologyWorkflowService (integration)', () => {
       const item = await makeImagingItem('cancel');
       const orderItem = await makeOrderItem('4460000008');
       const requisition = await ctx.inTenant(() =>
-        workflowService.createRequisition({ orderItemId: orderItem.id, imagingItemId: item.id }),
+        workflowService.createRequisition({
+          orderItemId: orderItem.id,
+          imagingItemId: item.id,
+        }),
       );
 
-      const cancelled = await ctx.inTenant(() => workflowService.cancel(requisition.id, 'Patient no-show'));
+      const cancelled = await ctx.inTenant(() =>
+        workflowService.cancel(requisition.id, 'Patient no-show'),
+      );
 
       expect(cancelled.status).toBe('Cancelled');
       expect(cancelled.cancelReason).toBe('Patient no-show');
@@ -328,17 +412,27 @@ describe('RadiologyWorkflowService (integration)', () => {
       const item = await makeImagingItem('cancel-guard');
       const orderItem = await makeOrderItem('4460000009');
       const requisition = await ctx.inTenant(() =>
-        workflowService.createRequisition({ orderItemId: orderItem.id, imagingItemId: item.id }),
+        workflowService.createRequisition({
+          orderItemId: orderItem.id,
+          imagingItemId: item.id,
+        }),
       );
-      await ctx.inTenant(() => workflowService.markScanned(requisition.id, TECH_ID));
       await ctx.inTenant(() =>
-        workflowService.enterReport(requisition.id, { reportText: 'Normal', reportEnteredBy: TECH_ID }),
+        workflowService.markScanned(requisition.id, TECH_ID),
       );
-      await ctx.inTenant(() => workflowService.verify(requisition.id, RADIOLOGIST_ID));
+      await ctx.inTenant(() =>
+        workflowService.enterReport(requisition.id, {
+          reportText: 'Normal',
+          reportEnteredBy: TECH_ID,
+        }),
+      );
+      await ctx.inTenant(() =>
+        workflowService.verify(requisition.id, RADIOLOGIST_ID),
+      );
 
-      await expect(ctx.inTenant(() => workflowService.cancel(requisition.id))).rejects.toThrow(
-        ConflictException,
-      );
+      await expect(
+        ctx.inTenant(() => workflowService.cancel(requisition.id)),
+      ).rejects.toThrow(ConflictException);
     });
   });
 });

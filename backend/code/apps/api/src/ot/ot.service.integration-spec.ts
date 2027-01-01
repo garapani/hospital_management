@@ -1,10 +1,10 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { OtService } from './ot.service.js';
 import { OtSurgeryNumberGeneratorService } from './ot-surgery-number-generator.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
-import { PdfService } from '@hospital/pdf';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
@@ -14,7 +14,7 @@ import {
 describe('OtService (integration)', () => {
   let ctx: TenantTestContext;
   let otService: OtService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
 
   const STAFF_ID = '00000000-0000-4000-8000-0000000000e1';
   const AUTHENTICATED_ACCOUNT = '00000000-0000-4000-8000-0000000000aa';
@@ -26,19 +26,18 @@ describe('OtService (integration)', () => {
       new OtSurgeryNumberGeneratorService(ctx.tenantConnection),
       ctx.tenantContext,
     );
-    patientsService = new PatientsService(
-      ctx.tenantConnection,
-      new PatientNumberGeneratorService(ctx.tenantConnection),
-      new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext),
-      new PdfService(),
-    );
+    patientsService = ctx.patientsService;
   });
 
   afterAll(() => teardownTenantTestContext(ctx));
 
   function withActor<T>(work: () => Promise<T>): Promise<T> {
     return ctx.tenantContext.run(
-      { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'ot-test' },
+      {
+        tenantId: ctx.tenantId,
+        accountId: AUTHENTICATED_ACCOUNT,
+        correlationId: 'ot-test',
+      },
       work,
     );
   }
@@ -114,12 +113,21 @@ describe('OtService (integration)', () => {
     const patient = await makePatient();
 
     await expect(
-      ctx.inTenant(() => otService.scheduleSurgery({ patientId: patient.id, procedureName: '   ' })),
+      ctx.inTenant(() =>
+        otService.scheduleSurgery({
+          patientId: patient.id,
+          procedureName: '   ',
+        }),
+      ),
     ).rejects.toThrow(BadRequestException);
 
     await expect(
       ctx.inTenant(() =>
-        otService.scheduleSurgery({ patientId: patient.id, procedureName: 'X', scheduledAt: 'not-a-date' }),
+        otService.scheduleSurgery({
+          patientId: patient.id,
+          procedureName: 'X',
+          scheduledAt: 'not-a-date',
+        }),
       ),
     ).rejects.toThrow(BadRequestException);
 
@@ -208,13 +216,19 @@ describe('OtService (integration)', () => {
 
   it('rejects starting a second surgery in a room that already has one in progress', async () => {
     const patient = await makePatient();
-    const first = await schedule(patient.id, { otRoom: 'OT-3', scheduledAt: '2026-09-02T09:00:00.000Z' });
-    const second = await schedule(patient.id, { otRoom: 'OT-3', scheduledAt: '2026-09-02T14:00:00.000Z' });
+    const first = await schedule(patient.id, {
+      otRoom: 'OT-3',
+      scheduledAt: '2026-09-02T09:00:00.000Z',
+    });
+    const second = await schedule(patient.id, {
+      otRoom: 'OT-3',
+      scheduledAt: '2026-09-02T14:00:00.000Z',
+    });
 
     await ctx.inTenant(() => otService.startSurgery(first.id));
-    await expect(ctx.inTenant(() => otService.startSurgery(second.id))).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      ctx.inTenant(() => otService.startSurgery(second.id)),
+    ).rejects.toThrow(ConflictException);
   });
 
   it('enforces the status machine with conflicts', async () => {
@@ -222,37 +236,41 @@ describe('OtService (integration)', () => {
     const surgery = await schedule(patient.id);
 
     // Cannot complete a Scheduled surgery (complete requires InProgress).
-    await expect(ctx.inTenant(() => otService.completeSurgery(surgery.id))).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      ctx.inTenant(() => otService.completeSurgery(surgery.id)),
+    ).rejects.toThrow(ConflictException);
 
     await ctx.inTenant(() => otService.startSurgery(surgery.id));
-    await expect(ctx.inTenant(() => otService.startSurgery(surgery.id))).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      ctx.inTenant(() => otService.startSurgery(surgery.id)),
+    ).rejects.toThrow(ConflictException);
     // Cannot cancel a surgery already in progress.
-    await expect(ctx.inTenant(() => otService.cancelSurgery(surgery.id))).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      ctx.inTenant(() => otService.cancelSurgery(surgery.id)),
+    ).rejects.toThrow(ConflictException);
 
     await ctx.inTenant(() => otService.completeSurgery(surgery.id));
-    await expect(ctx.inTenant(() => otService.completeSurgery(surgery.id))).rejects.toThrow(
-      ConflictException,
-    );
-    await expect(ctx.inTenant(() => otService.cancelSurgery(surgery.id))).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      ctx.inTenant(() => otService.completeSurgery(surgery.id)),
+    ).rejects.toThrow(ConflictException);
+    await expect(
+      ctx.inTenant(() => otService.cancelSurgery(surgery.id)),
+    ).rejects.toThrow(ConflictException);
 
     // Cancelling from Scheduled is valid.
     const another = await schedule(patient.id);
-    const cancelled = await ctx.inTenant(() => otService.cancelSurgery(another.id));
-    expect(cancelled.status).toBe('Cancelled');
-    await expect(ctx.inTenant(() => otService.startSurgery(another.id))).rejects.toThrow(
-      ConflictException,
+    const cancelled = await ctx.inTenant(() =>
+      otService.cancelSurgery(another.id),
     );
+    expect(cancelled.status).toBe('Cancelled');
+    await expect(
+      ctx.inTenant(() => otService.startSurgery(another.id)),
+    ).rejects.toThrow(ConflictException);
 
     await expect(
-      ctx.inTenant(() => otService.startSurgery('00000000-0000-0000-0000-000000000000')),
+      ctx.inTenant(() =>
+        otService.startSurgery('00000000-0000-0000-0000-000000000000'),
+      ),
     ).rejects.toThrow(NotFoundException);
   });
 
@@ -280,14 +298,22 @@ describe('OtService (integration)', () => {
     expect(all.meta.total).toBeGreaterThanOrEqual(3);
     expect(all.data.length).toBeGreaterThanOrEqual(1);
 
-    const byPatient = await ctx.inTenant(() => otService.listSurgeries({ patientId: patient.id }));
+    const byPatient = await ctx.inTenant(() =>
+      otService.listSurgeries({ patientId: patient.id }),
+    );
     expect(byPatient.meta.total).toBeGreaterThanOrEqual(3);
 
-    const completedList = await ctx.inTenant(() => otService.listSurgeries({ status: 'Completed' }));
+    const completedList = await ctx.inTenant(() =>
+      otService.listSurgeries({ status: 'Completed' }),
+    );
     expect(completedList.data.length).toBeGreaterThanOrEqual(1);
-    expect(completedList.data.every((s) => s.status === 'Completed')).toBe(true);
+    expect(completedList.data.every((s) => s.status === 'Completed')).toBe(
+      true,
+    );
 
-    const fetched = await ctx.inTenant(() => otService.getSurgery(completed.id));
+    const fetched = await ctx.inTenant(() =>
+      otService.getSurgery(completed.id),
+    );
     expect(fetched.id).toBe(completed.id);
     expect(fetched.status).toBe('Completed');
   });
@@ -297,8 +323,8 @@ describe('OtService (integration)', () => {
     const patient = await makePatient();
     const surgery = await schedule(patient.id);
 
-    await expect(tenantB.inTenant(() => otService.getSurgery(surgery.id))).rejects.toThrow(
-      NotFoundException,
-    );
+    await expect(
+      tenantB.inTenant(() => otService.getSurgery(surgery.id)),
+    ).rejects.toThrow(NotFoundException);
   });
 });

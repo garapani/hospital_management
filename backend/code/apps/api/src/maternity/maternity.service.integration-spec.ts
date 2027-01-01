@@ -1,9 +1,9 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { MaternityService } from './maternity.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
-import { PdfService } from '@hospital/pdf';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
@@ -13,27 +13,29 @@ import {
 describe('MaternityService (integration)', () => {
   let ctx: TenantTestContext;
   let maternityService: MaternityService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
 
   const STAFF_ID = '00000000-0000-4000-8000-0000000000e1';
   const AUTHENTICATED_ACCOUNT = '00000000-0000-4000-8000-0000000000aa';
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'maternity' });
-    maternityService = new MaternityService(ctx.tenantConnection, ctx.tenantContext);
-    patientsService = new PatientsService(
+    maternityService = new MaternityService(
       ctx.tenantConnection,
-      new PatientNumberGeneratorService(ctx.tenantConnection),
-      new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext),
-      new PdfService(),
+      ctx.tenantContext,
     );
+    patientsService = ctx.patientsService;
   });
 
   afterAll(() => teardownTenantTestContext(ctx));
 
   function withActor<T>(work: () => Promise<T>): Promise<T> {
     return ctx.tenantContext.run(
-      { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'maternity-test' },
+      {
+        tenantId: ctx.tenantId,
+        accountId: AUTHENTICATED_ACCOUNT,
+        correlationId: 'maternity-test',
+      },
       work,
     );
   }
@@ -81,12 +83,18 @@ describe('MaternityService (integration)', () => {
   async function dischargeAdmission(admissionId: string): Promise<void> {
     await ctx.inTenant(() =>
       ctx.tenantConnection.runInTenantSchema((manager) =>
-        manager.query(`UPDATE admissions SET status = 'Discharged' WHERE id = $1`, [admissionId]),
+        manager.query(
+          `UPDATE admissions SET status = 'Discharged' WHERE id = $1`,
+          [admissionId],
+        ),
       ),
     );
   }
 
-  async function makeRecord(patientId: string, overrides: Record<string, unknown> = {}) {
+  async function makeRecord(
+    patientId: string,
+    overrides: Record<string, unknown> = {},
+  ) {
     const admissionId = await makeAdmission(patientId);
     return ctx.inTenant(() =>
       maternityService.createRecord({
@@ -133,7 +141,10 @@ describe('MaternityService (integration)', () => {
     await dischargeAdmission(admissionId);
     const secondAdmissionId = await makeAdmission(patient.id);
     const minimal = await ctx.inTenant(() =>
-      maternityService.createRecord({ admissionId: secondAdmissionId, patientId: patient.id }),
+      maternityService.createRecord({
+        admissionId: secondAdmissionId,
+        patientId: patient.id,
+      }),
     );
     expect(minimal.gravida).toBe(0);
     expect(minimal.para).toBe(0);
@@ -239,10 +250,14 @@ describe('MaternityService (integration)', () => {
     );
     // The record is immutable once the delivery is recorded.
     await expect(
-      ctx.inTenant(() => maternityService.updateRecord(record.id, { gravida: 6 })),
+      ctx.inTenant(() =>
+        maternityService.updateRecord(record.id, { gravida: 6 }),
+      ),
     ).rejects.toThrow(ConflictException);
     await expect(
-      ctx.inTenant(() => maternityService.updateRecord(record.id, { notes: 'edited' })),
+      ctx.inTenant(() =>
+        maternityService.updateRecord(record.id, { notes: 'edited' }),
+      ),
     ).rejects.toThrow(ConflictException);
   });
 
@@ -252,12 +267,20 @@ describe('MaternityService (integration)', () => {
 
     await expect(
       ctx.inTenant(() =>
-        maternityService.createRecord({ admissionId, patientId: patient.id, gravida: -1 }),
+        maternityService.createRecord({
+          admissionId,
+          patientId: patient.id,
+          gravida: -1,
+        }),
       ),
     ).rejects.toThrow(BadRequestException);
     await expect(
       ctx.inTenant(() =>
-        maternityService.createRecord({ admissionId, patientId: patient.id, para: -1 }),
+        maternityService.createRecord({
+          admissionId,
+          patientId: patient.id,
+          para: -1,
+        }),
       ),
     ).rejects.toThrow(BadRequestException);
     await expect(
@@ -315,7 +338,10 @@ describe('MaternityService (integration)', () => {
 
     await expect(
       ctx.inTenant(() =>
-        maternityService.createRecord({ admissionId: record.admissionId, patientId: record.patientId }),
+        maternityService.createRecord({
+          admissionId: record.admissionId,
+          patientId: record.patientId,
+        }),
       ),
     ).rejects.toThrow(ConflictException);
   });
@@ -324,18 +350,28 @@ describe('MaternityService (integration)', () => {
     const patient = await makePatient();
     let lastAdmissionId = await makeAdmission(patient.id);
     await ctx.inTenant(() =>
-      maternityService.createRecord({ admissionId: lastAdmissionId, patientId: patient.id }),
+      maternityService.createRecord({
+        admissionId: lastAdmissionId,
+        patientId: patient.id,
+      }),
     );
     for (let i = 0; i < 2; i++) {
       await dischargeAdmission(lastAdmissionId);
       lastAdmissionId = await makeAdmission(patient.id);
       await ctx.inTenant(() =>
-        maternityService.createRecord({ admissionId: lastAdmissionId, patientId: patient.id }),
+        maternityService.createRecord({
+          admissionId: lastAdmissionId,
+          patientId: patient.id,
+        }),
       );
     }
 
     const page1 = await ctx.inTenant(() =>
-      maternityService.listRecords({ patientId: patient.id, page: 1, limit: 2 }),
+      maternityService.listRecords({
+        patientId: patient.id,
+        page: 1,
+        limit: 2,
+      }),
     );
     expect(page1.data).toHaveLength(2);
     expect(page1.meta.total).toBe(3);
@@ -379,15 +415,20 @@ describe('MaternityService (integration)', () => {
     // Unknown record id -> NotFound.
     await expect(
       ctx.inTenant(() =>
-        maternityService.recordDelivery('00000000-0000-0000-0000-000000000000', {
-          deliveryDate: '2026-02-10',
-          deliveryType: 'Normal',
-          babyCount: 1,
-        }),
+        maternityService.recordDelivery(
+          '00000000-0000-0000-0000-000000000000',
+          {
+            deliveryDate: '2026-02-10',
+            deliveryType: 'Normal',
+            babyCount: 1,
+          },
+        ),
       ),
     ).rejects.toThrow(NotFoundException);
     await expect(
-      ctx.inTenant(() => maternityService.getRecord('00000000-0000-0000-0000-000000000000')),
+      ctx.inTenant(() =>
+        maternityService.getRecord('00000000-0000-0000-0000-000000000000'),
+      ),
     ).rejects.toThrow(NotFoundException);
   });
 
@@ -396,7 +437,11 @@ describe('MaternityService (integration)', () => {
     const patientB = await makePatient();
     const admissionA = await makeAdmission(patientA.id);
     const recordA = await ctx.inTenant(() =>
-      maternityService.createRecord({ admissionId: admissionA, patientId: patientA.id, gravida: 1 }),
+      maternityService.createRecord({
+        admissionId: admissionA,
+        patientId: patientA.id,
+        gravida: 1,
+      }),
     );
 
     const firstRecordB = await makeRecord(patientB.id);
@@ -410,7 +455,9 @@ describe('MaternityService (integration)', () => {
       }),
     );
 
-    const fetched = await ctx.inTenant(() => maternityService.getRecord(recordA.id));
+    const fetched = await ctx.inTenant(() =>
+      maternityService.getRecord(recordA.id),
+    );
     expect(fetched.id).toBe(recordA.id);
     expect(fetched.gravida).toBe(1);
 
@@ -427,7 +474,11 @@ describe('MaternityService (integration)', () => {
     expect(byPatient.data.every((r) => r.patientId === patientB.id)).toBe(true);
 
     const page = await ctx.inTenant(() =>
-      maternityService.listRecords({ patientId: patientB.id, page: 1, limit: 1 }),
+      maternityService.listRecords({
+        patientId: patientB.id,
+        page: 1,
+        limit: 1,
+      }),
     );
     expect(page.meta.page).toBe(1);
     expect(page.meta.limit).toBe(1);
@@ -444,13 +495,15 @@ describe('MaternityService (integration)', () => {
     const record = await makeRecord(patient.id);
 
     // Tenant B sees none of tenant A's records.
-    const tenantBRecords = await tenantB.inTenant(() => maternityService.listRecords({}));
+    const tenantBRecords = await tenantB.inTenant(() =>
+      maternityService.listRecords({}),
+    );
     expect(tenantBRecords.meta.total).toBe(0);
 
     // Tenant B cannot read or act on tenant A's rows.
-    await expect(tenantB.inTenant(() => maternityService.getRecord(record.id))).rejects.toThrow(
-      NotFoundException,
-    );
+    await expect(
+      tenantB.inTenant(() => maternityService.getRecord(record.id)),
+    ).rejects.toThrow(NotFoundException);
     await expect(
       tenantB.inTenant(() =>
         maternityService.recordDelivery(record.id, {

@@ -1,9 +1,9 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { MarketingService } from './marketing.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
-import { PdfService } from '@hospital/pdf';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
@@ -13,27 +13,29 @@ import {
 describe('MarketingService (integration)', () => {
   let ctx: TenantTestContext;
   let marketingService: MarketingService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
 
   const STAFF_ID = '00000000-0000-4000-8000-0000000000e1';
   const AUTHENTICATED_ACCOUNT = '00000000-0000-4000-8000-0000000000aa';
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'marketing' });
-    marketingService = new MarketingService(ctx.tenantConnection, ctx.tenantContext);
-    patientsService = new PatientsService(
+    marketingService = new MarketingService(
       ctx.tenantConnection,
-      new PatientNumberGeneratorService(ctx.tenantConnection),
-      new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext),
-      new PdfService(),
+      ctx.tenantContext,
     );
+    patientsService = ctx.patientsService;
   });
 
   afterAll(() => teardownTenantTestContext(ctx));
 
   function withActor<T>(work: () => Promise<T>): Promise<T> {
     return ctx.tenantContext.run(
-      { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'marketing-test' },
+      {
+        tenantId: ctx.tenantId,
+        accountId: AUTHENTICATED_ACCOUNT,
+        correlationId: 'marketing-test',
+      },
       work,
     );
   }
@@ -52,8 +54,13 @@ describe('MarketingService (integration)', () => {
     );
   }
 
-  async function makeSource(name: string, overrides: Record<string, unknown> = {}) {
-    return ctx.inTenant(() => marketingService.createSource({ name, ...overrides }));
+  async function makeSource(
+    name: string,
+    overrides: Record<string, unknown> = {},
+  ) {
+    return ctx.inTenant(() =>
+      marketingService.createSource({ name, ...overrides }),
+    );
   }
 
   it('creates referral sources and validates input', async () => {
@@ -69,12 +76,19 @@ describe('MarketingService (integration)', () => {
       ctx.inTenant(() => marketingService.createSource({ name: '   ' })),
     ).rejects.toThrow(BadRequestException);
     await expect(
-      ctx.inTenant(() => marketingService.createSource({ name: 'TV' as never, sourceType: 'Television' as never })),
+      ctx.inTenant(() =>
+        marketingService.createSource({
+          name: 'TV' as never,
+          sourceType: 'Television' as never,
+        }),
+      ),
     ).rejects.toThrow(BadRequestException);
 
     // Duplicate source names are rejected (P3 — previously nothing enforced uniqueness).
     await expect(
-      ctx.inTenant(() => marketingService.createSource({ name: 'Google Search' })),
+      ctx.inTenant(() =>
+        marketingService.createSource({ name: 'Google Search' }),
+      ),
     ).rejects.toThrow(ConflictException);
   });
 
@@ -82,14 +96,14 @@ describe('MarketingService (integration)', () => {
     const source = await makeSource('Billboard');
 
     await ctx.inTenant(() => marketingService.deactivateSource(source.id));
-    await expect(ctx.inTenant(() => marketingService.deactivateSource(source.id))).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      ctx.inTenant(() => marketingService.deactivateSource(source.id)),
+    ).rejects.toThrow(ConflictException);
 
     await ctx.inTenant(() => marketingService.reactivateSource(source.id));
-    const active = (await ctx.inTenant(() => marketingService.listSources())).find(
-      (s) => s.id === source.id,
-    );
+    const active = (
+      await ctx.inTenant(() => marketingService.listSources())
+    ).find((s) => s.id === source.id);
     expect(active?.isActive).toBe(true);
 
     // A deactivated source cannot accept new referrals.
@@ -97,13 +111,18 @@ describe('MarketingService (integration)', () => {
     const patient = await makePatient();
     await expect(
       ctx.inTenant(() =>
-        marketingService.recordReferral({ patientId: patient.id, sourceId: source.id }),
+        marketingService.recordReferral({
+          patientId: patient.id,
+          sourceId: source.id,
+        }),
       ),
     ).rejects.toThrow(ConflictException);
 
     await expect(
       ctx.inTenant(() =>
-        marketingService.deactivateSource('00000000-0000-0000-0000-000000000000'),
+        marketingService.deactivateSource(
+          '00000000-0000-0000-0000-000000000000',
+        ),
       ),
     ).rejects.toThrow(NotFoundException);
   });
@@ -118,7 +137,9 @@ describe('MarketingService (integration)', () => {
 
   it('records a referral against a real patient with actor-derived recordedBy', async () => {
     const patient = await makePatient();
-    const source = await makeSource('Facebook Ads', { sourceType: 'Social Media' });
+    const source = await makeSource('Facebook Ads', {
+      sourceType: 'Social Media',
+    });
 
     const referral = await withActor(() =>
       marketingService.recordReferral({
@@ -185,24 +206,40 @@ describe('MarketingService (integration)', () => {
   it('filters referrals by patient and source, newest first', async () => {
     const patientA = await makePatient();
     const patientB = await makePatient();
-    const sourceX = await makeSource('Newspaper Ad', { sourceType: 'Advertising' });
+    const sourceX = await makeSource('Newspaper Ad', {
+      sourceType: 'Advertising',
+    });
     const sourceY = await makeSource('Hospital Website');
 
     await ctx.inTenant(() =>
-      marketingService.recordReferral({ patientId: patientA.id, sourceId: sourceX.id, recordedBy: STAFF_ID }),
+      marketingService.recordReferral({
+        patientId: patientA.id,
+        sourceId: sourceX.id,
+        recordedBy: STAFF_ID,
+      }),
     );
     await ctx.inTenant(() =>
-      marketingService.recordReferral({ patientId: patientB.id, sourceId: sourceX.id, recordedBy: STAFF_ID }),
+      marketingService.recordReferral({
+        patientId: patientB.id,
+        sourceId: sourceX.id,
+        recordedBy: STAFF_ID,
+      }),
     );
     await ctx.inTenant(() =>
-      marketingService.recordReferral({ patientId: patientA.id, sourceId: sourceY.id, recordedBy: STAFF_ID }),
+      marketingService.recordReferral({
+        patientId: patientA.id,
+        sourceId: sourceY.id,
+        recordedBy: STAFF_ID,
+      }),
     );
 
     const forPatientA = await ctx.inTenant(() =>
       marketingService.listReferrals({ patientId: patientA.id }),
     );
     expect(forPatientA.data).toHaveLength(2);
-    expect(forPatientA.data.every((r) => r.patientId === patientA.id)).toBe(true);
+    expect(forPatientA.data.every((r) => r.patientId === patientA.id)).toBe(
+      true,
+    );
     expect(forPatientA.meta.total).toBe(2);
 
     const forSourceX = await ctx.inTenant(() =>
@@ -211,7 +248,10 @@ describe('MarketingService (integration)', () => {
     expect(forSourceX.data).toHaveLength(2);
 
     const both = await ctx.inTenant(() =>
-      marketingService.listReferrals({ patientId: patientB.id, sourceId: sourceX.id }),
+      marketingService.listReferrals({
+        patientId: patientB.id,
+        sourceId: sourceX.id,
+      }),
     );
     expect(both.data).toHaveLength(1);
 
@@ -225,19 +265,29 @@ describe('MarketingService (integration)', () => {
     const patient = await makePatient();
     const source = await makeSource('Tenant Isolation Source');
     const referral = await ctx.inTenant(() =>
-      marketingService.recordReferral({ patientId: patient.id, sourceId: source.id, recordedBy: STAFF_ID }),
+      marketingService.recordReferral({
+        patientId: patient.id,
+        sourceId: source.id,
+        recordedBy: STAFF_ID,
+      }),
     );
 
-    const fetched = await ctx.inTenant(() => marketingService.getReferral(referral.id));
+    const fetched = await ctx.inTenant(() =>
+      marketingService.getReferral(referral.id),
+    );
     expect(fetched.id).toBe(referral.id);
 
     // Tenant B cannot see tenant A's data.
-    await expect(tenantB.inTenant(() => marketingService.getReferral(referral.id))).rejects.toThrow(
-      NotFoundException,
+    await expect(
+      tenantB.inTenant(() => marketingService.getReferral(referral.id)),
+    ).rejects.toThrow(NotFoundException);
+    const referrals = await tenantB.inTenant(() =>
+      marketingService.listReferrals({}),
     );
-    const referrals = await tenantB.inTenant(() => marketingService.listReferrals({}));
     expect(referrals.data.map((r) => r.id)).not.toContain(referral.id);
-    const sources = await tenantB.inTenant(() => marketingService.listSources());
+    const sources = await tenantB.inTenant(() =>
+      marketingService.listSources(),
+    );
     expect(sources.map((s) => s.id)).not.toContain(source.id);
   });
 });

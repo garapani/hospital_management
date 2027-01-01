@@ -1,7 +1,4 @@
 import { DirectoryService } from './directory.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { PdfService } from '@hospital/pdf';
 import { MasterDataService } from '../master-data/master-data.service.js';
 import { InventoryCatalogService } from '../inventory/inventory-catalog.service.js';
 import { LabCatalogService } from '../lab/lab-catalog.service.js';
@@ -15,22 +12,36 @@ import {
   TenantTestContext,
 } from '../testing/tenant-test-context.js';
 
-const EMPTY_RESULT = { patients: {}, doctors: {}, wards: {}, beds: {}, items: {}, orderItems: {}, tests: {}, imagingItems: {}, invoices: {}, employees: {}, departments: {} };
+const EMPTY_RESULT = {
+  patients: {},
+  doctors: {},
+  wards: {},
+  beds: {},
+  items: {},
+  orderItems: {},
+  tests: {},
+  imagingItems: {},
+  invoices: {},
+  employees: {},
+  departments: {},
+};
 
 describe('DirectoryService (integration)', () => {
   let ctx: TenantTestContext;
   let directoryService: DirectoryService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
   let masterDataService: MasterDataService;
   let inventoryCatalogService: InventoryCatalogService;
   let labCatalogService: LabCatalogService;
   let radiologyCatalogService: RadiologyCatalogService;
 
   beforeAll(async () => {
-    ctx = await setupTenantTestContext({ namePrefix: 'directory', seedRbac: true });
+    ctx = await setupTenantTestContext({
+      namePrefix: 'directory',
+      seedRbac: true,
+    });
     directoryService = new DirectoryService(ctx.tenantConnection);
-    const patientSequence = new PatientNumberGeneratorService(ctx.tenantConnection);
-    patientsService = new PatientsService(ctx.tenantConnection, patientSequence, ctx.accountsService, new PdfService());
+    patientsService = ctx.patientsService;
     masterDataService = new MasterDataService(ctx.tenantConnection);
     inventoryCatalogService = new InventoryCatalogService(ctx.tenantConnection);
     labCatalogService = new LabCatalogService(ctx.tenantConnection);
@@ -42,7 +53,10 @@ describe('DirectoryService (integration)', () => {
   it('resolves patients, doctors, wards, beds, and items in one call', async () => {
     const patient = await ctx.inTenant(() =>
       patientsService.create({
-        firstName: 'Jane', lastName: 'Doe', gender: 'Female', phoneNumber: '9990000001',
+        firstName: 'Jane',
+        lastName: 'Doe',
+        gender: 'Female',
+        phoneNumber: '9990000001',
       }),
     );
     const doctor = await ctx.inTenant(() =>
@@ -54,11 +68,23 @@ describe('DirectoryService (integration)', () => {
         roleName: 'Doctor',
       }),
     );
-    const ward = await ctx.inTenant(() => masterDataService.createWard({ wardCode: `DIR-${Date.now()}`, wardName: 'Directory Ward' }));
-    const bed = await ctx.inTenant(() => masterDataService.createBed({ wardId: ward.id, bedNumber: 'D1' }));
-    const category = await ctx.inTenant(() => inventoryCatalogService.createCategory({ name: 'Directory Category' }));
+    const ward = await ctx.inTenant(() =>
+      masterDataService.createWard({
+        wardCode: `DIR-${Date.now()}`,
+        wardName: 'Directory Ward',
+      }),
+    );
+    const bed = await ctx.inTenant(() =>
+      masterDataService.createBed({ wardId: ward.id, bedNumber: 'D1' }),
+    );
+    const category = await ctx.inTenant(() =>
+      inventoryCatalogService.createCategory({ name: 'Directory Category' }),
+    );
     const subCategory = await ctx.inTenant(() =>
-      inventoryCatalogService.createSubCategory({ categoryId: category.id, name: 'Directory Sub-category' }),
+      inventoryCatalogService.createSubCategory({
+        categoryId: category.id,
+        name: 'Directory Sub-category',
+      }),
     );
     const item = await ctx.inTenant(() =>
       inventoryCatalogService.createItem({
@@ -79,7 +105,10 @@ describe('DirectoryService (integration)', () => {
       }),
     );
 
-    expect(result.patients[patient.id]).toEqual({ displayName: 'Jane Doe', patientNo: patient.patientNo });
+    expect(result.patients[patient.id]).toEqual({
+      displayName: 'Jane Doe',
+      patientNo: patient.patientNo,
+    });
     expect(result.doctors[doctor.id]).toEqual({ displayName: 'Dr. Resolve' });
     expect(result.wards[ward.id]).toEqual({ displayName: 'Directory Ward' });
     expect(result.beds[bed.id]).toEqual({ displayName: 'D1' });
@@ -99,7 +128,9 @@ describe('DirectoryService (integration)', () => {
         );
       }),
     );
-    const labCategory = await ctx.inTenant(() => labCatalogService.createCategory({ name: 'Directory Lab Category' }));
+    const labCategory = await ctx.inTenant(() =>
+      labCatalogService.createCategory({ name: 'Directory Lab Category' }),
+    );
     const test = await ctx.inTenant(() =>
       labCatalogService.createTest({
         categoryId: labCategory.id,
@@ -108,9 +139,14 @@ describe('DirectoryService (integration)', () => {
         specimenType: 'Blood',
       }),
     );
-    const imagingType = await ctx.inTenant(() => radiologyCatalogService.createType({ name: 'Directory Imaging Type' }));
+    const imagingType = await ctx.inTenant(() =>
+      radiologyCatalogService.createType({ name: 'Directory Imaging Type' }),
+    );
     const imagingItem = await ctx.inTenant(() =>
-      radiologyCatalogService.createItem({ imagingTypeId: imagingType.id, name: 'Directory Chest X-Ray' }),
+      radiologyCatalogService.createItem({
+        imagingTypeId: imagingType.id,
+        name: 'Directory Chest X-Ray',
+      }),
     );
     // invoices.createdBy is NOT NULL (stricter than the base AuditableEntity's nullable default,
     // for financial-record traceability) — InvoicesService normally resolves it itself
@@ -149,7 +185,10 @@ describe('DirectoryService (integration)', () => {
     );
 
     const department = await ctx.inTenant(() =>
-      masterDataService.createDepartment({ departmentCode: `DIR-DEPT-${Date.now()}`, departmentName: 'Directory Department' }),
+      masterDataService.createDepartment({
+        departmentCode: `DIR-DEPT-${Date.now()}`,
+        departmentName: 'Directory Department',
+      }),
     );
 
     const result = await ctx.inTenant(() =>
@@ -163,12 +202,22 @@ describe('DirectoryService (integration)', () => {
       }),
     );
 
-    expect(result.orderItems[orderItem.id]).toEqual({ displayName: 'Directory CBC' });
+    expect(result.orderItems[orderItem.id]).toEqual({
+      displayName: 'Directory CBC',
+    });
     expect(result.tests[test.id]).toEqual({ displayName: 'Directory Test' });
-    expect(result.departments[department.id]).toEqual({ displayName: 'Directory Department' });
-    expect(result.imagingItems[imagingItem.id]).toEqual({ displayName: 'Directory Chest X-Ray' });
-    expect(result.invoices[invoice.id].displayName).toMatch(/^INV-\d{4}-\d{2}-\d{2}-00001$/);
-    expect(result.employees[employee.id]).toEqual({ displayName: `Priya Rao (${employee.employeeCode})` });
+    expect(result.departments[department.id]).toEqual({
+      displayName: 'Directory Department',
+    });
+    expect(result.imagingItems[imagingItem.id]).toEqual({
+      displayName: 'Directory Chest X-Ray',
+    });
+    expect(result.invoices[invoice.id].displayName).toMatch(
+      /^INV-\d{4}-\d{2}-\d{2}-00001$/,
+    );
+    expect(result.employees[employee.id]).toEqual({
+      displayName: `Priya Rao (${employee.employeeCode})`,
+    });
   });
 
   it('returns empty maps when no ids are supplied, and silently omits unknown ids', async () => {
@@ -176,7 +225,9 @@ describe('DirectoryService (integration)', () => {
     expect(empty).toEqual(EMPTY_RESULT);
 
     const unknown = await ctx.inTenant(() =>
-      directoryService.resolve({ patientIds: ['00000000-0000-0000-0000-000000000000'] }),
+      directoryService.resolve({
+        patientIds: ['00000000-0000-0000-0000-000000000000'],
+      }),
     );
     expect(unknown.patients).toEqual({});
   });
@@ -185,7 +236,10 @@ describe('DirectoryService (integration)', () => {
     const tenantB = await ctx.createTenant();
     const patient = await ctx.inTenant(() =>
       patientsService.create({
-        firstName: 'Isolated', lastName: 'Patient', gender: 'Male', phoneNumber: '9990000002',
+        firstName: 'Isolated',
+        lastName: 'Patient',
+        gender: 'Male',
+        phoneNumber: '9990000002',
       }),
     );
 

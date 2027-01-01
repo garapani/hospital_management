@@ -2,14 +2,14 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AuthContextMiddleware } from '@hospital/auth-guards';
-import { TenantContextMiddleware, TenantContextService } from '@hospital/tenant-context';
+import {
+  TenantContextMiddleware,
+  TenantContextService,
+} from '@hospital/tenant-context';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { DirectoryModule } from './directory.module.js';
 import { createApiValidationPipe } from '../app/api-validation-pipe.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
-import { PdfService } from '@hospital/pdf';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
@@ -28,16 +28,25 @@ describe('DirectoryController (integration)', () => {
     ctx = await setupTenantTestContext({ namePrefix: 'directory_controller' });
     // No permissions granted at all — POST /directory/resolve has no @RequirePermission, so plain
     // authentication is expected to be enough.
-    token = await signTestToken({ sub: 'directory-controller-user', hospitalId: ctx.tenantId });
+    token = await signTestToken({
+      sub: 'directory-controller-user',
+      hospitalId: ctx.tenantId,
+    });
 
-    const patientSequence = new PatientNumberGeneratorService(ctx.tenantConnection);
-    const patientsService = new PatientsService(ctx.tenantConnection, patientSequence, ctx.accountsService, new PdfService());
+    const patientsService = ctx.patientsService;
     const patient = await ctx.inTenant(() =>
-      patientsService.create({ firstName: 'Ctrl', lastName: 'Test', gender: 'Male', phoneNumber: '9990000099' }),
+      patientsService.create({
+        firstName: 'Ctrl',
+        lastName: 'Test',
+        gender: 'Male',
+        phoneNumber: '9990000099',
+      }),
     );
     patientId = patient.id;
 
-    const moduleRef = await Test.createTestingModule({ imports: [DirectoryModule] })
+    const moduleRef = await Test.createTestingModule({
+      imports: [DirectoryModule],
+    })
       .overrideProvider(DataSource)
       .useValue(ctx.dataSource)
       .compile();
@@ -50,7 +59,9 @@ describe('DirectoryController (integration)', () => {
     const authContextMiddleware = new AuthContextMiddleware(jwtService);
     app.use(authContextMiddleware.use.bind(authContextMiddleware));
     app.use(
-      new TenantContextMiddleware(tenantContext).use.bind(new TenantContextMiddleware(tenantContext)),
+      new TenantContextMiddleware(tenantContext).use.bind(
+        new TenantContextMiddleware(tenantContext),
+      ),
     );
     await app.init();
   });
@@ -67,7 +78,10 @@ describe('DirectoryController (integration)', () => {
       .send({ patientIds: [patientId] });
 
     expect(response.status).toBe(200);
-    expect(response.body.patients[patientId]).toEqual({ displayName: 'Ctrl Test', patientNo: expect.any(String) });
+    expect(response.body.patients[patientId]).toEqual({
+      displayName: 'Ctrl Test',
+      patientNo: expect.any(String),
+    });
   });
 
   it('rejects a non-uuid id with 400, not a raw 500', async () => {

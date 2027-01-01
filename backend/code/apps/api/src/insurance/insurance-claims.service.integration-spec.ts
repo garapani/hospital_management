@@ -1,13 +1,13 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { InsuranceClaimsService } from './insurance-claims.service.js';
 import { InsuranceClaimNumberGeneratorService } from './insurance-claim-number-generator.service.js';
-import { PatientsService } from '../patients/patients.service.js';
-import { PatientNumberGeneratorService } from '../patients/patient-number-generator.service.js';
 import { InvoicesService } from '../billing/invoices.service.js';
-import { AccountsService } from '../accounts/accounts.service.js';
 import { AccountingService } from '../accounting/accounting.service.js';
 import { JournalNumberGeneratorService } from '../accounting/journal-number-generator.service.js';
-import { PdfService } from '@hospital/pdf';
 import {
   setupTenantTestContext,
   teardownTenantTestContext,
@@ -17,7 +17,7 @@ import {
 describe('InsuranceClaimsService (integration)', () => {
   let ctx: TenantTestContext;
   let insuranceService: InsuranceClaimsService;
-  let patientsService: PatientsService;
+  let patientsService: TenantTestContext['patientsService'];
   let invoicesService: InvoicesService;
 
   const STAFF_ID = '00000000-0000-4000-8000-0000000000e1';
@@ -25,11 +25,15 @@ describe('InsuranceClaimsService (integration)', () => {
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'insurance' });
-    patientsService = new PatientsService(ctx.tenantConnection, new PatientNumberGeneratorService(ctx.tenantConnection), new AccountsService(ctx.tenantConnection, ctx.dataSource, ctx.tenantContext), new PdfService());
+    patientsService = ctx.patientsService;
     invoicesService = new InvoicesService(
       ctx.tenantConnection,
       ctx.tenantContext,
-      new AccountingService(ctx.tenantConnection, new JournalNumberGeneratorService(ctx.tenantConnection), ctx.tenantContext),
+      new AccountingService(
+        ctx.tenantConnection,
+        new JournalNumberGeneratorService(ctx.tenantConnection),
+        ctx.tenantContext,
+      ),
     );
     insuranceService = new InsuranceClaimsService(
       ctx.tenantConnection,
@@ -43,7 +47,11 @@ describe('InsuranceClaimsService (integration)', () => {
 
   function withActor<T>(work: () => Promise<T>): Promise<T> {
     return ctx.tenantContext.run(
-      { tenantId: ctx.tenantId, accountId: AUTHENTICATED_ACCOUNT, correlationId: 'insurance-test' },
+      {
+        tenantId: ctx.tenantId,
+        accountId: AUTHENTICATED_ACCOUNT,
+        correlationId: 'insurance-test',
+      },
       work,
     );
   }
@@ -62,11 +70,18 @@ describe('InsuranceClaimsService (integration)', () => {
     );
   }
 
-  async function makePayer(name: string, type: 'Government' | 'Private' = 'Private') {
+  async function makePayer(
+    name: string,
+    type: 'Government' | 'Private' = 'Private',
+  ) {
     return ctx.inTenant(() => insuranceService.createPayer({ name, type }));
   }
 
-  async function makePolicy(patientId: string, payerId: string, overrides: Record<string, unknown> = {}) {
+  async function makePolicy(
+    patientId: string,
+    payerId: string,
+    overrides: Record<string, unknown> = {},
+  ) {
     return ctx.inTenant(() =>
       insuranceService.createPolicy({
         patientId,
@@ -98,21 +113,25 @@ describe('InsuranceClaimsService (integration)', () => {
     expect(payer.isActive).toBe(true);
 
     await expect(
-      ctx.inTenant(() => insuranceService.createPayer({ name: 'Bad', type: 'Mutual' as never })),
+      ctx.inTenant(() =>
+        insuranceService.createPayer({ name: 'Bad', type: 'Mutual' as never }),
+      ),
     ).rejects.toThrow(BadRequestException);
   });
 
   it('deactivates/reactivates payers; deactivated payers reject new policies', async () => {
     const payer = await makePayer('CGHS', 'Government');
     await ctx.inTenant(() => insuranceService.deactivatePayer(payer.id));
-    await expect(ctx.inTenant(() => insuranceService.deactivatePayer(payer.id))).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      ctx.inTenant(() => insuranceService.deactivatePayer(payer.id)),
+    ).rejects.toThrow(ConflictException);
     await ctx.inTenant(() => insuranceService.reactivatePayer(payer.id));
 
     await ctx.inTenant(() => insuranceService.deactivatePayer(payer.id));
     const patient = await makePatient();
-    await expect(ctx.inTenant(() => makePolicy(patient.id, payer.id))).rejects.toThrow(ConflictException);
+    await expect(
+      ctx.inTenant(() => makePolicy(patient.id, payer.id)),
+    ).rejects.toThrow(ConflictException);
   });
 
   it('creates policies, validating the coverage window, copay, and references', async () => {
@@ -166,16 +185,22 @@ describe('InsuranceClaimsService (integration)', () => {
     const payer = await makePayer('Bajaj Allianz');
     const policy = await makePolicy(patient.id, payer.id);
 
-    const inside = await ctx.inTenant(() => insuranceService.checkCoverage(policy.id, '2025-06-15'));
+    const inside = await ctx.inTenant(() =>
+      insuranceService.checkCoverage(policy.id, '2025-06-15'),
+    );
     expect(inside.eligible).toBe(true);
     expect(inside.copayPercent).toBe(10);
 
-    const outside = await ctx.inTenant(() => insuranceService.checkCoverage(policy.id, '2027-06-15'));
+    const outside = await ctx.inTenant(() =>
+      insuranceService.checkCoverage(policy.id, '2027-06-15'),
+    );
     expect(outside.eligible).toBe(false);
     expect(outside.reason).toBe('outside-coverage-window');
 
     await ctx.inTenant(() => insuranceService.deactivatePolicy(policy.id));
-    const inactive = await ctx.inTenant(() => insuranceService.checkCoverage(policy.id, '2025-06-15'));
+    const inactive = await ctx.inTenant(() =>
+      insuranceService.checkCoverage(policy.id, '2025-06-15'),
+    );
     expect(inactive.eligible).toBe(false);
     expect(inactive.reason).toBe('policy-inactive');
   });
@@ -200,21 +225,29 @@ describe('InsuranceClaimsService (integration)', () => {
     // Actor derivation (section 25): the authenticated principal wins over any caller value.
     expect(claim.submittedBy).toBe(AUTHENTICATED_ACCOUNT);
 
-    const submitted = await withActor(() => insuranceService.submitClaim(claim.id));
+    const submitted = await withActor(() =>
+      insuranceService.submitClaim(claim.id),
+    );
     expect(submitted.status).toBe('Submitted');
     expect(submitted.submittedAt).not.toBeNull();
 
-    const approved = await withActor(() => insuranceService.approveClaim(claim.id, 1100));
+    const approved = await withActor(() =>
+      insuranceService.approveClaim(claim.id, 1100),
+    );
     expect(approved.status).toBe('Approved');
     expect(approved.amountApproved).toBe(1100);
     expect(approved.processedBy).toBe(AUTHENTICATED_ACCOUNT);
 
-    const paid = await withActor(() => insuranceService.markClaimPaid(claim.id));
+    const paid = await withActor(() =>
+      insuranceService.markClaimPaid(claim.id),
+    );
     expect(paid.status).toBe('Paid');
     expect(paid.processedBy).toBe(AUTHENTICATED_ACCOUNT);
 
     // markClaimPaid moves money: an 'Insurance' payment lands on the invoice (P2).
-    const invoiceAfter = await ctx.inTenant(() => invoicesService.findOne(invoice.id));
+    const invoiceAfter = await ctx.inTenant(() =>
+      invoicesService.findOne(invoice.id),
+    );
     expect(invoiceAfter.payments).toHaveLength(1);
     expect(invoiceAfter.payments[0].paymentMode).toBe('Insurance');
     expect(invoiceAfter.payments[0].amount).toBe(1100);
@@ -230,14 +263,18 @@ describe('InsuranceClaimsService (integration)', () => {
     // A one-field update must not demand policyNumber (previously the shared validator required
     // it, making the endpoint unusable for partial updates).
     const updated = await ctx.inTenant(() =>
-      insuranceService.updatePolicy(policy.id, { insuredName: 'Renamed Insured' }),
+      insuranceService.updatePolicy(policy.id, {
+        insuredName: 'Renamed Insured',
+      }),
     );
     expect(updated.insuredName).toBe('Renamed Insured');
     expect(updated.policyNumber).toBe(policy.policyNumber);
 
     // Administrative fields stay editable.
     const renumbered = await ctx.inTenant(() =>
-      insuranceService.updatePolicy(policy.id, { policyNumber: 'POL-RENUMBERED' }),
+      insuranceService.updatePolicy(policy.id, {
+        policyNumber: 'POL-RENUMBERED',
+      }),
     );
     expect(renumbered.policyNumber).toBe('POL-RENUMBERED');
   });
@@ -259,15 +296,23 @@ describe('InsuranceClaimsService (integration)', () => {
 
     // Coverage terms are the basis of approvals — frozen once claims exist (P3).
     await expect(
-      ctx.inTenant(() => insuranceService.updatePolicy(policy.id, { sumInsured: 100000 })),
+      ctx.inTenant(() =>
+        insuranceService.updatePolicy(policy.id, { sumInsured: 100000 }),
+      ),
     ).rejects.toThrow(ConflictException);
     await expect(
-      ctx.inTenant(() => insuranceService.updatePolicy(policy.id, { coverageEndDate: '2030-12-31' })),
+      ctx.inTenant(() =>
+        insuranceService.updatePolicy(policy.id, {
+          coverageEndDate: '2030-12-31',
+        }),
+      ),
     ).rejects.toThrow(ConflictException);
 
     // Administrative fields are still fine.
     const updated = await ctx.inTenant(() =>
-      insuranceService.updatePolicy(policy.id, { insuredName: 'Still Editable' }),
+      insuranceService.updatePolicy(policy.id, {
+        insuredName: 'Still Editable',
+      }),
     );
     expect(updated.insuredName).toBe('Still Editable');
   });
@@ -311,7 +356,9 @@ describe('InsuranceClaimsService (integration)', () => {
     const policy = await makePolicy(patient.id, payer.id);
     await ctx.inTenant(() => insuranceService.deactivatePayer(payer.id));
 
-    const coverage = await ctx.inTenant(() => insuranceService.checkCoverage(policy.id, '2026-06-01'));
+    const coverage = await ctx.inTenant(() =>
+      insuranceService.checkCoverage(policy.id, '2026-06-01'),
+    );
     expect(coverage.eligible).toBe(false);
     expect(coverage.reason).toBe('payer-inactive');
   });
@@ -364,7 +411,9 @@ describe('InsuranceClaimsService (integration)', () => {
       }),
     );
     await ctx.inTenant(() => insuranceService.submitClaim(claim.id, STAFF_ID));
-    await ctx.inTenant(() => insuranceService.rejectClaim(claim.id, 'Not covered', STAFF_ID));
+    await ctx.inTenant(() =>
+      insuranceService.rejectClaim(claim.id, 'Not covered', STAFF_ID),
+    );
 
     // The rejected 1200 claim must not count against the 1500 cap.
     const second = await ctx.inTenant(() =>
@@ -396,7 +445,9 @@ describe('InsuranceClaimsService (integration)', () => {
       }),
     );
     await ctx.inTenant(() => insuranceService.submitClaim(claimA.id, STAFF_ID));
-    await ctx.inTenant(() => insuranceService.approveClaim(claimA.id, 1000, STAFF_ID));
+    await ctx.inTenant(() =>
+      insuranceService.approveClaim(claimA.id, 1000, STAFF_ID),
+    );
 
     const claimB = await ctx.inTenant(() =>
       insuranceService.createClaim({
@@ -411,7 +462,9 @@ describe('InsuranceClaimsService (integration)', () => {
 
     // 1000 (already approved) + 1000 would total 2000, over the policy's sumInsured of 1500.
     await expect(
-      ctx.inTenant(() => insuranceService.approveClaim(claimB.id, 1000, STAFF_ID)),
+      ctx.inTenant(() =>
+        insuranceService.approveClaim(claimB.id, 1000, STAFF_ID),
+      ),
     ).rejects.toThrow(BadRequestException);
   });
 
@@ -432,9 +485,9 @@ describe('InsuranceClaimsService (integration)', () => {
     );
 
     // Cannot approve a Draft claim.
-    await expect(ctx.inTenant(() => insuranceService.approveClaim(claim.id, 500))).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      ctx.inTenant(() => insuranceService.approveClaim(claim.id, 500)),
+    ).rejects.toThrow(ConflictException);
     // Amount validation on creation.
     await expect(
       ctx.inTenant(() =>
@@ -450,22 +503,24 @@ describe('InsuranceClaimsService (integration)', () => {
 
     await ctx.inTenant(() => insuranceService.submitClaim(claim.id));
     // Approval above claimed amount is rejected.
-    await expect(ctx.inTenant(() => insuranceService.approveClaim(claim.id, 2000))).rejects.toThrow(
-      BadRequestException,
-    );
+    await expect(
+      ctx.inTenant(() => insuranceService.approveClaim(claim.id, 2000)),
+    ).rejects.toThrow(BadRequestException);
     // Rejection requires remarks.
-    await expect(ctx.inTenant(() => insuranceService.rejectClaim(claim.id, '  '))).rejects.toThrow(
-      BadRequestException,
+    await expect(
+      ctx.inTenant(() => insuranceService.rejectClaim(claim.id, '  ')),
+    ).rejects.toThrow(BadRequestException);
+    const rejected = await ctx.inTenant(() =>
+      insuranceService.rejectClaim(claim.id, 'Not covered'),
     );
-    const rejected = await ctx.inTenant(() => insuranceService.rejectClaim(claim.id, 'Not covered'));
     expect(rejected.status).toBe('Rejected');
     // A rejected claim cannot be paid.
-    await expect(ctx.inTenant(() => insuranceService.markClaimPaid(claim.id))).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      ctx.inTenant(() => insuranceService.markClaimPaid(claim.id)),
+    ).rejects.toThrow(ConflictException);
   });
 
-  it('rejects claims against another patient\'s policy or invoice', async () => {
+  it("rejects claims against another patient's policy or invoice", async () => {
     const patientA = await makePatient();
     const patientB = await makePatient();
     const payer = await makePayer('Tata AIG');
