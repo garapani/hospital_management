@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -246,8 +247,25 @@ export class PharmacyDispensingService {
           manager,
         );
 
+      // The dispensing id is generated up front so the FEFO stock locks are taken BEFORE the
+      // dispensing row is inserted. Billing's WalkInPharmacyChargeSubscriber captures the charge
+      // from that insert (same transaction), and the order-routed path takes the same order:
+      // stock_balances row locks first, then the patient's charge_capture advisory/invoice locks
+      // (Dev Standards §160 lock-order note). Inserting first would acquire charge_capture before
+      // the stock locks and create a lock-order inversion against order-routed dispensing.
+      const dispensingId = randomUUID();
+
+      await this.fefoStockDecrement.decrementInTransaction(manager, {
+        itemId: input.inventoryItemId,
+        quantity,
+        transactionType: 'PharmacyDispense',
+        referenceId: dispensingId,
+        recordedBy: dispensedBy,
+      });
+
       const dispensing = await dispensingRepository.save(
         dispensingRepository.create({
+          id: dispensingId,
           orderItemId: null,
           patientId: input.patientId,
           inventoryItemId: input.inventoryItemId,
@@ -258,14 +276,6 @@ export class PharmacyDispensingService {
           dispensedAt: new Date(),
         }),
       );
-
-      await this.fefoStockDecrement.decrementInTransaction(manager, {
-        itemId: input.inventoryItemId,
-        quantity,
-        transactionType: 'PharmacyDispense',
-        referenceId: dispensing.id,
-        recordedBy: dispensedBy,
-      });
 
       // No explicit billing call here: the inserted Dispensed walk-in row drives billing's
       // WalkInPharmacyChargeSubscriber inside this same transaction (fail-loud — a pricing

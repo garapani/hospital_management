@@ -35,6 +35,7 @@ describe('PharmacyDispensingService (integration)', () => {
   let patientsService: TenantTestContext['patientsService'];
   let billingSettingsService: BillingSettingsService;
   let hsnSacTaxRatesService: HsnSacTaxRatesService;
+  let invoicesService: InvoicesService;
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'pharmacy_dispensing' });
@@ -53,13 +54,14 @@ describe('PharmacyDispensingService (integration)', () => {
     // Billing reacts to walk-in dispensing rows through its own subscriber (the service has no
     // billing dependency); register it on this spec's standalone DataSource, matching Nest's
     // OnModuleInit wiring in the real app.
+    invoicesService = new InvoicesService(
+      ctx.tenantConnection,
+      ctx.tenantContext,
+      accountingService,
+    );
     new WalkInPharmacyChargeSubscriber(
       ctx.dataSource,
-      new InvoicesService(
-        ctx.tenantConnection,
-        ctx.tenantContext,
-        accountingService,
-      ),
+      invoicesService,
     ).onModuleInit();
     dispensingService = new PharmacyDispensingService(
       ctx.tenantConnection,
@@ -1104,6 +1106,70 @@ describe('PharmacyDispensingService (integration)', () => {
         ),
       );
       expect(invoice?.totalAmount).toBe(0);
+    });
+
+    it('refuses to reverse a walk-in sale once the charge has a recorded payment, and rolls the stock credit back', async () => {
+      const patient = await makePatient('4470000107');
+      const item = await makePricedDrugItem('otc-paid-conflict', 40);
+      const batch = await seedBatch(
+        item.id,
+        'BATCH-OTC-PAID',
+        daysFromNow(30),
+        10,
+      );
+
+      const dispensing = await withActor(() =>
+        dispensingService.createWalkInSale({
+          patientId: patient.id,
+          inventoryItemId: item.id,
+          quantity: 2,
+        }),
+      );
+
+      const [invoiceItem] = await ctx.inTenant(() =>
+        ctx.tenantConnection.runInTenantSchema((manager) =>
+          manager
+            .getRepository(InvoiceItem)
+            .find({ where: { sourceOrderItemId: dispensing.id } }),
+        ),
+      );
+      expect(invoiceItem).toBeDefined();
+      await withActor(() =>
+        invoicesService.recordPayment(invoiceItem.invoiceId, {
+          amount: 10,
+          paymentMode: 'Cash',
+        }),
+      );
+
+      await expect(
+        withActor(() => dispensingService.reverseDispensing(dispensing.id)),
+      ).rejects.toThrow(ConflictException);
+
+      // The subscriber's void charge throws ConflictException inside reverseDispensing's
+      // transaction (paid invoice cannot be auto-voided) — the stock credit, reversal stock
+      // transactions and status change must all roll back with it.
+      const balance = await ctx.inTenant(() =>
+        ctx.tenantConnection.runInTenantSchema((manager) =>
+          manager
+            .getRepository(StockBalance)
+            .findOne({ where: { stockBatchId: batch.id } }),
+        ),
+      );
+      expect(Number(balance?.availableQuantity)).toBe(8); // still 10 - 2: credit rolled back
+
+      const reloaded = await ctx.inTenant(() =>
+        dispensingService.findOne(dispensing.id),
+      );
+      expect(reloaded.status).toBe('Dispensed');
+
+      const remainingItems = await ctx.inTenant(() =>
+        ctx.tenantConnection.runInTenantSchema((manager) =>
+          manager
+            .getRepository(InvoiceItem)
+            .find({ where: { sourceOrderItemId: dispensing.id } }),
+        ),
+      );
+      expect(remainingItems).toHaveLength(1); // charge still intact
     });
 
     it('charges IGST instead of CGST+SGST on a walk-in sale when the patient is out of state', async () => {
