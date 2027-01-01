@@ -140,14 +140,21 @@ domain modules (`accounts`, `admissions`, `billing`, `patients`, etc.) as plain 
 separate Nx projects — Layer A's project-graph-based rule can't see inside it. `eslint-plugin-boundaries`
 fills that gap, tagging folders under `apps/api/src` into three tiers:
 
-- `scope:platform` (`app`, `database`, `rbac`, `audit`, `auth`, `testing`) — composition-adjacent
-  code (DI wiring, DB/DataSource config, tenant provisioning/seed runners, the shared
-  platform-tenant id helper, shared test fixtures) that legitimately reads across every domain.
-  Restricting what this tier can read isn't the goal; stopping domain-to-domain leakage is.
+- `scope:platform` (`app`, `database`, `rbac`, `audit`, `auth`, `testing`, `common`, `openapi`,
+  `outbox`, plus top-level `src/*.ts` files) — composition-adjacent code (DI wiring, DB/DataSource
+  config, tenant provisioning/seed runners, the shared platform-tenant id helper, shared test
+  fixtures, global filters/middleware, OpenAPI tooling, the shared event-outbox entity, and
+  bootstrap/cross-cutting root files) that legitimately reads across every domain. Restricting
+  what this tier can read isn't the goal; stopping domain-to-domain leakage is.
 - `domain:<name>` — one tag per business module. May depend on `scope:platform` and on a short,
   explicit allow-list of sanctioned domain-to-domain edges (see below) — nothing else.
 - `scope:reporting` (`reporting`) — the cross-domain read-side event archiver, allowed to depend on
   any domain by design. No domain may depend back on it.
+
+`src/assets/` (static icons) has no TypeScript sources and is the one documented top-level-folder
+exclusion from `boundaries/*` coverage; every other top-level `apps/api/src` domain folder has a
+`domain:<name>` tag (37 domain element types in `eslint.config.mjs`, covering the 35 domain
+folders — `clinical/` splits into `vitals`/`encounters`/`triage`).
 
 **The sanctioned domain-to-domain allow-list** (every other edge, including each one's reverse, is
 rejected):
@@ -156,38 +163,65 @@ rejected):
 |---|---|---|
 | `admissions` | `appointments`, `clinical-triage`, `master-data`, `patients` | Admission workflow reads appointments/triage/departments/patients |
 | `appointments` | `master-data`, `patients` | Validates the patient + department/capacity before booking |
-| `billing` | `patients` | Invoice/deposit/export patient lookups |
+| `billing` | `accounting`, `patients` | Posts automatic journal entries through `AccountingService` (§63); invoice/deposit/export patient lookups |
 | `clinical-encounters` | `patients` | Patient-existence guard for notes/diagnoses/prescriptions |
 | `clinical-triage` | `patients` | `linkPatient` validates the patient; specs also seed patient fixtures |
 | `clinical-vitals` | `patients` | Test-fixture seeding only — no production patient dependency |
+| `fixed-assets` | `accounting` | Depreciation accrual posts journal entries through `AccountingService` (§65/§91) |
+| `insurance` | `billing` | Settlement creates/updates the invoice/payment and writes off the covered balance through `InvoicesService` (§88) |
+| `lab` | `orders` | Requisitions/order-cancellation work through `OrdersService` (§23) |
+| `notifications` | `accounts`, `admissions`, `appointments` | Subscribers react to admissions/appointments entity changes; recipient accounts are resolved from the accounts table/`Account` entity |
 | `orders` | `patients` | Validates the patient an order is placed for |
+| `packages` | `tenants` | Resolves a hospital's package code from the tenant registry |
+| `patient-portal` | `appointments`, `billing`, `clinical-encounters`, `lab`, `orders`, `patients`, `radiology` | Read-side aggregator for a portal user's own visits, bills, encounters, reports, orders and patient record |
 | `patients` | `accounts` | Creates/deactivates patient-portal accounts through `AccountsService` |
-| `tenants` | `accounts` | Creates the tenant's bootstrap admin through `AccountsService` |
-| `tenants` | `master-data` | Seeds initial departments from the global catalog on provisioning |
+| `payroll` | `accounting` | Payroll runs post the salary journal through `AccountingService` (§90) |
+| `pharmacy` | `inventory`, `orders` | Consumes inventory stock/batches and the FEFO decrement service (§18); completes/cascades order items through `OrdersService` (§23). No `→ billing` edge: billing reacts to walk-in dispensing rows via its own subscriber (§160) |
+| `platform-billing` | `packages`, `tenants` | Vendor subscription billing reads the package catalog and tenant registry |
+| `platform-branding` | `tenants` | Validates the hospital tenant through `TenantsService` |
+| `radiology` | `orders` | Requisitions/order-cancellation work through `OrdersService` (§23) |
+| `tenants` | `accounts`, `master-data`, `packages`, `platform-branding` | Provisioning creates the bootstrap admin through `AccountsService`, seeds departments from the global catalog, resolves package defaults through `PackagesService`, and creates the initial branding row |
 
 A new domain module added in a future phase must either reuse one of these existing edges or have
 the allow-list explicitly extended in code review — that friction is deliberate, not an oversight.
 
-**Test-fixture-only edges are path-scoped, not part of the production graph.** Two spec files
-legitimately seed or drive another domain; each allowance is restricted to that exact file:
+**Test-fixture-only edges are path-scoped, not part of the production graph.** A spec file that
+legitimately drives or seeds another domain's flow gets an allowance restricted to that exact
+file; production code in the same domain still fails `boundaries/dependencies`:
 
 | From (spec file only) | To | Why |
 |---|---|---|
 | `accounts` — `src/accounts/audit-wiring.integration-spec.ts` | `tenants` | Inserts a `tenants` registry row to verify audit `recordId` resolves from `Tenant.hospitalId`; production accounts code relies on `scope:platform` instead |
-| `billing` — `src/billing/charge-capture.integration-spec.ts` | `orders` | Drives `OrdersService` through `AppModule` for the cross-module charge-capture flow; production billing never imports orders |
+| `billing` — `src/billing/charge-capture.integration-spec.ts` | `inventory`, `lab`, `orders`, `pharmacy`, `radiology` | Drives the order-routed charge-capture flow through `AppModule` for every order item type; production billing imports none of these domains |
+| `directory` — `src/directory/directory.service.integration-spec.ts` | `billing`, `employee`, `inventory`, `lab`, `master-data`, `orders`, `radiology` | Seeds one row per resolved domain to verify the bulk id→display-name endpoint across all of them |
+| `fraction` — `src/fraction/fraction-reversal.subscriber.integration-spec.ts` | `billing` | Drives an invoice through `InvoicesService` to prove the subscriber reverses fraction entries on cancel/return |
+| `fraction` — `src/fraction/fraction.service.integration-spec.ts` | `accounting`, `billing` | Creates invoices and asserts the journal postings produced through `AccountingService` |
+| `insurance` — `src/insurance/insurance-claims.service.integration-spec.ts` | `accounting` | Asserts the settlement journal postings made through `AccountingService` (the billing edge is production) |
+| `inventory` — `src/inventory/inventory-catalog.service.integration-spec.ts` | `orders`, `pharmacy` | Drives `PharmacyDispensingService` through an order item to verify stock consumption/guards across inventory → orders → pharmacy |
+| `orders` — `src/orders/order-cancellation-cascade.integration-spec.ts` | `inventory`, `lab`, `pharmacy`, `radiology` | Cancels orders routed to each workflow domain to assert every cascade response |
+| `patient-portal` — `src/patient-portal/patient-portal.service.integration-spec.ts` | `accounting` | Asserts the ledger postings behind a portal bill through `AccountingService` |
+| `pharmacy` — `src/pharmacy/pharmacy-dispensing.service.integration-spec.ts` | `accounting`, `billing` | End-to-end walk-in sale billing test: configures billing settings/GST and asserts invoice/item/ledger state created by billing's `WalkInPharmacyChargeSubscriber`; production pharmacy imports neither |
 
 These use `from: { element: { type }, file: { path: '**/<file>' } }` — the plugin's element
 patterns are folder-scoped, so a single-file exception must be a file-path selector rather than a
-new element type. Verified in Phase 7.1: adding a production import from `accounts` to `tenants`
-or from `billing` to `orders` still fails `boundaries/dependencies`, while the two spec files
-above pass.
+new element type. Verified in Phase 7.1 and re-verified in Phase 7.7 with temporary probes:
+adding a production import from any tagged domain to a domain it has no policy for (for example
+`pharmacy` → `billing`, `inventory` → `master-data`, `lab` → `patients`) still fails
+`boundaries/dependencies`, while the spec files above and `scope:platform` / `scope:reporting`
+reads pass.
 
-**Fixture dependencies are not domain edges.** A spec in another domain that needs a
-`PatientsService` fixture must take the account service from
-`TenantTestContext.accountsService` (a `scope:platform` fixture) instead of importing
-`AccountsService` from the `accounts` domain. Phase 7.1 migrated 7 specs (`admissions`, `billing`
-×3, `clinical-triage`, `clinical-vitals`, `orders`) to do this; `accounts` therefore appears only
-as a real production dependency of `patients` and `tenants`, not as a test-fixture edge.
+**Fixture dependencies are not domain edges.** A spec in another domain that needs an account or
+patient fixture takes it from `TenantTestContext.accountsService` /
+`TenantTestContext.patientsService` (both `scope:platform` fixtures) instead of importing
+`AccountsService`/`PatientsService`. Phase 7.1 migrated 7 specs (`admissions`, `billing` ×3,
+`clinical-triage`, `clinical-vitals`, `orders`) to `ctx.accountsService`; Phase 7.7 migrated the
+remaining accounts/patient fixture wiring (`directory`, `fraction`, `insurance`, `inventory`,
+`lab`, `marketing`, `maternity`, `notifications`, `ot`, `patient-portal`, `pharmacy`, `radiology`,
+`ssu`, `vaccination`). `src/testing/fixture-rows.ts` adds platform-scope row seeders
+(`seedStaffAccountRow`, `seedDepartmentRow`, `seedWardRow`, `seedBedRow`) for specs that only need
+a backing row (`helpdesk`, `inventory-requisition`, `notifications`). Accounts and patients
+therefore appear only as real production dependencies or path-scoped cross-module integration
+specs, never as ad-hoc fixture wiring.
 
 **The platform-tenant helper lives in platform scope.** `PLATFORM_TENANT_ID` /
 `resolvePlatformTenantId()` moved from `src/tenants/platform-tenant.ts` to
@@ -199,26 +233,21 @@ compatibility re-export until remaining imports migrate. No `accounts → tenant
 remains. `patients → accounts` has no reverse edge (`accounts` never imports `patients`), so
 neither sanctioned pair forms a cycle.
 
-**Domain-tag coverage (Phase 7.1, 2026-12-31): §23's four tags were never committed.** §23 below
-states that `lab`, `radiology`, `pharmacy`, and `inventory` were tagged; no revision of
-`eslint.config.mjs` has ever contained those tags (`git log -S 'domain:lab' -- eslint.config.mjs`
-is empty), and the elements list still tags only 11 domains. 27 other top-level `apps/api/src`
-folders (`accounting`, `assets`, `cssd`, `directory`, `employee`, `fixed-assets`, `fraction`,
-`helpdesk`, `insurance`, `inventory`, `lab`, `marketing`, `maternity`, `notifications`, `nursing`,
-`ot`, `outbox`, `packages`, `patient-portal`, `payroll`, `pharmacy`, `platform-billing`,
-`platform-branding`, `radiology`, `ssu`, `vaccination`, `ward-supply`) sit outside
-`eslint-plugin-boundaries`' coverage. Adding the four tags with only §23's sanctioned edges
-(`pharmacy → inventory`, `lab/radiology/pharmacy → orders`) was measured on the post-7.1 tree:
-**53 errors across 20 unique edges remain**, including three production edges that need an
-architecture decision — `pharmacy → billing` (walk-in pharmacy-sale charge capture via
-`InvoicesService`), `inventory → master-data` (department lookup in requisition), and
-`lab → patients` (report-patient lookup) — plus 17 test-fixture edges (e.g. `billing → lab`,
-`pharmacy`, `inventory` in the charge-capture spec; `orders → lab`, `radiology`, `pharmacy`,
-`inventory` in the order-cancellation-cascade spec; `lab`/`radiology`/`pharmacy`/`inventory` →
-`accounts`/`patients` fixture wiring). That is broader than a lint-gate fix, so the tags were
-deliberately **not** added in Phase 7.1. Follow-up: a dedicated task should add tags for all
-untagged domains, adjudicate the three production edges, and route fixture wiring through
-`scope:platform` helpers.
+**Domain-tag coverage is complete (Phase 7.7, 2027-01-01).** §23 below stated that `lab`,
+`radiology`, `pharmacy`, and `inventory` were tagged from 2026-08-14, but no revision of
+`eslint.config.mjs` had ever contained those tags; Phase 7.1 measured only 11 tagged domains and
+53 residual errors across 20 edges. Phase 7.7 tagged every remaining top-level domain folder (26
+new domain element types, including `lab`, `radiology`, `pharmacy`, `inventory`), moved
+`common`/`openapi`/`outbox` and top-level `src/*.ts` into `scope:platform`, and documented
+`src/assets/` as the only non-code exclusion. The allow-list above matches the config exactly,
+and the three production edges that needed a design decision were **refactored, not allow-listed**
+— `pharmacy → billing`, `inventory → master-data`, `lab → patients` (design and verification in
+§160). The 17 fixture/spec edges from 7.1, plus the additional ones exposed by tagging the
+remaining domains, were fixed through the sanctioned patterns above: platform fixture helpers for
+fixture wiring and exact-file allowances for the genuinely cross-module integration specs listed
+in the table. `pnpm exec nx lint api` reports 0 errors (181 pre-existing warnings, unchanged);
+enforcement was probed by temporarily adding forbidden imports to tagged domains (each flagged)
+and to `scope:platform`/`scope:reporting` probes (allowed).
 
 **Verified negative example** (a real, captured `nx lint api` run — a `patients` module file was
 temporarily made to import from `admissions`, the reverse of the one sanctioned edge):
@@ -1030,6 +1059,14 @@ actually committed. `eslint.config.mjs` had no `domain:lab`/`radiology`/`pharmac
 at HEAD, so the blind spot is still open. Adding them now was measured at 53 residual errors,
 including three unadjudicated production edges; see §7's "Domain-tag coverage" note and the
 proposed follow-up task.
+
+**Resolved (2027-01-01, Phase 7.7):** the blind spot is closed. `lab`, `radiology`, `pharmacy`,
+`inventory` and the other 22 previously untagged top-level domain folders are now tagged, the
+`pharmacy → inventory` and `lab`/`radiology`/`pharmacy → orders` edges described above are in the
+committed allow-list, and the three production edges that were unadjudicated at 7.1
+(`pharmacy → billing`, `inventory → master-data`, `lab → patients`) were refactored away with no
+allow-list entry. See §7's "Domain-tag coverage is complete" note and §160 for the designs and
+verification.
 
 **Lab/Radiology/Pharmacy were bypassing `OrdersService` and calling Billing directly — both violations
 the new tagging would have caught.** Each workflow service's `verify()`/`dispenseDrug()` reached into
@@ -6352,3 +6389,73 @@ compares field names only (see above).
 
 When adding a new typed frontend call, add the response DTO and decorator in the same change; the
 contract check now rejects an undocumented response rather than merely counting it.
+
+## 160. Every api domain is boundary-tagged; three production edges refactored away (Phase 7.7)
+
+**Coverage.** `apps/api/src` had 11 tagged domains and 30 top-level folders outside
+`boundaries/*` enforcement; §7 claimed `lab`/`radiology`/`pharmacy`/`inventory` were tagged, but
+they were not. Phase 7.7 tags every remaining domain folder (26 new `domain:*` element types) and
+moves `common/`, `openapi/`, `outbox/` and top-level `src/*.ts` files into `scope:platform`.
+`src/assets/` holds only static images and is documented as the one non-code exclusion. The
+commit to `backend/code/eslint.config.mjs` (a repo-protected config file) was explicitly approved
+by the Tech Lead (2027-01-01); the allow-list and the path-scoped spec exceptions are recorded in
+§7 and match the config. No lint suppressions were added: `nx lint api` reports 0 errors and the
+same 181 pre-existing warnings as before. The 17 fixture/spec edges measured in 7.1, plus the
+additional ones exposed by tagging the remaining domains, were fixed by moving fixture wiring to
+`scope:platform` helpers (`TenantTestContext.patientsService` plus `src/testing/fixture-rows.ts`
+row seeders) and path-scoping the genuinely cross-module integration specs listed in §7.
+
+**`pharmacy → billing`: billing reacts to walk-in dispensing rows instead of pharmacy calling
+billing.** `WalkInPharmacyChargeSubscriber` (in `billing/`, registered via `OnModuleInit` on the
+DataSource like `ChargeCaptureSubscriber` and `FractionReversalSubscriber`) filters
+`pharmacy_dispensings` by table name — no pharmacy entity import, so no `billing → pharmacy` edge
+is created. `afterInsert` of a `Dispensed` row with `orderItemId` null calls
+`InvoicesService.captureChargeForWalkInPharmacySale`; `afterUpdate` to `Reversed` for a walk-in
+row calls `voidWalkInPharmacySaleCharge`. Both use `event.manager`, so they run in the caller's
+sale/reversal transaction and remain fail-loud: an unpriced item or a paid-invoice conflict rolls
+the stock/sale transaction back (the pharmacy spec still pins these rollbacks, dedup, reversal
+and IGST/HSN cases). `PharmacyDispensingService` no longer injects `InvoicesService`, and
+`PharmacyModule` no longer imports `BillingModule`.
+
+**`inventory → master-data`: department existence is a tenant-scoped read.**
+`InventoryRequisitionService.createRequisition` only used `MasterDataService.getDepartment(id)`
+to prove the row exists. It now runs `SELECT id FROM departments WHERE id = $1 AND "deletedAt" IS
+NULL` through the tenant connection, preserving the soft-delete exclusion and the same 404
+message; `InventoryModule` no longer imports `MasterDataModule`.
+
+**`lab → patients`: report patient fields are a tenant-scoped projection.**
+`LabWorkflowService.findReportPatient` reads `firstName`, `lastName`, `phoneNumber` and
+`patientNo` from the tenant's `patients` row with `isActive = true AND deletedAt IS NULL`,
+throwing the same `Patient with ID "<id>" not found` error as `PatientsService.findOne`. Report
+and specimen-label PDF output, and the report/specimen PDF integration specs, are unchanged;
+`LabModule` no longer imports `PatientsModule`.
+
+**Verification (local dev stack: `DB_PORT=5435`, `REDIS_PORT=6380`,
+`OBJECT_STORAGE_PORT=9002`).** `pnpm exec nx typecheck api --skip-nx-cache` — passed (exit 0);
+`pnpm exec nx lint api --skip-nx-cache` — 0 errors, 181 warnings (unchanged baseline);
+`pnpm exec nx format:check --base=remotes/origin/main` — exit 0. Targeted refactored-
+edge specs (`pharmacy-dispensing.service`, `inventory-requisition.service`,
+`lab-workflow.service`, `lab-report-pdf`, `lab-audit-wiring`) — 5 suites / 55 tests passed. All
+specs in the refactored fixture domains (`directory`, `fraction`, `helpdesk`, `insurance`,
+`inventory`, `lab`, `marketing`, `maternity`, `notifications`, `ot`, `patient-portal`,
+`pharmacy`, `radiology`, `ssu`, `vaccination`) — 33 suites / 292 tests passed. Boundary
+enforcement was probed with temporary files (since removed): imports from `accounting` to `lab`,
+`pharmacy` to `billing`, `inventory` to `master-data` and `lab` to `patients` each produced
+`boundaries/dependencies` errors, while `scope:platform` (`outbox`, `testing`) and
+`scope:reporting` reads passed; `src/main.ts` and top-level root files are tagged platform.
+The full `api:test` run reported 160 of 163 suites passing (1394 passed, 1 skipped, 3 failed
+tests in `privacy-config.controller`, `tenant-test-context` and `patient-portal.controller`).
+The first two showed Postgres connection-timeout/400 symptoms under parallel load; the
+patient-portal failure was a 120s timeout in the cache-control test on that run (and a 401→200
+on the immediate `--onlyFailures` rerun). All three suites passed when rerun focused together
+(3 suites / 20 tests), and `patient-portal.controller` also passed alone — the same
+shared-DB/parallel-load contention pattern documented in §59, not a reproduced production
+failure. CI is the final gate for the full suite.
+
+**Deliberately left out.** No migration, RBAC seed, permission, DTO or OpenAPI change; no
+frontend edits; `pending-tasks.md` is owned by the Orchestrator. The inventory and lab
+tenant-scoped reads intentionally bypass the other domain's service for an existence check /
+display projection — they must be revisited if `departments` or `patients` change shape. The
+`clinical-vitals → patients` allow-list entry remains (its only current use is test fixtures),
+unchanged from §7. The protected-config edit needed Tech Lead sign-off; no other protected file
+was touched.
