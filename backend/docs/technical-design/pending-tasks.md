@@ -1050,6 +1050,23 @@ inside the task.
   outbox pending/attempt backlog, failed backups) routed to an on-call channel, and record a
   firing/resolution drill. Acceptance: rules are provisioned, fire in a drill, and the route to
   the operator is documented in the Runbook.
+  **Implementation (2027-01-01, pending critic audit):** root commits `2f7935b` (alert rules,
+  Alertmanager, operational metrics, backup heartbeat, drill harness) and `f5e2948` (Runbook §10
+  and Deployment-Guide §11); CI run `53157511217` green (163 passed/1 skipped suites, 1395
+  passed/1 skipped tests; typecheck/lint for 9 projects). `/api/metrics` now exposes
+  `vaidya_database_up` and outbox gauges across live tenant schemas; blackbox probes cover
+  `/api/health` and `/api/health/ready`; the backup scripts write an atomic textfile heartbeat
+  for success and failure (preserving last success) and no longer mask failures behind `|| echo`.
+  12 rules cover API liveness/readiness, metrics scrape, database, outbox pending/attempt/failure/
+  collection, and backup failed/stale/heartbeat-missing/metrics-unavailable; Alertmanager routes
+  to the shared ops webhook via the mandatory `OPS_ALERT_WEBHOOK_URL` env value rendered from a
+  committed template (secret never committed), with `send_resolved: true`. promtool validated the
+  config and all 12 rules; the isolated drill fired and resolved the 8 required-category alerts
+  through a local webhook receiver. Out of scope: paging/escalation/inhibition, object-storage
+  and WAL/PITR alerts, and the Runbook §6 on-call owner placeholder. Operator actions:
+  `OPS_ALERT_WEBHOOK_URL` must be set before bringing up the alerting services, and host-cron
+  backups must set `BACKUP_METRICS_DIR` to the host directory mounted into node-exporter. Local
+  full suite/CI green; shared dev containers and DB untouched.
 - [ ] **7.10 Contract scanner coverage for `this.api` services.** Added 2026-12-31 from the final
   7.5 critic audit: both scanners only match `this.apiClient.*`, but 15 of the 39 frontend
   `*-api.service.ts` files at that time injected ApiClientService as `api` and called `this.api.*` (124 calls:

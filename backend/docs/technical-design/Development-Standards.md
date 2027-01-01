@@ -6270,3 +6270,39 @@ loosened.
 frontend responses without a Swagger response schema rise from 175 to 305 (response-field checks
 now cover 34 responses / 548 fields instead of 22 / 385). That is work for pending-tasks 7.8,
 not a regression from this change.
+
+## 158. Alerting rules are versioned with promtool tests; operational metrics and a backup heartbeat feed Prometheus (Phase 7.9)
+
+**Rules and routing.** Alert rules live in `backend/code/deploy/prometheus/rules/` and load through
+the Prometheus `/etc/prometheus/rules` mount. Every rule has a firing/resolution test in
+`backend/code/deploy/prometheus/tests/` run with `promtool test rules`; validate the rendered prod
+config with `promtool check config` and the drill with `backend/code/scripts/alerting-drill.sh`.
+The drill uses its own compose project, scratch Postgres, localhost-only ports and a local
+webhook receiver, then removes its containers/volume. Alertmanager is provisioned in the prod
+compose (host-local 127.0.0.1:9093). It routes to a generic webhook with `send_resolved: true`,
+`group_by: [alertname, severity]`, `group_wait: 10s`, `group_interval: 1m`, `repeat_interval: 4h`.
+The webhook URL is a mandatory host `.env` value `OPS_ALERT_WEBHOOK_URL`, rendered at container
+start from `deploy/alertmanager/alertmanager.yml.tmpl` into `/tmp/alertmanager.yml`; never commit
+the URL.
+
+**Signals.** The existing `/api/metrics` endpoint exposes `vaidya_database_up` and
+`vaidya_outbox_{pending_events,retrying_events,failed_events,oldest_pending_age_seconds}` summed
+over every live tenant schema (skipping schemas without `outbox_events`), plus
+`vaidya_outbox_collection_up`. `OperationalMetricsService` polls every 15s
+(`OPS_METRICS_POLL_INTERVAL_MS`), unrefs its timer, is disabled under `NODE_ENV=test`, and
+exposes `collectOnce()` for tests. Blackbox exporter probes `/api/health` and
+`/api/health/ready` and accepts only HTTP 200. The backup scripts write an atomic
+`vaidya_backup.prom` textfile (0644) for node-exporter's textfile collector on both success and
+failure: last run/success timestamps, last-run success flag and duration. A failed run must not
+be masked by a shell `|| echo`; return non-zero so the heartbeat is truthful. The 12 rules cover
+API liveness/readiness, metrics scrape, database unavailable, outbox pending/attempt/failure/
+collection, and backup failed/stale/heartbeat-missing/metrics-unavailable; annotations point to
+Runbook §10. The drill exercises the 8 required-category alerts; longer-window and scrape-failure
+rules are covered by promtool tests.
+
+**Operator actions.** Set `OPS_ALERT_WEBHOOK_URL` in the host `.env` before starting
+`alertmanager`, `blackbox-exporter`, `node-exporter` and `prometheus`; recreate Prometheus when
+rules/config change. Host-cron backup jobs must set `BACKUP_METRICS_DIR` to the host backups
+directory mounted into node-exporter or the backup signals will not be seen. Out of scope:
+paging/escalation/inhibition, object-storage and WAL/PITR backup alerts (no script/PITR enabled
+today), and the Runbook §6 on-call owner placeholder.
