@@ -14,7 +14,9 @@ follows the PRD's own phase order — no reason to re-litigate that). **Exceptio
 Track" for the lighter process it's worked under. **Exception, as of 2026-12-31:** **Phase 7 —
 Stabilization** (bottom of this file) jumps ahead of all remaining feature work. Its Step 1
 (green baseline) is a hard gate: no new features until backend and frontend tests, typecheck,
-lint, formatting, and the OpenAPI contract check are all green.
+lint, formatting, and the OpenAPI contract check are all green. **Exception, as of 2027-01-01:**
+**Phase 8 — GST and DPDP** is the Tech Lead-directed active scope; its ordered tasks are in the
+Phase 8 section below. Phase 7 follow-ups 7.6–7.10 remain open.
 
 ## MVP hardening (fast track)
 
