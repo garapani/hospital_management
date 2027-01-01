@@ -14,6 +14,7 @@ describe('BillingSettingsController (e2e)', () => {
   let app: INestApplication;
   let ctx: TenantTestContext;
   let token: string;
+  let billingReadToken: string;
 
   beforeAll(async () => {
     ctx = await setupTenantTestContext({ namePrefix: 'billing_settings_ctrl' });
@@ -21,7 +22,12 @@ describe('BillingSettingsController (e2e)', () => {
     token = await signTestToken({
       sub: '00000000-0000-4000-8000-0000000000a1',
       hospitalId: ctx.tenantId,
-      permissions: ['master-data.manage'],
+      permissions: ['master-data.manage', 'billing.read'],
+    });
+    billingReadToken = await signTestToken({
+      sub: '00000000-0000-4000-8000-0000000000a2',
+      hospitalId: ctx.tenantId,
+      permissions: ['billing.read'],
     });
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -47,9 +53,26 @@ describe('BillingSettingsController (e2e)', () => {
   it('fails with 401/403 when updating billing settings', async () => {
     const res = await request(app.getHttpServer())
       .patch('/billing/settings')
-      .send({ gstin: '27AAAAA0000A1Z5', stateCode: '27', hospitalLegalName: 'Test Hospital' });
+      .send({
+        gstin: '27AAAAA0000A1Z5',
+        stateCode: '27',
+        hospitalLegalName: 'Test Hospital',
+      });
     expect(res.status).toBeGreaterThanOrEqual(401);
     expect(res.status).toBeLessThanOrEqual(403);
+  });
+
+  it('allows billing.read users to read settings but not update them', async () => {
+    await request(app.getHttpServer())
+      .get('/billing/settings')
+      .set('Authorization', `Bearer ${billingReadToken}`)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .patch('/billing/settings')
+      .set('Authorization', `Bearer ${billingReadToken}`)
+      .send({ defaultTaxPercent: 18 })
+      .expect(403);
   });
 
   // Regression test for code-review-findings-2026-08-25.md's billing P2: gstin/stateCode were
@@ -59,7 +82,11 @@ describe('BillingSettingsController (e2e)', () => {
     await request(app.getHttpServer())
       .patch('/billing/settings')
       .set('Authorization', `Bearer ${token}`)
-      .send({ gstin: 'not-a-gstin', stateCode: '27', hospitalLegalName: 'Test Hospital' })
+      .send({
+        gstin: 'not-a-gstin',
+        stateCode: '27',
+        hospitalLegalName: 'Test Hospital',
+      })
       .expect(400);
   });
 
@@ -67,7 +94,11 @@ describe('BillingSettingsController (e2e)', () => {
     await request(app.getHttpServer())
       .patch('/billing/settings')
       .set('Authorization', `Bearer ${token}`)
-      .send({ gstin: '27AAAAA0000A1Z5', stateCode: 'MH', hospitalLegalName: 'Test Hospital' })
+      .send({
+        gstin: '27AAAAA0000A1Z5',
+        stateCode: 'MH',
+        hospitalLegalName: 'Test Hospital',
+      })
       .expect(400);
   });
 
@@ -75,7 +106,11 @@ describe('BillingSettingsController (e2e)', () => {
     const res = await request(app.getHttpServer())
       .patch('/billing/settings')
       .set('Authorization', `Bearer ${token}`)
-      .send({ gstin: '27AAAAA0000A1Z5', stateCode: '27', hospitalLegalName: 'Test Hospital' })
+      .send({
+        gstin: '27AAAAA0000A1Z5',
+        stateCode: '27',
+        hospitalLegalName: 'Test Hospital',
+      })
       .expect(200);
     expect(res.body.gstin).toBe('27AAAAA0000A1Z5');
   });

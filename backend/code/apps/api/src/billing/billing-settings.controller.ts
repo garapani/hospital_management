@@ -17,10 +17,12 @@ function iso(value: Date | string | null | undefined): string | null {
 @Controller('billing/settings')
 @UseGuards(PermissionGuard)
 export class BillingSettingsController {
-  constructor(private readonly billingSettingsService: BillingSettingsService) {}
+  constructor(
+    private readonly billingSettingsService: BillingSettingsService,
+  ) {}
 
   @Get()
-  @RequirePermission('master-data.manage')
+  @RequirePermission('billing.read')
   @ApiOperation({
     summary:
       'Get the tenant billing settings, including defaultTaxPercent (the fallback GST rate for auto-captured lines).',
@@ -36,14 +38,21 @@ export class BillingSettingsController {
   @Patch()
   @RequirePermission('master-data.manage')
   @ApiOperation({
-    summary: 'Create or overwrite the tenant billing settings (gstin, stateCode, hospitalLegalName, defaultTaxPercent).',
+    summary:
+      'Create or overwrite the tenant billing settings (gstin, stateCode, hospitalLegalName, defaultTaxPercent).',
   })
   @ApiOkResponse({ type: BillingSettingsResponseDto })
-  async update(@Body() dto: UpdateBillingSettingsDto): Promise<BillingSettingsResponseDto> {
-    return this.toResponse(await this.billingSettingsService.update(dto)) as BillingSettingsResponseDto;
+  async update(
+    @Body() dto: UpdateBillingSettingsDto,
+  ): Promise<BillingSettingsResponseDto> {
+    return this.toResponse(
+      await this.billingSettingsService.update(dto),
+    ) as BillingSettingsResponseDto;
   }
 
-  private toResponse(settings: BillingSettings | null): BillingSettingsResponseDto | null {
+  private toResponse(
+    settings: BillingSettings | null,
+  ): BillingSettingsResponseDto | null {
     if (!settings) {
       return null;
     }
