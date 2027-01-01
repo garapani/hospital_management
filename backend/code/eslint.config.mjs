@@ -45,10 +45,17 @@ const domainTypes = [
   'domain:ward-supply',
 ];
 
-const domainElements = domainTypes.map((type) => ({
-  type,
-  pattern: `src/${type.slice('domain:'.length)}/**`,
-}));
+const domainElements = domainTypes.map((type) => {
+  const name = type.slice('domain:'.length);
+  // Clinical domains are tagged domain:clinical-<subdomain> but live under
+  // src/clinical/<subdomain>/ (not src/clinical-<subdomain>/), so their element pattern must
+  // be derived explicitly — deriving it from the tag suffix would point at folders that do not
+  // exist and leave the clinical files unclassified (Phase 7.7 re-audit B1).
+  const pattern = name.startsWith('clinical-')
+    ? `src/clinical/${name.slice('clinical-'.length)}/**`
+    : `src/${name}/**`;
+  return { type, pattern };
+});
 
 export default [
   ...nx.configs['flat/base'],
@@ -107,6 +114,27 @@ export default [
         typescript: true,
       },
       'boundaries/include': ['src/**/*.ts'],
+      // Element patterns match folders only, so top-level src/*.ts files cannot belong to a
+      // folder element. They are classified through file descriptors instead and get file-level
+      // policies below, which keeps their imports enforced instead of silently ignored —
+      // unknown files on both axes are skipped by the boundaries rule (Dev Standards §7).
+      'boundaries/files': [
+        {
+          category: 'scope:platform-root',
+          pattern: [
+            'src/main.ts',
+            'src/verify-esm-interop.ts',
+            'src/esm-package-type.spec.ts',
+            'src/tenant-context-interop.spec.ts',
+          ],
+        },
+        {
+          // Top-level cross-module catalog-pricing integration spec: drives the lab, radiology
+          // and inventory catalog services (plus platform test helpers) directly.
+          category: 'scope:cross-module-spec-root',
+          pattern: 'src/catalog-pricing.integration-spec.ts',
+        },
+      ],
       'boundaries/elements': [
         // app.module.ts (wires every domain module together), database/* (DB connection +
         // DataSource configs that register every domain's entities, tenant provisioning, seeds
@@ -115,16 +143,15 @@ export default [
         // openapi/* (OpenAPI export/contract tooling) and outbox/* (the shared event-outbox
         // entity every domain writes through) are all composition-adjacent in this codebase —
         // restricting what THEY may read isn't this guardrail's goal. Only domain-to-domain
-        // leakage is restricted (see the policies below). Top-level src/*.ts files (bootstrap
-        // main.ts, the ESM interop checker, and cross-cutting top-level integration specs) are
-        // tagged the same way. `src/assets/` holds only static binary images (no TS sources), so
-        // it has no element and is intentionally outside boundaries/* coverage (Dev Standards §7).
+        // leakage is restricted (see the policies below). `src/assets/` holds only static binary
+        // images (no TS sources), so it has no element and is intentionally outside
+        // boundaries/* coverage (Dev Standards §7). Top-level src/*.ts files are file descriptors
+        // (above), not elements.
         {
           type: 'scope:platform',
           pattern:
             'src/(app|database|rbac|audit|auth|testing|common|openapi|outbox)/**',
         },
-        { type: 'scope:platform', pattern: 'src/*.ts' },
         ...domainElements,
         { type: 'scope:reporting', pattern: 'src/reporting/**' },
       ],
@@ -135,6 +162,32 @@ export default [
         {
           default: 'disallow',
           policies: [
+            {
+              // Top-level platform/root files (bootstrap main.ts, ESM interop tooling/specs),
+              // classified via boundaries/files: same platform read surface, but main.ts still
+              // cannot reach into a domain directly.
+              from: { file: { categories: 'scope:platform-root' } },
+              allow: { to: { element: { type: 'scope:platform' } } },
+            },
+            {
+              // The top-level catalog-pricing integration spec additionally drives the lab,
+              // radiology and inventory catalogs directly.
+              from: { file: { categories: 'scope:cross-module-spec-root' } },
+              allow: {
+                to: {
+                  element: {
+                    types: {
+                      anyOf: [
+                        'scope:platform',
+                        'domain:inventory',
+                        'domain:lab',
+                        'domain:radiology',
+                      ],
+                    },
+                  },
+                },
+              },
+            },
             {
               // Platform/composition code may read every layer.
               from: { element: { type: 'scope:platform' } },
