@@ -1036,10 +1036,10 @@ inside the task.
   no boundary errors or hidden suppressions, and the standards table matches the config. This is
   a follow-up, not part of the 7.1 gate.
 - [ ] **7.8 Response DTO metadata coverage for the rest of the API.** Added 2026-12-31 from the
-  7.5 coverage report. As of the 8.8 completion the checker sees 25 of 41 frontend services
-  (82 typed request bodies / 390 request fields); 16 services / 136 calls use `this.api` and
-  are outside the scanner (7.10). 175 typed frontend responses still have no Swagger response
-  schema (22 responses / 385 response fields are checked). Add explicit response DTOs and
+  7.5 coverage report. As of the 7.10 implementation (2027-01-01) the checker scans all 41
+  frontend API services (362 literal calls; 634 request fields across 137 requests) and checks 34
+  responses / 548 response fields; 305 typed frontend responses still have no Swagger response
+  schema. Add explicit response DTOs and
   `@ApiOkResponse`/`@ApiCreatedResponse` metadata domain by domain, re-running
   `api:openapi-contract` and tracking the checked/missing counts here. Acceptance: every typed
   frontend response either has a non-empty response schema checked by the field contract or is
@@ -1070,6 +1070,26 @@ inside the task.
   has a matched operation, every declared body is field-checked, mismatches are fixed or
   documented with rationale, and the coverage guard pins the expanded counts. Until this lands,
   do not read 7.5's coverage guarantee as covering the unscanned 15 services.
+  **Implementation (2027-01-01, pending critic audit):** root commits `85dd24f` (scanner and
+  DTO/payload fixes) and `763123a` (docs §145/§155/§157 and Module-Reference), frontend `f9c9433`;
+  backend CI run `53156768539` and frontend CI run `53156772239` are green. Both scanners now
+  discover any property holding an `ApiClientService` via inject/constructor/field (41 services,
+  362 calls: 218 `apiClient` + 144 `api`), handle `getBlob` and line-broken calls, and fail on
+  untracked calls, unrecognised ApiClientService usage, services with no literal calls, or a
+  non-literal path; the contract check fails loudly when the frontend is absent. Coverage before
+  → after: 218 calls / 25 services, 390 request fields / 82 requests, 385 response fields / 22
+  responses, 200 schemas → 362 calls / 41 services, 634 request fields / 137 requests, 548
+  response fields / 34 responses, 203 schemas. 44 mismatches were triaged with no blanket
+  exceptions: `/accounts` was a Swagger component-name collision (the accounting
+  `CreateAccountDto` overwrote the staff-account DTO), so ledger DTOs were renamed
+  `CreateLedgerAccountDto`/`UpdateLedgerAccountDto`/`AccountingDateRangeQueryDto`; price DTOs
+  were split per domain (`UpdateLabTestPriceDto`, `UpdateRadiologyItemPriceDto`,
+  `UpdateInventoryItemPriceDto`); master-data got explicit create/update DTOs; vitals PATCH drops
+  `appointmentId`; billing-settings now includes server-managed response fields and uses
+  `UpdateBillingSettingsDto`. 305 typed responses remain without schemas (up from 175 now that
+  newly visible services are scanned) — tracked in 7.8. One local full-suite
+  tenants.controller test hit a Postgres statement timeout under shared-DB load; focused rerun
+  and CI full suite are green. Critic audit in progress.
 
 **Final Phase 7 verification (2026-12-31):** backend `nx run-many -t test typecheck lint` =
 149 passed / 1 skipped suites, 1266 passed / 1 skipped tests across 9 projects;
