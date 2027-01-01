@@ -3,7 +3,7 @@ import { ExcelService } from '@hospital/excel';
 import { HsnSacTaxRatesService } from './hsn-sac-tax-rates.service.js';
 import { toCsv } from './gst-summary-csv.util.js';
 import { roundMoney } from './money.util.js';
-import type { GstSummaryReportDto } from './dto/gst-summary-report.dto.js';
+import type { GstSummaryReportDto } from './dto/gst-summary-report-response.dto.js';
 
 type GstSummaryExportRow = Record<string, string | number | null>;
 

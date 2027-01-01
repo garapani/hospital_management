@@ -30,7 +30,7 @@ import { ResolveHsnSacRateQueryDto } from './dto/resolve-hsn-sac-rate.dto.js';
 import { ResolvedHsnSacRateResponseDto } from './dto/resolved-hsn-sac-rate-response.dto.js';
 import { HsnSacOverrideHistoryResponseDto } from './dto/hsn-sac-override-history-response.dto.js';
 import { HsnSacOverrideVersionResponseDto } from './dto/hsn-sac-override-version-response.dto.js';
-import { GstSummaryReportDto } from './dto/gst-summary-report.dto.js';
+import { GstSummaryReportDto } from './dto/gst-summary-report-response.dto.js';
 import { HsnSacTaxRatesService } from './hsn-sac-tax-rates.service.js';
 import { GstRateResolverService } from './gst-rate-resolver.service.js';
 import { GstSummaryExportService } from './gst-summary-export.service.js';

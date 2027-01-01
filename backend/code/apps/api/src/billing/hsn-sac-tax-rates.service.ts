@@ -18,9 +18,9 @@ import { roundMoney } from './money.util.js';
 import type { HsnSacOverrideEntryResponseDto } from './dto/hsn-sac-override-entry-response.dto.js';
 import type { HsnSacOverrideVersionResponseDto } from './dto/hsn-sac-override-version-response.dto.js';
 import type { HsnSacOverrideHistoryResponseDto } from './dto/hsn-sac-override-history-response.dto.js';
-import type { GstSummaryReportDto } from './dto/gst-summary-report.dto.js';
-import type { GstSummaryRowDto } from './dto/gst-summary-row.dto.js';
-import type { GstSummaryTotalsDto } from './dto/gst-summary-totals.dto.js';
+import type { GstSummaryReportDto } from './dto/gst-summary-report-response.dto.js';
+import type { GstSummaryRowDto } from './dto/gst-summary-row-response.dto.js';
+import type { GstSummaryTotalsDto } from './dto/gst-summary-totals-response.dto.js';
 
 export interface CreateHsnSacTaxRateInput {
   code: string;

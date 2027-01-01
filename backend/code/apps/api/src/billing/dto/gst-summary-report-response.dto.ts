@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { GstInvoiceTotalsDto } from './gst-invoice-totals.dto.js';
-import { GstSummaryRowDto } from './gst-summary-row.dto.js';
-import { GstSummaryTotalsDto } from './gst-summary-totals.dto.js';
+import { GstInvoiceTotalsDto } from './gst-invoice-totals-response.dto.js';
+import { GstSummaryRowDto } from './gst-summary-row-response.dto.js';
+import { GstSummaryTotalsDto } from './gst-summary-totals-response.dto.js';
 
 export class GstSummaryReportDto {
   @ApiProperty({
