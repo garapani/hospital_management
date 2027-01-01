@@ -1108,6 +1108,8 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   Admin (no cross-tenant override endpoint).
 - **The global catalog starts empty**; Super Admin populates it via the 8.7 UI. Existing tenant
   rates remain preserved as overrides.
+- **A granted Marketing consent remains valid across consent notice versions**; no
+  re-consent-on-notice-change is required (Tech Lead decision, 2027-01-01).
 
 - [x] **8.1 GST rate governance (backend).** **Resolved (2027-01-01):** Build a platform-global HSN/SAC catalog editable by
   Super Admin, with effective-dated rate versions and history, plus optional per-tenant overrides.
@@ -1171,9 +1173,9 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   cross-tenant consent. Critic audit PASS after the frontend `PatientConsent` notice-field fix;
   isolated targeted tests 9 suites/53 tests green; CI green on backend `a004834` + frontend
   `b8e12d9`. Commits `88a49ce`, `7c09c5b`, frontend `b8e12d9`. Notes: notice authoring/publishing
-  API and UI are not built (8.8/operator versions); re-consent-on-notice-change policy is not
-  implemented and remains an open product decision (§151); unit test for the 404 no-notice path
-  is desirable but not a blocker.
+  API and UI are not built (8.8/operator versions); re-consent-on-notice-change is deliberately
+  not required (Tech Lead decision; guard checks current granted state only); unit test for the
+  404 no-notice path is desirable but not a blocker.
 - [ ] **8.5 DPDP data-subject rights and grievance intake (backend).** Add tenant-scoped records
   linked to a patient for access/correction requests and grievances, with status/resolution,
   requester/actor and timestamps, audit trail, and permission-gated create/list/get/update APIs

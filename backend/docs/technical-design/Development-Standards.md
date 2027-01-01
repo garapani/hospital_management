@@ -5954,13 +5954,11 @@ another tenant's consent. Denial uses one generic message for every reason (no p
 existence leak). The hook is read-only; consent changes remain audited through the generic
 audit trail.
 
-**Notice-version policy (open product decision).** The guard checks the current granted
+**Notice-version policy (Tech Lead decision, 2027-01-01).** The guard checks the current granted
 `Marketing` state only; it does **not** require the row's `noticeVersion` to equal the latest
 notice version. Pre-8.4 grants (NULL notice attribution) and grants captured under an older
-notice remain sendable. No re-consent-on-notice-change policy is implemented; if the Tech Lead
-requires re-consent after a notice version is published, both the capture flow and this guard
-must enforce it. Until that ruling, do not read the guard as proof of consent under the current
-notice version.
+notice remain sendable. Re-consent on notice-version change is deliberately not required; if
+that policy ever changes, both the capture flow and this guard must enforce it.
 
 **Migrations / rollback.** `0110` (tenant) is purely additive: existing consent rows are
 preserved untouched with NULL notice fields, no DataSharing rows are inserted, and the widened
