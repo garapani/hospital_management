@@ -141,11 +141,11 @@ separate Nx projects — Layer A's project-graph-based rule can't see inside it.
 fills that gap, tagging folders under `apps/api/src` into three tiers:
 
 - `scope:platform` (`app`, `database`, `rbac`, `audit`, `auth`, `testing`, `common`, `openapi`,
-  `outbox`, plus top-level `src/*.ts` files) — composition-adjacent code (DI wiring, DB/DataSource
-  config, tenant provisioning/seed runners, the shared platform-tenant id helper, shared test
-  fixtures, global filters/middleware, OpenAPI tooling, the shared event-outbox entity, and
-  bootstrap/cross-cutting root files) that legitimately reads across every domain. Restricting
-  what this tier can read isn't the goal; stopping domain-to-domain leakage is.
+  `outbox`) — composition-adjacent code (DI wiring, DB/DataSource config, tenant provisioning/seed
+  runners, the shared platform-tenant id helper, shared test fixtures, global filters/middleware,
+  OpenAPI tooling and the shared event-outbox entity) that legitimately reads across every
+  domain. Restricting what this tier can read isn't the goal; stopping domain-to-domain leakage
+  is.
 - `domain:<name>` — one tag per business module. May depend on `scope:platform` and on a short,
   explicit allow-list of sanctioned domain-to-domain edges (see below) — nothing else.
 - `scope:reporting` (`reporting`) — the cross-domain read-side event archiver, allowed to depend on
@@ -154,7 +154,20 @@ fills that gap, tagging folders under `apps/api/src` into three tiers:
 `src/assets/` (static icons) has no TypeScript sources and is the one documented top-level-folder
 exclusion from `boundaries/*` coverage; every other top-level `apps/api/src` domain folder has a
 `domain:<name>` tag (37 domain element types in `eslint.config.mjs`, covering the 35 domain
-folders — `clinical/` splits into `vitals`/`encounters`/`triage`).
+folders — `clinical/` splits into `vitals`/`encounters`/`triage`, and those three tags map
+explicitly to `src/clinical/<subdomain>/**` rather than deriving a nonexistent
+`src/clinical-<subdomain>/**` from the tag suffix).
+
+Top-level `src/*.ts` files cannot belong to a folder element (element patterns match folders
+only), so they are classified through `boundaries/files` descriptors and file-level policies:
+`scope:platform-root` (`main.ts`, `verify-esm-interop.ts`, `esm-package-type.spec.ts`,
+`tenant-context-interop.spec.ts`) may depend only on `scope:platform`, and
+`scope:cross-module-spec-root` (`catalog-pricing.integration-spec.ts`) may also read `lab`,
+`radiology` and `inventory`. The config-coverage regression check
+(`apps/api/src/testing/module-boundaries-config.spec.ts`, run by `api:test`) asserts every domain
+folder is matched by a `domain:*` element, the three clinical tags map to `src/clinical/...`, all
+TS files under `src` are classified by an element or a file descriptor, and probe imports at the
+clinical and top-level paths are actually enforced.
 
 **The sanctioned domain-to-domain allow-list** (every other edge, including each one's reverse, is
 rejected):
@@ -200,7 +213,7 @@ file; production code in the same domain still fails `boundaries/dependencies`:
 | `inventory` — `src/inventory/inventory-catalog.service.integration-spec.ts` | `orders`, `pharmacy` | Drives `PharmacyDispensingService` through an order item to verify stock consumption/guards across inventory → orders → pharmacy |
 | `orders` — `src/orders/order-cancellation-cascade.integration-spec.ts` | `inventory`, `lab`, `pharmacy`, `radiology` | Cancels orders routed to each workflow domain to assert every cascade response |
 | `patient-portal` — `src/patient-portal/patient-portal.service.integration-spec.ts` | `accounting` | Asserts the ledger postings behind a portal bill through `AccountingService` |
-| `pharmacy` — `src/pharmacy/pharmacy-dispensing.service.integration-spec.ts` | `accounting`, `billing` | End-to-end walk-in sale billing test: configures billing settings/GST and asserts invoice/item/ledger state created by billing's `WalkInPharmacyChargeSubscriber`; production pharmacy imports neither |
+| `pharmacy` — `src/pharmacy/pharmacy-dispensing.service.integration-spec.ts` | `accounting`, `billing` | End-to-end walk-in sale billing test: configures billing settings/GST and asserts invoice/invoice-item state (including tax splits) created by billing's `WalkInPharmacyChargeSubscriber`; production pharmacy imports neither |
 
 These use `from: { element: { type }, file: { path: '**/<file>' } }` — the plugin's element
 patterns are folder-scoped, so a single-file exception must be a file-path selector rather than a
@@ -238,16 +251,22 @@ neither sanctioned pair forms a cycle.
 `eslint.config.mjs` had ever contained those tags; Phase 7.1 measured only 11 tagged domains and
 53 residual errors across 20 edges. Phase 7.7 tagged every remaining top-level domain folder (26
 new domain element types, including `lab`, `radiology`, `pharmacy`, `inventory`), moved
-`common`/`openapi`/`outbox` and top-level `src/*.ts` into `scope:platform`, and documented
-`src/assets/` as the only non-code exclusion. The allow-list above matches the config exactly,
-and the three production edges that needed a design decision were **refactored, not allow-listed**
-— `pharmacy → billing`, `inventory → master-data`, `lab → patients` (design and verification in
+`common`/`openapi`/`outbox` into `scope:platform`, classified top-level `src/*.ts` through
+`boundaries/files`, and documented `src/assets/` as the only non-code exclusion. The first 7.7
+commit derived clinical element patterns from the tag suffix, so `domain:clinical-*` pointed at
+nonexistent `src/clinical-*` folders and the real `src/clinical/{encounters,triage,vitals}` files
+were unclassified; the re-audit follow-up (2027-01-02) maps them explicitly to
+`src/clinical/<subdomain>/**` and adds the config-coverage regression spec so a folder/pattern
+mismatch fails `api:test`. The allow-list above matches the config exactly, and the three
+production edges that needed a design decision were **refactored, not allow-listed** —
+`pharmacy → billing`, `inventory → master-data`, `lab → patients` (design and verification in
 §160). The 17 fixture/spec edges from 7.1, plus the additional ones exposed by tagging the
 remaining domains, were fixed through the sanctioned patterns above: platform fixture helpers for
 fixture wiring and exact-file allowances for the genuinely cross-module integration specs listed
-in the table. `pnpm exec nx lint api` reports 0 errors (181 pre-existing warnings, unchanged);
-enforcement was probed by temporarily adding forbidden imports to tagged domains (each flagged)
-and to `scope:platform`/`scope:reporting` probes (allowed).
+in the table. `pnpm exec nx lint api` reports 0 errors (181 pre-existing warnings, unchanged) and
+no plugin element-pattern warning; enforcement is verified by the regression spec's clinical and
+top-level probe imports (each flagged when disallowed) plus the earlier temporary-file probes of
+tagged domains and `scope:platform`/`scope:reporting` reads.
 
 **Verified negative example** (a real, captured `nx lint api` run — a `patients` module file was
 temporarily made to import from `admissions`, the reverse of the one sanctioned edge):
@@ -1067,6 +1086,16 @@ committed allow-list, and the three production edges that were unadjudicated at 
 (`pharmacy → billing`, `inventory → master-data`, `lab → patients`) were refactored away with no
 allow-list entry. See §7's "Domain-tag coverage is complete" note and §160 for the designs and
 verification.
+
+**Re-audit correction (2027-01-02):** the first 7.7 commit generated the three clinical element
+patterns from their tag suffix (`src/clinical-encounters/**`, `src/clinical-triage/**`,
+`src/clinical-vitals/**`), which do not match the real `src/clinical/{encounters,triage,vitals}`
+folders — the 36 clinical TS files remained unclassified and therefore unenforced (the same class
+of blind spot this section's original note was about). Fixed with explicit
+`src/clinical/<subdomain>/**` patterns for the existing `domain:clinical-*` tags, a
+`boundaries/files` classification for the five top-level `src/*.ts` files, and
+`src/testing/module-boundaries-config.spec.ts` (a regression check that fails if any domain
+folder/clinical subfolder is unmatched or clinical/top-level probe imports are not enforced).
 
 **Lab/Radiology/Pharmacy were bypassing `OrdersService` and calling Billing directly — both violations
 the new tagging would have caught.** Each workflow service's `verify()`/`dispenseDrug()` reached into
@@ -6395,12 +6424,23 @@ contract check now rejects an undocumented response rather than merely counting 
 **Coverage.** `apps/api/src` had 11 tagged domains and 30 top-level folders outside
 `boundaries/*` enforcement; §7 claimed `lab`/`radiology`/`pharmacy`/`inventory` were tagged, but
 they were not. Phase 7.7 tags every remaining domain folder (26 new `domain:*` element types) and
-moves `common/`, `openapi/`, `outbox/` and top-level `src/*.ts` files into `scope:platform`.
+moves `common/`, `openapi/` and `outbox/` into `scope:platform`. The first commit generated the
+clinical element patterns from their tag suffix (`src/clinical-encounters/**` etc.), so the real
+`src/clinical/{encounters,triage,vitals}` files matched no element and were silently skipped
+(re-audit B1); the follow-up maps those three tags explicitly to `src/clinical/<subdomain>/**`.
+Top-level `src/*.ts` files are outside any folder element by design; they are now classified
+through `boundaries/files` descriptors (`scope:platform-root` for bootstrap/interop files,
+`scope:cross-module-spec-root` for the catalog-pricing integration spec) with file-level
+policies, and the plugin no longer warns about file patterns in `boundaries/elements`.
 `src/assets/` holds only static images and is documented as the one non-code exclusion. The
-commit to `backend/code/eslint.config.mjs` (a repo-protected config file) was explicitly approved
-by the Tech Lead (2027-01-01); the allow-list and the path-scoped spec exceptions are recorded in
-§7 and match the config. No lint suppressions were added: `nx lint api` reports 0 errors and the
-same 181 pre-existing warnings as before. The 17 fixture/spec edges measured in 7.1, plus the
+config-coverage regression spec (`apps/api/src/testing/module-boundaries-config.spec.ts`, part of
+`api:test`) asserts every domain folder matches a `domain:*` element, the clinical tags map to
+the real folders, every TS file under `src` is classified by an element or file descriptor, and
+probe imports at all three clinical subdomains and top-level paths are enforced. The commit to
+`backend/code/eslint.config.mjs` (a repo-protected config file) was explicitly approved by the
+Tech Lead (2027-01-01); the allow-list and the path-scoped spec exceptions are recorded in §7 and
+match the config. No lint suppressions were added: `nx lint api` reports 0 errors and the same
+181 pre-existing warnings as before. The 17 fixture/spec edges measured in 7.1, plus the
 additional ones exposed by tagging the remaining domains, were fixed by moving fixture wiring to
 `scope:platform` helpers (`TenantTestContext.patientsService` plus `src/testing/fixture-rows.ts`
 row seeders) and path-scoping the genuinely cross-module integration specs listed in §7.
@@ -6412,23 +6452,43 @@ DataSource like `ChargeCaptureSubscriber` and `FractionReversalSubscriber`) filt
 is created. `afterInsert` of a `Dispensed` row with `orderItemId` null calls
 `InvoicesService.captureChargeForWalkInPharmacySale`; `afterUpdate` to `Reversed` for a walk-in
 row calls `voidWalkInPharmacySaleCharge`. Both use `event.manager`, so they run in the caller's
-sale/reversal transaction and remain fail-loud: an unpriced item or a paid-invoice conflict rolls
-the stock/sale transaction back (the pharmacy spec still pins these rollbacks, dedup, reversal
-and IGST/HSN cases). `PharmacyDispensingService` no longer injects `InvoicesService`, and
-`PharmacyModule` no longer imports `BillingModule`.
+sale/reversal transaction and remain fail-loud: the pharmacy spec pins the unpriced-item
+rollback, dedup, reversal void, IGST/HSN and a paid-invoice conflict on reversal (the reversal's
+stock credit and status change roll back, the charge line stays). The spec asserts
+invoice/invoice-item state including tax splits; it does **not** assert ledger/journal rows — the
+automatic journal posting is covered by billing/accounting specs, not here.
+`PharmacyDispensingService` no longer injects `InvoicesService`, and `PharmacyModule` no longer
+imports `BillingModule`.
+
+**Lock order (walk-in vs order-routed dispensing).** Triggering capture at the dispensing insert
+put the `charge_capture:<patient>` advisory lock (taken inside
+`captureChargeForWalkInPharmacySale`) before the FEFO `stock_balances` row locks, while the
+order-routed path locks `stock_balances` rows first and only then takes that same advisory lock
+via `ChargeCaptureSubscriber` on order-item completion — a lock-order inversion that could
+deadlock on the same patient/item. `PharmacyDispensingService.createWalkInSale` now generates the
+dispensing UUID up front (stock transactions reference it; `stock_transactions.referenceId` has
+no FK to dispensings) and runs `FefoStockDecrementService.decrementInTransaction` before
+inserting the Dispensed row. The walk-in lock order is therefore `walk_in_sale` advisory lock →
+`stock_balances` row locks → `charge_capture` advisory/invoice locks, matching the order-routed
+and reversal paths (`reverseDispensing` also locks stock balances before the status update
+triggers the void). No new lock-order cycle remains from the subscriber refactor.
 
 **`inventory → master-data`: department existence is a tenant-scoped read.**
 `InventoryRequisitionService.createRequisition` only used `MasterDataService.getDepartment(id)`
 to prove the row exists. It now runs `SELECT id FROM departments WHERE id = $1 AND "deletedAt" IS
 NULL` through the tenant connection, preserving the soft-delete exclusion and the same 404
-message; `InventoryModule` no longer imports `MasterDataModule`.
+message; `InventoryModule` no longer imports `MasterDataModule`. Negative tests in
+`inventory-requisition.service.integration-spec.ts` pin a missing and a soft-deleted department
+returning that 404 with no requisition row created.
 
 **`lab → patients`: report patient fields are a tenant-scoped projection.**
 `LabWorkflowService.findReportPatient` reads `firstName`, `lastName`, `phoneNumber` and
 `patientNo` from the tenant's `patients` row with `isActive = true AND deletedAt IS NULL`,
 throwing the same `Patient with ID "<id>" not found` error as `PatientsService.findOne`. Report
 and specimen-label PDF output, and the report/specimen PDF integration specs, are unchanged;
-`LabModule` no longer imports `PatientsModule`.
+`LabModule` no longer imports `PatientsModule`. `lab-workflow.service.integration-spec.ts` pins
+the 404 for both an inactive and a soft-deleted patient on the report/specimen-label patient
+lookup path.
 
 **Verification (local dev stack: `DB_PORT=5435`, `REDIS_PORT=6380`,
 `OBJECT_STORAGE_PORT=9002`).** `pnpm exec nx typecheck api --skip-nx-cache` — passed (exit 0);
@@ -6442,7 +6502,9 @@ specs in the refactored fixture domains (`directory`, `fraction`, `helpdesk`, `i
 enforcement was probed with temporary files (since removed): imports from `accounting` to `lab`,
 `pharmacy` to `billing`, `inventory` to `master-data` and `lab` to `patients` each produced
 `boundaries/dependencies` errors, while `scope:platform` (`outbox`, `testing`) and
-`scope:reporting` reads passed; `src/main.ts` and top-level root files are tagged platform.
+`scope:reporting` reads passed; top-level `src/*.ts` files are classified through
+`boundaries/files` (the first 7.7 commit's `src/*.ts` element pattern did not match files — see
+the re-audit follow-up below).
 The full `api:test` run reported 160 of 163 suites passing (1394 passed, 1 skipped, 3 failed
 tests in `privacy-config.controller`, `tenant-test-context` and `patient-portal.controller`).
 The first two showed Postgres connection-timeout/400 symptoms under parallel load; the
@@ -6451,6 +6513,19 @@ on the immediate `--onlyFailures` rerun). All three suites passed when rerun foc
 (3 suites / 20 tests), and `patient-portal.controller` also passed alone — the same
 shared-DB/parallel-load contention pattern documented in §59, not a reproduced production
 failure. CI is the final gate for the full suite.
+
+**Re-audit follow-up verification (2027-01-02).** The clinical element patterns are now
+`src/clinical/<subdomain>/**`, the five top-level `src/*.ts` files are covered by
+`boundaries/files` descriptors, and `nx lint api` reports 0 errors / 181 pre-existing warnings
+with no plugin element-pattern warning. `nx typecheck api` passed. Targeted follow-up suites
+(`pharmacy-dispensing.service`, `inventory-requisition.service`, `lab-workflow.service`,
+`lab-report-pdf`, `lab-catalog.service`, `module-boundaries-config`, billing
+`charge-capture`, orders `order-cancellation-cascade`, `patient-portal.service`,
+`directory.service`) — 10 suites / 123 tests passed, including the new config-coverage spec
+(7 tests: every domain folder matched, clinical tags mapped explicitly, every TS file classified,
+clinical probes for all three subdomains enforced, clinical → patients allowed, top-level
+file-category probes enforced), two new inventory department 404 tests, two new lab patient 404
+tests, and the paid-invoice-conflict rollback test in the pharmacy spec.
 
 **Deliberately left out.** No migration, RBAC seed, permission, DTO or OpenAPI change; no
 frontend edits; `pending-tasks.md` is owned by the Orchestrator. The inventory and lab
