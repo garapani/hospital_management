@@ -156,6 +156,10 @@ describe('SaaS packages (integration)', () => {
       expect(filtered).toContain('identity.accounts.manage');
       expect(filtered).toContain('master-data.manage');
       expect(filtered).toContain('audit.read');
+      // DPDP data-subject rights/grievance intake are compliance-wide for every tenant package
+      // (Phase 8.5) — the prefix must never be stripped for lack of a module mapping.
+      expect(filtered).toContain('privacy.read');
+      expect(filtered).toContain('privacy.manage');
       // The platform-ops permission is NOT always-on: it only survives for the platform tenant,
       // so a customer tenant (or a Super Admin role accidentally enabled there) can never get
       // tenant-management powers.
@@ -209,6 +213,27 @@ describe('SaaS packages (integration)', () => {
           'billing.gst-catalog.manage',
         ]),
       ).resolves.toEqual(['billing.gst-catalog.manage']);
+    });
+
+    it('keeps DPDP privacy permissions in every package tier (always-on compliance scope)', async () => {
+      await insertTenantRow('test_pkg_privacy_basic', 'basic');
+      await insertTenantRow('test_pkg_privacy_std', 'standard');
+      await insertTenantRow('test_pkg_privacy_ent', 'enterprise');
+
+      for (const [hospitalId, expected] of [
+        ['test_pkg_privacy_basic', ['privacy.read', 'privacy.manage']],
+        ['test_pkg_privacy_std', ['privacy.read', 'privacy.manage']],
+        ['test_pkg_privacy_ent', ['privacy.read', 'privacy.manage']],
+      ] as const) {
+        const filtered = await packagesService.filterPermissions(hospitalId, [
+          'privacy.read',
+          'privacy.manage',
+          'mystery.read',
+        ]);
+        expect(filtered).toEqual([...expected]);
+      }
+      expect(permissionAllowed('privacy.read', [])).toBe(true);
+      expect(permissionAllowed('privacy.manage', [])).toBe(true);
     });
 
     it('downgrade back to Basic revokes the Standard/Enterprise permissions', async () => {
@@ -419,6 +444,11 @@ describe('SaaS packages (integration)', () => {
         permissions: string[];
       };
       expect(decodedBasic.permissions).toContain('lab.read');
+      // DPDP privacy permissions are always-on and granted to Hospital Admin by the RBAC seed,
+      // so a real Basic-tenant Hospital Admin JWT must carry them (regression for the unmapped
+      // `privacy` prefix being stripped from every tenant JWT).
+      expect(decodedBasic.permissions).toContain('privacy.read');
+      expect(decodedBasic.permissions).toContain('privacy.manage');
       expect(decodedBasic.permissions).not.toContain('insurance.read');
       expect(decodedBasic.permissions).not.toContain('ward-supply.read');
 
@@ -434,6 +464,8 @@ describe('SaaS packages (integration)', () => {
       const decodedEnterprise = jwtService.decode(
         (loginEnterprise as { accessToken: string }).accessToken,
       ) as { permissions: string[] };
+      expect(decodedEnterprise.permissions).toContain('privacy.read');
+      expect(decodedEnterprise.permissions).toContain('privacy.manage');
       expect(decodedEnterprise.permissions).toContain('insurance.read');
       expect(decodedEnterprise.permissions).toContain('ward-supply.read');
 

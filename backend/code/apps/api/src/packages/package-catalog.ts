@@ -169,12 +169,17 @@ export const MODULE_PERMISSION_PREFIXES: Record<string, string[]> = {
 // carries 'Auditor/Compliance' at every package tier, so the compliance trail was always meant
 // to be available from Basic upward — it just had no module-prefix mapping, which silently
 // stripped it from every tenant's JWT regardless of role (found live on QA 2026-09-01).
+// `privacy` (privacy.read/privacy.manage) is likewise always-on: DPDP Act 2023 data-subject
+// rights and grievance intake are compliance-wide obligations for every hospital tenant, not a
+// tiered product feature (Phase 8.5). Without this mapping the prefix was stripped from every
+// tenant JWT regardless of the role granted it.
 export const ALWAYS_ON_PERMISSION_PREFIXES = [
   'identity', // identity.accounts.manage
   'master-data', // master-data.manage
   'users', // users.all.read (legacy essential permission)
   'system', // system.config.manage (legacy essential permission)
   'audit', // audit.read
+  'privacy', // privacy.read / privacy.manage
 ];
 
 /**
