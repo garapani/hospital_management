@@ -5885,3 +5885,87 @@ CSV and XLSX parse-back (both exports match the JSON report, including `TOTAL`/`
 controller-level summary/export test. Deliberately not in 8.3: official GSTR-1/3B filing
 formats (deferred), returns/credit-note allocation to HSN/SAC buckets, PDF export, per-item
 HSN/SAC auto-capture (8.2), and the Super Admin/UI export controls (8.7).
+
+## 151. DPDP consent completeness: DataSharing purpose, versioned notice attribution, and a fail-closed marketing-send guard (Phase 8.4)
+
+Extends §144's current-state consent model. One row per `(patientId, consentType)` remains
+never-deleted; migration `0110` widens the purpose check to
+`Registration | Treatment | Marketing | DataSharing` and adds nullable `noticeVersion` +
+`noticeContentHash` columns. `DataSharing` is an explicit opt-in purpose just like the others:
+nothing pre-grants it, no rows are invented for existing patients, and a registration/update
+that omits it simply leaves no row for that purpose.
+
+**Versioned notice text (platform schema, migration `0111`).** `public.consent_notice_versions`
+is append-only notice history: `version` (unique), `title`, `body`, `effectiveFrom` (timestamptz),
+`createdAt`, `createdBy`. The current notice is the row with the greatest
+`effectiveFrom <= now()` (ties: `createdAt`, then `version`), so future-dated versions can be
+stored without becoming current early. The migration seeds baseline `v1` (an operational
+default — Runbook §8 still requires legal counsel to confirm final wording; wording changes
+ship as new versions, never by editing a published row). Tenants get `GRANT SELECT` only so
+notice lookup runs inside the tenant-role transaction (same pattern as the global GST catalog);
+writes are platform-operator/migration-only. The table is read via plain SQL in
+`patients/consent-notice.util.ts` rather than a TypeORM entity, so it does not need a place in
+the tenant DataSource entity list.
+
+**Snapshot reference on every decision.** Each consent row stores `noticeVersion` (which notice
+was shown) and `noticeContentHash` (SHA-256 hex of that notice's exact body) — the safe
+snapshot reference: it proves the wording without duplicating full text on every patient row
+and can be verified against the immutable notice version. `CHK_patient_consents_notice_reference`
+keeps the pair all-or-nothing and pins 64 lowercase hex characters
+(`noticeContentHash IS NOT NULL` is explicit in the check because `NULL ~ regex` is `NULL`, and
+a CHECK passes on `NULL`). Capture resolves the current notice inside the same
+`saveConsentDecisions()` transaction and fails closed (404) if no notice is in force. Rows
+created/pre-existing before 8.4 keep `NULL` notice fields — deliberately **not** backfilled,
+because claiming those patients were shown a versioned notice would fabricate evidence. A
+later decision (including re-confirming the same granted/declined state under a newer notice)
+populates the fields without moving `grantedAt`; actual state transitions (grant, withdraw,
+re-grant) keep §144's timestamp behavior. The generic audit trail records notice-field changes
+like any other auditable column.
+
+**API.** `GET /patients/consent-notice` (gated `patients.read`, declared before `@Get(':id')`)
+returns the current notice as `ConsentNoticeResponseDto` (`version`, `title`, `body`,
+`contentHash`, `effectiveFrom`). `POST /patients` and `PUT /patients/:id/consents` accept
+`DataSharing` through the shared `PatientConsentDecisionDto` enum; `PatientConsentResponseDto`
+now exposes `noticeVersion`/`noticeContentHash` for every row. Existing consent permissions
+(`patients.read` / `patients.update`) are unchanged; no new RBAC permission was needed.
+
+**Marketing-send boundary hook.** No outbound marketing/campaign sender exists in the codebase
+yet, so `MarketingConsentGuardService` (`patients/marketing-consent-guard.service.ts`, exported
+from `PatientsModule`) is the mandatory gate any future sender must call before dispatching to
+a patient:
+
+- `assertMarketingSendAllowed(patientId)` throws `ForbiddenException` unless the patient is
+  active and has a current row with `consentType = 'Marketing'`, `granted = true`,
+  `grantedAt` set, `withdrawnAt` null.
+- `isMarketingSendAllowed(patientId)` is the non-throwing predicate for batch/skip flows.
+
+Both fail closed for missing consent, explicit decline, withdrawal, missing/deactivated patient,
+malformed/unknown patient id, and run inside `runInTenantSchema()` so tenants cannot act on
+another tenant's consent. Denial uses one generic message for every reason (no patient
+existence leak). The hook is read-only; consent changes remain audited through the generic
+audit trail.
+
+**Migrations / rollback.** `0110` (tenant) is purely additive: existing consent rows are
+preserved untouched with NULL notice fields, no DataSharing rows are inserted, and the widened
+type + notice checks are applied. `down()` drops the notice columns and deletes DataSharing rows
+(so the old three-purpose constraint can be restored) — rollback loses DataSharing decisions and
+all notice attribution; other purposes survive. `0111` (platform) creates and seeds the notice
+table; `down()` drops it (consent rows keep version/hash strings but cannot resolve them).
+Rollout: `api:migrate` for the platform table, then `api:migrate-tenants` for existing tenant
+schemas; fresh provisioning applies both through the normal runners.
+
+**Tests.** `patient-consents.integration-spec.ts` covers DataSharing/notice capture through
+service registration + update paths, no pre-grant, notice-version bump and future-dated
+exclusion, and legacy-row preservation with null notice fields;
+`patients.controller.integration-spec.ts` covers the same over HTTP plus the notice endpoint's
+`patients.read` gate/401; `marketing-consent-guard.integration-spec.ts` proves the guard for
+granted, withdrawn, missing/declined, deactivated, malformed-id, and cross-tenant cases with a
+simulated sender; `migrations-0110-0111-consent-notice.integration-spec.ts` proves 0110
+preserves pre-8.4 rows and enforces the new constraints and 0111's seed/grants/constraints and
+scratch-schema down/re-apply; the existing backfill, rollback, provisioning, and public-schema
+purity gates were updated for the new table/migration.
+
+**Deliberately out of scope:** portal self-service/withdrawal, per-patient erasure/anonymisation,
+a notice-authoring/publishing admin API or UI (8.8 shows the current notice; publishing is a
+new version row until then), and enforcement at any real outbound sender (none exists). The
+`india-compliance-roadmap.md` #1 row's "not done" notes are updated by Phase 8.6, not here.
