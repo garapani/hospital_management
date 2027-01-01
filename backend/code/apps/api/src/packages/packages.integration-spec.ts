@@ -23,7 +23,11 @@ import { resolveJwtSecret } from '../auth/jwt-secret.js';
 import { PLATFORM_TENANT_ID } from '../tenants/platform-tenant.js';
 import { AuthService } from '../auth/auth.service.js';
 import { RefreshTokenRevocationService } from '../auth/refresh-token-revocation.service.js';
-import { PACKAGE_CATALOG, permissionAllowed } from './package-catalog.js';
+import {
+  PACKAGE_CATALOG,
+  PLATFORM_ONLY_PERMISSION_PREFIXES,
+  permissionAllowed,
+} from './package-catalog.js';
 
 describe('SaaS packages (integration)', () => {
   let app: INestApplication;
@@ -36,7 +40,10 @@ describe('SaaS packages (integration)', () => {
   /** Directly-inserted registry rows (no schema) — clean up by deleting the row. */
   const registryOnlyTenantIds: string[] = [];
 
-  async function insertTenantRow(hospitalId: string, packageCode: string): Promise<void> {
+  async function insertTenantRow(
+    hospitalId: string,
+    packageCode: string,
+  ): Promise<void> {
     await ctx.dataSource.getRepository(Tenant).save(
       ctx.dataSource.getRepository(Tenant).create({
         hospitalId,
@@ -53,9 +60,13 @@ describe('SaaS packages (integration)', () => {
 
   /** Fully-provisioned tenants (schema + role + registry row) — drop all three. */
   async function dropProvisionedTenant(hospitalId: string): Promise<void> {
-    await ctx.dataSource.query(`DROP SCHEMA IF EXISTS "tenant_${hospitalId}" CASCADE`);
+    await ctx.dataSource.query(
+      `DROP SCHEMA IF EXISTS "tenant_${hospitalId}" CASCADE`,
+    );
     await ctx.dataSource.query(`DROP ROLE IF EXISTS "tenant_${hospitalId}"`);
-    await ctx.dataSource.query(`DELETE FROM tenants WHERE "hospitalId" = $1`, [hospitalId]);
+    await ctx.dataSource.query(`DELETE FROM tenants WHERE "hospitalId" = $1`, [
+      hospitalId,
+    ]);
   }
 
   async function cleanMatchingTenants(): Promise<void> {
@@ -68,7 +79,10 @@ describe('SaaS packages (integration)', () => {
   }
 
   beforeAll(async () => {
-    ctx = await setupTenantTestContext({ namePrefix: 'packages', seedRbac: true });
+    ctx = await setupTenantTestContext({
+      namePrefix: 'packages',
+      seedRbac: true,
+    });
     await cleanMatchingTenants();
     packagesService = new PackagesService(ctx.dataSource);
     tenantsService = new TenantsService(
@@ -97,10 +111,16 @@ describe('SaaS packages (integration)', () => {
     const jwtService = new JwtService({ secret: resolveJwtSecret() });
     app = moduleRef.createNestApplication();
     app.setGlobalPrefix('api');
-    app.use(new AuthContextMiddleware(jwtService).use.bind(new AuthContextMiddleware(jwtService)));
+    app.use(
+      new AuthContextMiddleware(jwtService).use.bind(
+        new AuthContextMiddleware(jwtService),
+      ),
+    );
     await app.init();
 
-    allPermissionNames = (await ctx.dataSource.getRepository(Permission).find()).map((p) => p.name);
+    allPermissionNames = (
+      await ctx.dataSource.getRepository(Permission).find()
+    ).map((p) => p.name);
   });
 
   afterAll(async () => {
@@ -108,7 +128,10 @@ describe('SaaS packages (integration)', () => {
     // overridden DataSource on close, so any query after close() hits a dead connection.
     await cleanMatchingTenants();
     for (const hospitalId of registryOnlyTenantIds) {
-      await ctx.dataSource.query(`DELETE FROM tenants WHERE "hospitalId" = $1`, [hospitalId]);
+      await ctx.dataSource.query(
+        `DELETE FROM tenants WHERE "hospitalId" = $1`,
+        [hospitalId],
+      );
     }
     await teardownTenantTestContext(ctx);
     await app?.close();
@@ -117,7 +140,10 @@ describe('SaaS packages (integration)', () => {
   describe('PackagesService.filterPermissions', () => {
     it('grants Basic-package modules and hides Standard/Enterprise ones', async () => {
       await insertTenantRow('test_pkg_svc_basic', 'basic');
-      const filtered = await packagesService.filterPermissions('test_pkg_svc_basic', allPermissionNames);
+      const filtered = await packagesService.filterPermissions(
+        'test_pkg_svc_basic',
+        allPermissionNames,
+      );
 
       // Basic keeps the MVP core — including radiology, employee and payroll (moved down 2026-08-21).
       expect(filtered).toContain('patients.read');
@@ -145,7 +171,10 @@ describe('SaaS packages (integration)', () => {
 
     it('upgrade to Standard adds ward/nursing/fixed-assets but not insurance', async () => {
       await tenantsService.setTenantPackage('test_pkg_svc_basic', 'standard');
-      const filtered = await packagesService.filterPermissions('test_pkg_svc_basic', allPermissionNames);
+      const filtered = await packagesService.filterPermissions(
+        'test_pkg_svc_basic',
+        allPermissionNames,
+      );
 
       expect(filtered).toContain('ward-supply.read');
       expect(filtered).toContain('nursing.manage');
@@ -157,7 +186,10 @@ describe('SaaS packages (integration)', () => {
 
     it('upgrade to Enterprise adds insurance and accounting', async () => {
       await tenantsService.setTenantPackage('test_pkg_svc_basic', 'enterprise');
-      const filtered = await packagesService.filterPermissions('test_pkg_svc_basic', allPermissionNames);
+      const filtered = await packagesService.filterPermissions(
+        'test_pkg_svc_basic',
+        allPermissionNames,
+      );
 
       expect(filtered).toContain('insurance.read');
       expect(filtered).toContain('insurance.manage');
@@ -165,9 +197,26 @@ describe('SaaS packages (integration)', () => {
       expect(filtered).toContain('accounting.manage');
     });
 
+    it('keeps platform-only GST catalog management out of customer-tenant JWTs but keeps it for the platform tenant', async () => {
+      const filtered = await packagesService.filterPermissions(
+        'test_pkg_svc_basic',
+        ['billing.gst-catalog.manage', 'billing.read'],
+      );
+
+      expect(filtered).toEqual(['billing.read']);
+      await expect(
+        packagesService.filterPermissions(PLATFORM_TENANT_ID, [
+          'billing.gst-catalog.manage',
+        ]),
+      ).resolves.toEqual(['billing.gst-catalog.manage']);
+    });
+
     it('downgrade back to Basic revokes the Standard/Enterprise permissions', async () => {
       await tenantsService.setTenantPackage('test_pkg_svc_basic', 'basic');
-      const filtered = await packagesService.filterPermissions('test_pkg_svc_basic', allPermissionNames);
+      const filtered = await packagesService.filterPermissions(
+        'test_pkg_svc_basic',
+        allPermissionNames,
+      );
 
       expect(filtered).not.toContain('ward-supply.read');
       expect(filtered).not.toContain('insurance.read');
@@ -175,17 +224,29 @@ describe('SaaS packages (integration)', () => {
     });
 
     it('never filters the platform tenant (cross-tenant ops)', async () => {
-      const filtered = await packagesService.filterPermissions(PLATFORM_TENANT_ID, allPermissionNames);
+      const filtered = await packagesService.filterPermissions(
+        PLATFORM_TENANT_ID,
+        allPermissionNames,
+      );
       expect(filtered).toEqual(allPermissionNames);
     });
 
     it('fails toward the BASIC tier for a tenant with no registry row (test contexts, unknown codes)', async () => {
       // P3: previously the unresolvable-package case returned the FULL permission set (fail
       // open). It now gates against the BASIC catalog tier — the minimum a tenant could have.
-      const filtered = await packagesService.filterPermissions('no_such_registry_row', allPermissionNames);
+      const filtered = await packagesService.filterPermissions(
+        'no_such_registry_row',
+        allPermissionNames,
+      );
       const basicCatalog = PACKAGE_CATALOG.find((p) => p.code === 'basic')!;
       expect(filtered).toEqual(
-        allPermissionNames.filter((name) => permissionAllowed(name, basicCatalog.modules)),
+        allPermissionNames.filter(
+          (name) =>
+            permissionAllowed(name, basicCatalog.modules) &&
+            !PLATFORM_ONLY_PERMISSION_PREFIXES.some(
+              (prefix) => name === prefix || name.startsWith(`${prefix}.`),
+            ),
+        ),
       );
       // Enterprise-only permissions are stripped even for the unresolvable tenant.
       expect(filtered).not.toContain('insurance.read');
@@ -193,11 +254,10 @@ describe('SaaS packages (integration)', () => {
     });
 
     it('hides permissions that belong to no package module', async () => {
-      const filtered = await packagesService.filterPermissions('test_pkg_svc_basic', [
-        'lab.read',
-        'mystery.read',
-        'system.config.manage',
-      ]);
+      const filtered = await packagesService.filterPermissions(
+        'test_pkg_svc_basic',
+        ['lab.read', 'mystery.read', 'system.config.manage'],
+      );
       expect(filtered).toEqual(['lab.read', 'system.config.manage']);
     });
   });
@@ -209,11 +269,9 @@ describe('SaaS packages (integration)', () => {
         .set('Authorization', `Bearer ${platformToken}`);
 
       expect(response.status).toBe(200);
-      expect(response.body.map((p: { code: string }) => p.code).sort()).toEqual([
-        'basic',
-        'enterprise',
-        'standard',
-      ]);
+      expect(response.body.map((p: { code: string }) => p.code).sort()).toEqual(
+        ['basic', 'enterprise', 'standard'],
+      );
       expect(response.body[0].modules).toContain('lab');
     });
 
@@ -222,7 +280,11 @@ describe('SaaS packages (integration)', () => {
       const response = await request(app.getHttpServer())
         .post('/api/tenants')
         .set('Authorization', `Bearer ${platformToken}`)
-        .send({ hospitalId, hospitalName: 'Standard Hospital', packageCode: 'standard' });
+        .send({
+          hospitalId,
+          hospitalName: 'Standard Hospital',
+          packageCode: 'standard',
+        });
 
       expect(response.status).toBe(201);
       expect(response.body.packageCode).toBe('standard');
@@ -233,7 +295,10 @@ describe('SaaS packages (integration)', () => {
       const defaulted = await request(app.getHttpServer())
         .post('/api/tenants')
         .set('Authorization', `Bearer ${platformToken}`)
-        .send({ hospitalId: 'test_pkg_http_def', hospitalName: 'Default Hospital' });
+        .send({
+          hospitalId: 'test_pkg_http_def',
+          hospitalName: 'Default Hospital',
+        });
       expect(defaulted.status).toBe(201);
       expect(defaulted.body.packageCode).toBe('basic');
       await dropProvisionedTenant('test_pkg_http_def');
@@ -241,7 +306,11 @@ describe('SaaS packages (integration)', () => {
       const rejected = await request(app.getHttpServer())
         .post('/api/tenants')
         .set('Authorization', `Bearer ${platformToken}`)
-        .send({ hospitalId: 'test_pkg_http_bad', hospitalName: 'Bad Hospital', packageCode: 'platinum' });
+        .send({
+          hospitalId: 'test_pkg_http_bad',
+          hospitalName: 'Bad Hospital',
+          packageCode: 'platinum',
+        });
       expect(rejected.status).toBe(400);
       expect(rejected.body.message).toMatch(/Unknown packageCode/);
     });
@@ -314,14 +383,16 @@ describe('SaaS packages (integration)', () => {
         packageCode: 'basic',
         createdBy: 'packages-spec',
       });
-      await ctx.tenantContext.run({ tenantId: hospitalId, correlationId: 'pkg-login' }, () =>
-        ctx.accountsService.createStaffAccount({
-          username: 'pkg.admin',
-          email: 'pkgadmin@example.com',
-          displayName: 'Pkg Admin',
-          password: 'pkg-password-123',
-          roleName: 'Hospital Admin',
-        }),
+      await ctx.tenantContext.run(
+        { tenantId: hospitalId, correlationId: 'pkg-login' },
+        () =>
+          ctx.accountsService.createStaffAccount({
+            username: 'pkg.admin',
+            email: 'pkgadmin@example.com',
+            displayName: 'Pkg Admin',
+            password: 'pkg-password-123',
+            roleName: 'Hospital Admin',
+          }),
       );
 
       const jwtService = new JwtService({ secret: resolveJwtSecret() });
@@ -334,10 +405,17 @@ describe('SaaS packages (integration)', () => {
         new RefreshTokenRevocationService(),
       );
 
-      const loginBasic = await ctx.tenantContext.run({ tenantId: hospitalId, correlationId: 'pkg-login' }, () =>
-        authService.login({ username: 'pkg.admin', password: 'pkg-password-123' }),
+      const loginBasic = await ctx.tenantContext.run(
+        { tenantId: hospitalId, correlationId: 'pkg-login' },
+        () =>
+          authService.login({
+            username: 'pkg.admin',
+            password: 'pkg-password-123',
+          }),
       );
-      const decodedBasic = jwtService.decode((loginBasic as { accessToken: string }).accessToken) as {
+      const decodedBasic = jwtService.decode(
+        (loginBasic as { accessToken: string }).accessToken,
+      ) as {
         permissions: string[];
       };
       expect(decodedBasic.permissions).toContain('lab.read');
@@ -345,8 +423,13 @@ describe('SaaS packages (integration)', () => {
       expect(decodedBasic.permissions).not.toContain('ward-supply.read');
 
       await tenantsService.setTenantPackage(hospitalId, 'enterprise');
-      const loginEnterprise = await ctx.tenantContext.run({ tenantId: hospitalId, correlationId: 'pkg-login' }, () =>
-        authService.login({ username: 'pkg.admin', password: 'pkg-password-123' }),
+      const loginEnterprise = await ctx.tenantContext.run(
+        { tenantId: hospitalId, correlationId: 'pkg-login' },
+        () =>
+          authService.login({
+            username: 'pkg.admin',
+            password: 'pkg-password-123',
+          }),
       );
       const decodedEnterprise = jwtService.decode(
         (loginEnterprise as { accessToken: string }).accessToken,

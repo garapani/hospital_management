@@ -177,8 +177,19 @@ export const ALWAYS_ON_PERMISSION_PREFIXES = [
   'audit', // audit.read
 ];
 
+/**
+ * Platform-operator-only permissions. They may share a module prefix (e.g. `billing`) with
+ * customer permissions, so the normal package-module filter would otherwise pass them through to
+ * a customer tenant whose role happens to carry them. `PackagesService.filterPermissions` strips
+ * these for every non-platform tenant; the platform tenant is exempt.
+ */
+export const PLATFORM_ONLY_PERMISSION_PREFIXES = ['billing.gst-catalog'];
+
 /** Whether a catalog permission is granted to a tenant whose package enables `modules`. */
-export function permissionAllowed(permission: string, modules: string[]): boolean {
+export function permissionAllowed(
+  permission: string,
+  modules: string[],
+): boolean {
   if (
     ALWAYS_ON_PERMISSION_PREFIXES.some(
       (prefix) => permission === prefix || permission.startsWith(`${prefix}.`),
@@ -186,7 +197,9 @@ export function permissionAllowed(permission: string, modules: string[]): boolea
   ) {
     return true;
   }
-  const allowedPrefixes = modules.flatMap((moduleKey) => MODULE_PERMISSION_PREFIXES[moduleKey] ?? []);
+  const allowedPrefixes = modules.flatMap(
+    (moduleKey) => MODULE_PERMISSION_PREFIXES[moduleKey] ?? [],
+  );
   return allowedPrefixes.some(
     (prefix) => permission === prefix || permission.startsWith(`${prefix}.`),
   );

@@ -3,7 +3,13 @@ import { DataSource } from 'typeorm';
 import { Package } from './entities/package.entity.js';
 import { Tenant } from '../tenants/entities/tenant.entity.js';
 import { PLATFORM_TENANT_ID } from '../tenants/platform-tenant.js';
-import { PACKAGE_CATALOG, ALWAYS_ON_PERMISSION_PREFIXES, MODULE_PERMISSION_PREFIXES, permissionAllowed } from './package-catalog.js';
+import {
+  PACKAGE_CATALOG,
+  ALWAYS_ON_PERMISSION_PREFIXES,
+  MODULE_PERMISSION_PREFIXES,
+  PLATFORM_ONLY_PERMISSION_PREFIXES,
+  permissionAllowed,
+} from './package-catalog.js';
 
 /**
  * Resolves a tenant's SaaS package and filters its permission list accordingly. Enforced at
@@ -25,18 +31,26 @@ export class PackagesService {
 
   constructor(private readonly dataSource: DataSource) {}
 
-  async listPackages(): Promise<Array<Package & { defaultRoleNames: string[] }>> {
-    const rows = await this.dataSource.getRepository(Package).find({ order: { createdAt: 'ASC' } });
+  async listPackages(): Promise<
+    Array<Package & { defaultRoleNames: string[] }>
+  > {
+    const rows = await this.dataSource
+      .getRepository(Package)
+      .find({ order: { createdAt: 'ASC' } });
     // defaultRoleNames lives in the code catalog (package-catalog.ts), not the DB row — merge it
     // so the console can annotate which roles each package enables.
     return rows.map((pkg) => ({
       ...pkg,
-      defaultRoleNames: PACKAGE_CATALOG.find((p) => p.code === pkg.code)?.defaultRoleNames ?? [],
+      defaultRoleNames:
+        PACKAGE_CATALOG.find((p) => p.code === pkg.code)?.defaultRoleNames ??
+        [],
     }));
   }
 
   async getPackage(code: string): Promise<Package | null> {
-    const row = await this.dataSource.getRepository(Package).findOne({ where: { code } });
+    const row = await this.dataSource
+      .getRepository(Package)
+      .findOne({ where: { code } });
     if (!row) {
       return null;
     }
@@ -82,14 +96,27 @@ export class PackagesService {
     if (!hospitalId || hospitalId === PLATFORM_TENANT_ID) {
       return permissions;
     }
+    // Platform-operator permissions must never reach a customer tenant's JWT, even if a custom
+    // role was granted one: they share the `billing` module prefix with customer permissions.
+    const tenantPermissions = permissions.filter(
+      (permission) =>
+        !PLATFORM_ONLY_PERMISSION_PREFIXES.some(
+          (prefix) =>
+            permission === prefix || permission.startsWith(`${prefix}.`),
+        ),
+    );
     const packageCode =
-      knownPackageCode === undefined ? await this.getTenantPackageCode(hospitalId) : knownPackageCode;
+      knownPackageCode === undefined
+        ? await this.getTenantPackageCode(hospitalId)
+        : knownPackageCode;
     const pkg = packageCode ? await this.getPackage(packageCode) : null;
     if (!pkg) {
       const basic = PACKAGE_CATALOG.find((p) => p.code === 'basic');
-      return permissions.filter((permission) => permissionAllowed(permission, basic?.modules ?? []));
+      return tenantPermissions.filter((permission) =>
+        permissionAllowed(permission, basic?.modules ?? []),
+      );
     }
-    return permissions.filter((permission) => {
+    return tenantPermissions.filter((permission) => {
       const allowed = permissionAllowed(permission, pkg.modules);
       if (!allowed) {
         this.warnIfPrefixUnmapped(permission);
@@ -107,14 +134,15 @@ export class PackagesService {
   private warnIfPrefixUnmapped(permission: string): void {
     if (
       ALWAYS_ON_PERMISSION_PREFIXES.some(
-        (prefix) => permission === prefix || permission.startsWith(`${prefix}.`),
+        (prefix) =>
+          permission === prefix || permission.startsWith(`${prefix}.`),
       )
     ) {
       return;
     }
     const prefix = permission.split('.')[0];
-    const isMapped = Object.values(MODULE_PERMISSION_PREFIXES).some((prefixes) =>
-      prefixes.includes(prefix),
+    const isMapped = Object.values(MODULE_PERMISSION_PREFIXES).some(
+      (prefixes) => prefixes.includes(prefix),
     );
     if (isMapped || this.warnedUnmappedPrefixes.has(prefix)) {
       return;
