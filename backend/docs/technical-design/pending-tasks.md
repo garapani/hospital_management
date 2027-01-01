@@ -1211,7 +1211,8 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   terminal-state immutability, same-transaction correction marker audit on the patient (Completed
   only), `privacy.read`/`privacy.manage` (Hospital Admin + Super Admin manage; Auditor read) and
   the `privacy` prefix always-on in package filtering. Commits `12bb758`, `c9fccc5`, `8fbb342`,
-  `6639e13`; CI green on `d66cb0f`; full privacy targeted suites green; critic audit requested.
+  `6639e13`; CI green on `d66cb0f`; full privacy targeted suites green; critic audit PASS
+  (no blockers).
   UI is 8.8; erasure/portal remain out of scope.
 - [ ] **8.6 DPDP retention configuration and named breach contacts (backend).** Add tenant-level
   retention-policy configuration by data category with a safe evaluation/dry-run/flagging path;
