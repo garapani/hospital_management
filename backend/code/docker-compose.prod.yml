@@ -195,12 +195,15 @@ services:
     image: prom/prometheus:v2.55.1
     container_name: hospital-prometheus
     restart: always
+    # The shared host data directory is root-owned (created by Docker) and
+    # nobody cannot write /prometheus; run as root so the TSDB/query log opens.
+    user: '0:0'
     volumes:
       - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./deploy/prometheus/rules:/etc/prometheus/rules:ro
       - ../../../../data/hospital/prometheus:/prometheus
     ports:
-      - '9090:9090'
+      - '127.0.0.1:9090:9090'
     depends_on:
       - alertmanager
       - blackbox-exporter
@@ -257,6 +260,9 @@ services:
     image: grafana/grafana:11.4.0
     container_name: hospital-grafana
     restart: always
+    # Same root-owned host bind mount as prometheus; the image's grafana user
+    # otherwise cannot create /var/lib/grafana.
+    user: '0:0'
     environment:
       GF_SECURITY_ADMIN_PASSWORD: '${GRAFANA_ADMIN_PASSWORD:?Error: GRAFANA_ADMIN_PASSWORD environment variable is required}'
     volumes:
@@ -291,7 +297,9 @@ services:
       JWT_SECRET: '${JWT_SECRET:?Error: JWT_SECRET environment variable is required}'
       OPS_METRICS_POLL_INTERVAL_MS: '${OPS_METRICS_POLL_INTERVAL_MS:-15000}'
     ports:
-      - '3000:3000'
+      # nginx reaches the API over hospital-network; keep the host port
+      # loopback-only so it isn't exposed directly to the internet.
+      - '127.0.0.1:3000:3000'
     depends_on:
       postgres:
         condition: service_healthy
