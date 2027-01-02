@@ -220,12 +220,13 @@ idea the case exists. Applying it means touching the invoice money math and the 
 Related review comments: code-review-findings-2026-08-25.md, ssu module, P2
 (`ssu.service.ts:72`).
 
-### 20. [Partially Resolved — IGST/place-of-supply slice] Full India GST model: IGST, place of supply, HSN/SAC-driven tax
+### 20. [Partially Resolved — IGST/place-of-supply, HSN/SAC-driven tax and internal GST reporting resolved; official GSTR-1/3B formats deferred] Full India GST model: IGST, place of supply, HSN/SAC-driven tax
 
 **Place-of-supply/IGST slice resolved (2026-09-03)** — see pending-tasks.md Phase 4's "GST
 IGST / place-of-supply split" entry for what shipped and what's still explicitly out of scope
 (no frontend UI to enter a patient's stateCode, no states-master-catalog validation). The
-HSN/SAC-driven tax and GST reporting bullets below remain unbuilt.
+HSN/SAC-driven tax and internal GST reporting bullets below shipped in Phase 8
+(pending-tasks.md 8.1–8.3, revised 8.9); official GSTR-1/3B filing formats remain deferred.
 
 Invoicing was CGST/SGST-only before that fix: every taxed line split 50/50 into cgst/sgst
 (`invoices.service.ts:156-157`), `billing_settings` carries a single `stateCode`, and the
@@ -235,11 +236,14 @@ supply could not be invoiced correctly (the finding's own "live Phase-1 gap"):
 - ~~Place-of-supply rules: a line whose supply crosses state lines must attract IGST, not
   CGST/SGST — needs the patient/customer state vs. the hospital's `stateCode`, and per-line
   tax-type selection or derivation.~~ Done — see above.
-- HSN/SAC-driven tax: lines already carry a free-text `hsnSacCode`; a catalog of HSN/SAC → GST
-  rate would let tax derive from the code instead of a single default.
-- GST reporting: tax collected needs to be reported per return period (GSTR-1/3B) — which in turn
-  wants the GST-liability ledger account that this codebase deliberately lacks today (capture and
-  payment journals roll tax into revenue; see Dev Standards §86).
+- ~~HSN/SAC-driven tax: lines already carry a free-text `hsnSacCode`; a catalog of HSN/SAC → GST
+  rate would let tax derive from the code instead of a single default.~~ Done — Phase 8.1/8.2
+  shipped effective-dated rate catalogs and per-item HSN/SAC auto-capture; revised Phase 8.9
+  (2027-01-02) makes each tenant's own catalog the only invoicing source and the platform-global
+  catalog an optional template library with explicit import (no implicit fallback).
+- GST reporting: internal HSN/SAC-wise summary plus CSV/XLSX exports shipped in Phase 8.3;
+  official GSTR-1/3B filing formats remain deferred. (The GST-liability ledger account this bullet
+  references exists — see Dev Standards §86 — and capture/payment journals post output tax to it.)
 
 Related review comments: code-review-findings-2026-08-25.md, billing module, P3
 (`invoices.service.ts:156-157`).

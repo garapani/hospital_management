@@ -103,13 +103,20 @@ DB_PASSWORD=hospital_db_password DB_DATABASE=hospital_db \
 #### Phase 8.1 GST governance rollout
 
 See Development-Standards §149 for the model and migration details. Upgrade order:
-`api:migrate` (0108 creates the platform catalog/version/audit tables), then
+`api:migrate` (0108 creates the platform template library/version/audit tables), then
 `api:migrate-tenants` (0109 adds tenant overrides and renames the legacy tenant rate table), then
 **`api:seed-rbac`** — the new `billing.gst-catalog.manage` and `billing.gst-override.manage`
 permissions are seed rows, not migrations, so without this step every role gets 403 on the new
-write routes — then deploy/restart the API. The global catalog starts empty; existing tenant
-rates are preserved as overrides. Rollback is documented in §149; take a dump first, and note
+write routes — then deploy/restart the API. The template library starts empty; existing tenant
+rates are preserved in each tenant's catalog. Rollback is documented in §149; take a dump first, and note
 that tenant rollback (0109 → 0107 → 0106 → 0105) and platform rollback (0108) are separate.
+
+**Phase 8.9 revision (2027-01-02):** no schema migration and no `api:seed-rbac` rerun are needed —
+the template-library tables and both permission keys are unchanged from 8.1. After deploying the
+new API and frontend, invoice resolution reads only the tenant's own catalog and the platform
+catalog is an optional template library that tenants explicitly import from
+(`GET /billing/hsn-sac-rates/templates`, `POST /billing/hsn-sac-rates/templates/import`). Existing
+tenant rates are already tenant-schema rows, so no data migration or backfill is required.
 
 #### Rolling back additive tenant migrations (0105–0110)
 

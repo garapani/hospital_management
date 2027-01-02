@@ -1198,14 +1198,19 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
 
 **Tech Lead product decisions (2027-01-01):**
 
-- HSN/SAC rates are governed by a **platform-global catalog editable by Super Admin**, with
-  optional per-tenant overrides.
+- HSN/SAC rates (revised 2027-01-02): each **tenant owns its own HSN/SAC catalog**, which is the
+  **only source used when invoicing** — the tenant is the GST taxpayer, and turnover-driven
+  obligations (HSN digit depth, e-invoicing, exemption/composition applicability) sit at tenant
+  level. The platform-global catalog is an **optional Super Admin-curated template library**:
+  tenants browse it and explicitly import codes (with every effective-dated version) into their
+  own catalog. There is **no implicit global fallback**; a template applies only after import,
+  and an existing tenant code is never overwritten on import. Original 2027-01-01 decision
+  (global catalog + tenant overrides as precedence layers) is superseded by this bullet.
 - Rate changes are **effective-dated versions with history**; invoice lines keep their tax
   snapshots.
 - Auto-captured Lab/Radiology/Pharmacy lines use a **per-item HSN/SAC code resolved against the
-  effective catalog** (tenant override first, then global); `billing_settings.defaultTaxPercent`
-  is the fallback only when an item has no code or no matching rate, and that default is exposed
-  in settings.
+  effective tenant catalog**; `billing_settings.defaultTaxPercent` is the fallback only when an
+  item has no code or no matching tenant rate, and that default is exposed in settings.
 - GST reporting is an **internal HSN/SAC-wise summary plus CSV/XLSX exports**; official
   GSTR-1/3B filing formats are deferred.
 - DPDP this round: **consent completeness** (data-sharing purpose, notice text/version,
@@ -1216,10 +1221,12 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
 - **Billing/Accounts Staff stay read-only for tenant GST rates** (least privilege): only Hospital
   Admin and Super Admin hold `billing.gst-override.manage`; 8.7 must hide Add/Edit/deactivate
   controls when the user lacks it.
-- **Super Admin's lever is the platform-global catalog only**; tenant overrides stay with Hospital
-  Admin (no cross-tenant override endpoint).
-- **The global catalog starts empty**; Super Admin populates it via the 8.7 UI. Existing tenant
-  rates remain preserved as overrides.
+- **Super Admin's lever is the platform-global template library only** (curate templates; no
+  cross-tenant catalog endpoint and no implicit application to any tenant); each tenant's own
+  catalog stays with Hospital Admin (`billing.gst-override.manage`, kept for backward
+  compatibility; labels read "HSN/SAC catalog").
+- **The template library starts empty**; Super Admin populates it via the 8.7 UI. Existing tenant
+  rates remain preserved in tenant catalogs (they already are tenant-schema rows).
 - **A granted Marketing consent remains valid across consent notice versions**; no
   re-consent-on-notice-change is required (Tech Lead decision, 2027-01-01).
 - **Manual invoice lines with a supplied HSN/SAC code use `defaultTaxPercent` when no catalog rate
@@ -1389,6 +1396,34 @@ services / 136 calls remain outside the contract scanner (7.10); 175 typed front
 still lack Swagger response schemas (7.8); 7.6, 7.7 and 7.9 remain open. Deferred by confirmed
 product decision: official GSTR-1/3B formats, per-patient erasure/anonymisation, patient-portal
 self-service/withdrawal, and ABHA/ABDM, PM-JAY, ESI/PF and notifiable-disease reporting.
+
+- [x] **8.9 Tenant-owned HSN/SAC catalog with explicit template import.** **Resolved (2027-01-02,
+  Tech Lead revisit):** The tenant is the GST taxpayer, so its own HSN/SAC catalog is the only
+  source used when invoicing; the platform-global catalog is demoted to an optional Super Admin
+  template library with **explicit** import and no implicit fallback. Acceptance: resolution reads
+  only the tenant schema (global templates never resolve); a tenant can browse active templates
+  (`billing.read`) and copy selected codes plus all effective-dated versions into its own catalog
+  (`billing.gst-override.manage`), with existing tenant codes skipped and reported rather than
+  overwritten; tenant isolation and audit trail covered by tests; UI relabeled "HSN/SAC Catalog"
+  (tenant) and "HSN/SAC Template Library" (Super Admin) with an import dialog; docs updated.
+  **Implementation:** `gst-rate-resolver.util.ts` drops the global query (`source` is always
+  `tenant`); `hsn-sac-tax-rates.service.ts` adds `listTemplates`/`importTemplates` exposed as
+  `GET /billing/hsn-sac-rates/templates` and `POST /billing/hsn-sac-rates/templates/import`
+  (new DTOs; copies all template versions, writes tenant `audit_records`, skip reasons
+  `already-exists` / `not-found` / `inactive` / `no-rate`); permission keys unchanged
+  (`billing.gst-catalog.manage` = template writes, `billing.gst-override.manage` = tenant catalog
+  writes, including import); `PlatformGstCatalog` UI and tenant Billing Settings UI relabeled with
+  the import dialog. No schema migration and no RBAC reseed required (tables and keys unchanged;
+  the template library already starts empty). Verified: backend `api:typecheck`, `api:lint`,
+  `api:openapi-contract` (364 frontend calls / 41 services matching 426 Swagger operations),
+  focused billing suites (governance integration + HTTP governance + invoices + charge-capture +
+  GST unit), and the full backend suite (163 suites / 1411 tests passed, 1 skipped; the only
+  failing suite was `platform-branding`, which needs MinIO and is unrelated to GST — local
+  ObjectStorageService bootstrap fails with the dev MinIO down, and it passes/fails the same way
+  on this machine independent of this change); frontend `nx sync --check`, `format:check`,
+  `run-many -t lint test typecheck` (128 suites / 1113 tests) and `staff-console:build` green.
+  Docs updated: Development-Standards §149/§152/§155, Module-Reference, Runbook, new-features
+  #20.
 
 ## Dependencies worth calling out explicitly
 

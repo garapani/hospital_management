@@ -5736,46 +5736,52 @@ Both probes are public and `@SkipThrottle()`: keep liveness dependency-free and 
 runs one DB query per unauthenticated request — expose it only to the load balancer/probe network
 and apply ingress rate limiting if that network is not trusted.
 
-## 149. GST rate governance: platform-global effective-dated catalog, tenant overrides, and explicit date precedence (Phase 8.1)
+## 149. GST rate governance: tenant-owned effective-dated catalog with an optional platform template library (Phase 8.1; revised Phase 8.9)
 
-The Tech Lead decision (pending-tasks Phase 8) is a platform-global HSN/SAC catalog editable by
-Super Admin, optional per-tenant overrides, effective-dated versions with history, and invoice
-lines keeping their tax snapshots. The prior tenant-scoped `hsn_sac_tax_rates` table (migration
-0106) was the starting point; its rows are migrated into tenant overrides, not promoted to global.
+The Tech Lead decision (pending-tasks Phase 8, revised 2027-01-02) is that the tenant is the GST
+taxpayer, so its own HSN/SAC catalog is the only source used when invoicing; the platform-global
+catalog is an optional Super Admin-curated template library that tenants explicitly import from.
+There is no implicit global fallback. Effective-dated versions with history remain, and invoice
+lines keep their tax snapshots. The prior tenant-scoped `hsn_sac_tax_rates` table (migration 0106)
+was the starting point; its rows were migrated into the tenant catalog, not promoted to global.
 
 **Data model.**
 
-- Public schema (platform-global, migration `0108-create-platform-hsn-sac-catalog`):
+- Public schema (platform-global template library, migration `0108-create-platform-hsn-sac-catalog`):
   `hsn_sac_catalog` (code/description/category/isActive), `hsn_sac_rate_versions`
   (`catalogId`, `ratePercent`, `effectiveFrom` date; unique `(catalogId, effectiveFrom)`), and
   `hsn_sac_rate_audit_log` (append-only platform audit trail for catalog/version changes).
-  `GRANT SELECT` on catalog + versions is given to `PUBLIC` because effective-rate resolution
-  runs inside the tenant-role transaction (`SET LOCAL ROLE tenant_x`, search_path
-  `tenant_x, public`); the audit log is not readable by tenants and nothing is writable by them.
-  The global catalog starts empty — seeding it with statutory/illustrative rates would be an
-  invented product decision.
+  `GRANT SELECT` on catalog + versions is given to `PUBLIC` because template browsing/import runs
+  inside the tenant-role transaction (`SET LOCAL ROLE tenant_x`, search_path `tenant_x, public`);
+  the audit log is not readable by tenants and nothing is writable by them. The template library
+  starts empty — seeding it with statutory/illustrative rates would be an invented product
+  decision.
 - Tenant schema (migration `0109-create-hsn-sac-overrides`): `hsn_sac_rate_overrides`
   (code/description/category/isActive, unique code) and `hsn_sac_rate_override_versions`
   (`overrideId`, `ratePercent`, `effectiveFrom` date; unique `(overrideId, effectiveFrom)`).
-  Overrides are per-tenant schema data, never a shared table, so one tenant's rate cannot leak
-  to another. An override is optional and may target a code that has no global entry (legacy
-  tenant rates are not required to exist globally).
+  This is the tenant's own HSN/SAC catalog — table and route names keep the legacy `override`
+  vocabulary for backward compatibility. It is per-tenant schema data, never a shared table, so
+  one tenant's rate cannot leak to another, and a code need not exist in the template library.
 
-**Effective-date precedence (the one resolver).** `resolveEffectiveGstRate(manager, code, date)`
+**Effective-date resolution (the one resolver).** `resolveEffectiveGstRate(manager, code, date)`
 in `billing/gst-rate-resolver.util.ts` is the single implementation:
 
-1. tenant override — an **active** override entry whose version with the greatest
+1. tenant catalog — an **active** tenant entry whose version with the greatest
    `effectiveFrom <= date` exists (tenant schema);
-2. platform-global catalog — an **active** global entry whose version with the greatest
-   `effectiveFrom <= date` exists (`public.hsn_sac_catalog` / `public.hsn_sac_rate_versions`);
-3. no catalog match → `null` (manual invoice lookup keeps its old `0` fallback; item 8.2 layers
-   per-item HSN/SAC auto-capture and the `defaultTaxPercent` fallback on the same resolver).
+2. no catalog match → `null` (callers fall back to `billing_settings.defaultTaxPercent`; a manual
+   line with no code keeps 0 unless an explicit `taxPercent` is supplied).
+
+The platform-global template library is **never consulted at resolution time** (revised
+2027-01-02): a template applies only after the tenant explicitly imports it
+(`HsnSacTaxRatesService.importTemplates`), which copies the entry and every effective-dated
+version into the tenant schema. The resolver reports `source: 'tenant'` for any match; an inactive
+tenant entry does not fall through to a global rate.
 
 `effectiveFrom` is inclusive: a version applies on its own date and every later date until the
 next version's effective date (no `effectiveTo`; history is ordered rows). An override whose
-versions all start after the invoice date does **not** shadow the global rate for that earlier
-date; a deactivated/inactive override entry (or inactive global entry) is ignored and resolution
-falls through to the next layer. "Today" is the Indian business date (`todayInIndia()` with
+versions all start after the invoice date does not resolve for that earlier date; a
+deactivated/inactive tenant entry is ignored and resolution returns `null`. "Today" is the Indian
+business date (`todayInIndia()` with
 `Asia/Kolkata`), not the server's UTC/local date — `effectiveFrom` date-only columns go through
 `dateOnlyTransformer` so node-postgres's local-midnight `Date` cannot shift a day backwards.
 `InvoicesService.resolveHsnSacTaxRatePercent()` now calls the resolver for the invoice's creation
@@ -5794,15 +5800,17 @@ adding/editing versions.
 
 **Permissions / RBAC.** New permissions in `seed-rbac-catalog.ts`:
 
-- `billing.gst-catalog.manage` — platform-global catalog/version writes **and** the global history
-  + audit trail; mapped to **Super Admin only** (hospital admins deliberately never hold it).
-- `billing.gst-override.manage` — tenant override writes, version routes and override
-  history/audit trail; mapped to **Hospital Admin and Super Admin only**. Counter staff holding
-  only `billing.manage` can no longer change tenant rates (the old endpoints were under
-  `billing.manage`); reads (`GET /billing/hsn-sac-rates`, `/resolve`) still use `billing.read`.
+- `billing.gst-catalog.manage` — platform template library/version writes **and** its history +
+  audit trail; mapped to **Super Admin only** (hospital admins deliberately never hold it).
+- `billing.gst-override.manage` — tenant HSN/SAC catalog writes, version routes, catalog
+  history/audit trail, **and** template import; mapped to **Hospital Admin and Super Admin
+  only**. Counter staff holding only `billing.manage` can no longer change tenant rates (the old
+  endpoints were under `billing.manage`); reads (`GET /billing/hsn-sac-rates`, `/resolve`, and
+  `GET /billing/hsn-sac-rates/templates`) still use `billing.read`. Permission keys are unchanged
+  from Phase 8.1; only labels/docs call the tenant layer "catalog".
 
-The legacy routes keep their existing request/response shape for the current frontend (rebuild is
-item 8.7), adding optional `effectiveFrom` on create/update. Legacy `POST/PATCH
+The legacy routes keep their existing request/response shape for the current frontend, adding
+optional `effectiveFrom` on create/update. Legacy `POST/PATCH
 /billing/hsn-sac-rates` now operate on the tenant override layer: an omitted `effectiveFrom`
 defaults to today; a legacy PATCH with a rate change updates/creates today's version (without
 touching a scheduled future version), so same-day corrections work. The flat list shows the rate
@@ -5814,11 +5822,27 @@ Endpoints added:
   (create entry + first version), `PATCH /:id` (metadata/active flag), `GET /:id/history`
   (versions + audit trail), `POST /:id/versions`, `PATCH /:id/versions/:versionId`.
 - `/billing/hsn-sac-rates` — `GET` (flat override list), `POST`, `PATCH /:id` (legacy-compatible
-  override management), `GET /resolve?code=&effectiveOn=`, `GET /:id/history`,
+  tenant catalog management), `GET /resolve?code=&effectiveOn=`, `GET /templates?effectiveOn=`
+  (active template library entries for `billing.read`), `POST /templates/import` (`billing.gst-override.manage`),
+  `GET /:id/history`,
   `POST /:id/versions`, `PATCH /:id/versions/:versionId`.
 
 All new DTOs carry `@ApiProperty`, one class per file; new route responses use
 `@ApiOkResponse`/`@ApiCreatedResponse`. UUID path params use `ParseUUIDPipe`.
+
+**Template library import (Phase 8.9).** `GET /billing/hsn-sac-rates/templates` lists ACTIVE
+template entries with the rate effective on `effectiveOn` (default today, India date); inactive
+entries and the platform audit trail are not exposed. `POST /billing/hsn-sac-rates/templates/import`
+accepts `{ codes: string[] }` (1–200 codes, normalized/trimmed/uppercased, de-duplicated) and
+copies each template's metadata plus ALL of its effective-dated versions into the tenant catalog
+in one tenant-schema transaction, writing tenant `audit_records` for the entry and every copied
+version. A code the tenant already has is skipped (`already-exists`), never overwritten; unknown
+(`not-found`), deactivated (`inactive`), and rate-less (`no-rate`) template codes are skipped and
+reported. The import is tenant-scoped — importing in one tenant never affects another, and the
+tenant's copy is independent of later template edits. There is no delete endpoint; deactivating a
+template only stops it being offered for import. The Super Admin screen (`/platform/gst-catalog`)
+is titled "HSN/SAC Template Library"; the tenant Billing Settings tab is "HSN/SAC Catalog" with an
+"Import from Templates" dialog gated by `billing.gst-override.manage`.
 
 **Audit.** Global catalog/version mutations write an `hsn_sac_rate_audit_log` row in the same
 transaction (`action` = `catalog.create` / `catalog.update` / `version.create` /
@@ -6066,8 +6090,10 @@ not yet in the catalog; resolution happens at billing time.
 
 `InvoicesService.captureChargeForOrderItem()` and the walk-in pharmacy sale path resolve the
 item's code through the §149 resolver at the **invoice's** IST business date: effective tenant
-override → effective global catalog rate. Only when the item has no code or no matching rate does
-auto-capture fall back to `billing_settings.defaultTaxPercent`. The invoice line snapshots the
+override → effective tenant catalog rate. Only when the item has no code or no matching tenant
+rate does auto-capture fall back to `billing_settings.defaultTaxPercent`. The platform-global
+template library is not consulted unless the tenant imported the code into its own catalog
+(revised Phase 8.9). The invoice line snapshots the
 resolved `hsnSacCode`, `taxPercent`, and CGST/SGST/IGST amounts; the code is retained on the line
 even when the default-rate fallback applies. A newly created invoice uses today's business date;
 a line appended to an existing open invoice uses that invoice's date. Existing lines are never
@@ -6173,18 +6199,22 @@ not add a new RBAC role.
 
 `/platform/gst-catalog` is nested under PlatformShell (platform-tenant guard) and additionally
 requires `billing.gst-catalog.manage` (Super Admin only). It is the only UI for the
-platform-global HSN/SAC catalog: the catalog starts empty and Super Admin adds entries,
-effective-dated versions, and views history/audit. Tenant users never call the platform
-endpoints.
+platform-global HSN/SAC **template library** (titled "HSN/SAC Template Library" since Phase 8.9):
+the library starts empty and Super Admin adds entries, effective-dated versions, and views
+history/audit. Tenant users never call the platform endpoints; they browse the template library
+through the tenant-scoped `GET /billing/hsn-sac-rates/templates` endpoint instead.
 
 `/admin/billing-settings` is reachable with `master-data.manage` **or** `billing.read`. General
 settings edits and Save require `master-data.manage`; Add/Edit/New Version/History/Deactivate on
-tenant rates require `billing.gst-override.manage`; the component's write methods also
-early-return without the permission, so hiding buttons is not the only gate. Billing/Accounts
-Staff see the page read-only (no Save/Add/Edit controls). Backend `GET /billing/settings`
-requires `billing.read`; `PATCH /billing/settings` remains `master-data.manage`. Super Admin
-edits the global catalog only; tenant overrides remain Hospital Admin's. Route and menu behavior
-is pinned by `app.routes.spec.ts`, `app-shell.spec.ts`, and `billing-settings.spec.ts`.
+tenant catalog entries require `billing.gst-override.manage`; the component's write methods also
+early-return without the permission, so hiding buttons is not the only gate. The "HSN/SAC Catalog"
+tab shows the tenant catalog (the only invoicing source) with an "Import from Templates" dialog
+gated by the same permission; already-imported codes are marked as present and cannot be selected.
+Billing/Accounts Staff see the page read-only (no Save/Add/Edit/Import controls). Backend
+`GET /billing/settings` requires `billing.read`; `PATCH /billing/settings` remains
+`master-data.manage`. Super Admin edits the platform template library only; each tenant's own
+catalog remains Hospital Admin's (no cross-tenant catalog endpoint). Route and menu behavior is
+pinned by `app.routes.spec.ts`, `app-shell.spec.ts`, and `billing-settings.spec.ts`.
 
 **Contract-checker blind spot (resolved by pending-tasks 7.10, 2027-01-01):** as of 8.7 both
 OpenAPI scanners recognized only `this.apiClient.*`, and 16 of the 40 frontend
