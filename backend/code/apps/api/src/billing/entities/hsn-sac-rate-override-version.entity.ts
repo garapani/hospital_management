@@ -5,10 +5,10 @@ import { numericTransformer } from './numeric.transformer.js';
 import { dateOnlyTransformer } from '../gst-date.util.js';
 
 /**
- * One effective-dated tenant override rate version (tenant schema). The tenant override wins over
- * the platform-global catalog for the invoice date when it is active and has a version with
- * `effectiveFrom <= invoiceDate`; otherwise the global effective rate applies, otherwise there is
- * no catalog match.
+ * One effective-dated tenant HSN/SAC catalog rate version (tenant schema). The tenant catalog
+ * supplies the rate for the invoice date when the entry is active and has a version with
+ * `effectiveFrom <= invoiceDate`; otherwise there is no catalog match (the platform-global
+ * template library is never used implicitly).
  */
 @Entity('hsn_sac_rate_override_versions')
 @AuditExcludeEntity()

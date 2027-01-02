@@ -9,8 +9,7 @@ import {
 /**
  * Tenant-context wrapper around the pure effective-date resolver. The invoice service calls the
  * pure util directly with its own transaction manager; this injectable is for controllers/other
- * services (item 8.2 auto-capture is expected to use it too) that need the same precedence
- * without already holding a manager.
+ * services that need the same tenant-catalog-only resolution without already holding a manager.
  */
 @Injectable()
 export class GstRateResolverService {

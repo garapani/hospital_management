@@ -212,18 +212,19 @@ const PERMISSION_CATALOG: PermissionSeed[] = [
     description: 'View invoices, payments, deposits, and returns',
   },
   {
-    // Phase 8.1: the platform-global HSN/SAC catalog and its effective-dated rate versions are
-    // platform-owned tax master data — only the Super Admin role may create/edit global rates.
-    // Hospital admins can never edit global rates; they may manage their own tenant overrides
-    // via billing.gst-override.manage below.
+    // The platform-global HSN/SAC template library and its effective-dated rate versions are
+    // platform-curated reference data — only the Super Admin role may create/edit templates.
+    // Hospital admins can never edit templates, and templates never apply to a tenant's invoices
+    // unless imported; hospital admins manage their own tenant catalog via
+    // billing.gst-override.manage below.
     name: 'billing.gst-catalog.manage',
     description:
-      'Create/update the platform-global HSN/SAC catalog and its effective-dated rate versions (platform-only — Super Admin only).',
+      'Create/update the platform-global HSN/SAC template library and its effective-dated rate versions (platform-only — Super Admin only).',
   },
   {
     name: 'billing.gst-override.manage',
     description:
-      'Create/update the tenant\'s own HSN/SAC rate overrides and their effective-dated versions.',
+      'Create/update the tenant\'s own HSN/SAC catalog, its effective-dated rate versions, and import template codes.',
   },
   {
     name: 'reporting.read',

@@ -160,12 +160,12 @@ describe('InvoicesService (integration)', () => {
   });
 
   describe('manual invoice HSN/SAC lookup (Phase 8.2)', () => {
-    it('resolves an omitted taxPercent from the active global catalog and agrees with the lookup resolver', async () => {
-      const code = `${GST_CODE_PREFIX}-GLOBAL`;
+    it('resolves an omitted taxPercent from the tenant catalog and agrees with the lookup resolver', async () => {
+      const code = `${GST_CODE_PREFIX}-TENANT`;
       await ctx.inTenant(() =>
-        hsnSacCatalogService.createEntry({
+        hsnSacTaxRatesService.create({
           code,
-          description: 'Manual global rate',
+          description: 'Manual tenant catalog rate',
           category: 'SAC',
           ratePercent: 12,
           effectiveFrom: '2020-01-01',
@@ -201,17 +201,17 @@ describe('InvoicesService (integration)', () => {
       expect(resolved).toEqual({
         code,
         ratePercent: 12,
-        source: 'global',
+        source: 'tenant',
         effectiveFrom: '2020-01-01',
       });
     });
 
-    it('prefers an active tenant override over the global catalog', async () => {
+    it('uses the tenant catalog entry and never falls back to a global template that was not imported', async () => {
       const code = `${GST_CODE_PREFIX}-OVERRIDE`;
       await ctx.inTenant(() =>
         hsnSacCatalogService.createEntry({
           code,
-          description: 'Manual override global rate',
+          description: 'Global template rate (advisory)',
           category: 'SAC',
           ratePercent: 12,
           effectiveFrom: '2020-01-01',
@@ -220,7 +220,7 @@ describe('InvoicesService (integration)', () => {
       await ctx.inTenant(() =>
         hsnSacTaxRatesService.create({
           code,
-          description: 'Manual override tenant rate',
+          description: 'Manual tenant catalog rate',
           ratePercent: 5,
           category: 'SAC',
           effectiveFrom: '2020-01-01',
@@ -251,12 +251,27 @@ describe('InvoicesService (integration)', () => {
         gstRateResolverService.resolveForDate(code),
       );
       expect(resolved).toMatchObject({ ratePercent: 5, source: 'tenant' });
+
+      // A template code that this tenant never imported does not resolve at all.
+      const templateOnlyCode = `${GST_CODE_PREFIX}-TEMPLATEONLY`;
+      await ctx.inTenant(() =>
+        hsnSacCatalogService.createEntry({
+          code: templateOnlyCode,
+          description: 'Template not imported by this tenant',
+          category: 'SAC',
+          ratePercent: 12,
+          effectiveFrom: '2020-01-01',
+        }),
+      );
+      expect(
+        await ctx.inTenant(() => gstRateResolverService.resolveForDate(templateOnlyCode)),
+      ).toBeNull();
     });
 
     it('keeps an explicit taxPercent authoritative and falls back to defaultTaxPercent when no catalog rate is effective', async () => {
       const explicitCode = `${GST_CODE_PREFIX}-EXPLICIT`;
       await ctx.inTenant(() =>
-        hsnSacCatalogService.createEntry({
+        hsnSacTaxRatesService.create({
           code: explicitCode,
           description: 'Explicit tax test',
           category: 'SAC',
@@ -266,11 +281,11 @@ describe('InvoicesService (integration)', () => {
       );
       const futureCode = `${GST_CODE_PREFIX}-FUTURE`;
       await ctx.inTenant(() =>
-        hsnSacCatalogService.createEntry({
+        hsnSacTaxRatesService.create({
           code: futureCode,
           description: 'Future-dated rate',
           category: 'SAC',
-          ratePercent: 18,
+          ratePercent: 25,
           effectiveFrom: addDays(todayInIndia(), 1),
         }),
       );
@@ -321,6 +336,7 @@ describe('InvoicesService (integration)', () => {
       const futureLine = invoice.items.find(
         (item) => item.description === 'Future rate line',
       )!;
+      // The future-dated tenant version is not yet effective: defaultTaxPercent (18) applies.
       expect(futureLine.taxPercent).toBe(18);
       expect(futureLine.hsnSacCode).toBe(futureCode);
       const unknownLine = invoice.items.find(
@@ -351,7 +367,7 @@ describe('InvoicesService (integration)', () => {
     it('keeps historical invoice line tax snapshots unchanged when the catalog rate changes', async () => {
       const code = `${GST_CODE_PREFIX}-SNAP`;
       const entry = await ctx.inTenant(() =>
-        hsnSacCatalogService.createEntry({
+        hsnSacTaxRatesService.create({
           code,
           description: 'Snapshot rate',
           category: 'SAC',
@@ -376,7 +392,7 @@ describe('InvoicesService (integration)', () => {
       expect(firstInvoice.items[0].taxPercent).toBe(10);
 
       await ctx.inTenant(() =>
-        hsnSacCatalogService.addVersion(entry.id, {
+        hsnSacTaxRatesService.addVersion(entry.id, {
           ratePercent: 18,
           effectiveFrom: todayInIndia(),
         }),

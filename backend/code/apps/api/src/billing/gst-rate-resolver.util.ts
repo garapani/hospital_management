@@ -1,6 +1,6 @@
 import type { EntityManager } from 'typeorm';
 
-export type GstRateSource = 'tenant' | 'global';
+export type GstRateSource = 'tenant';
 
 export interface ResolvedGstRate {
   code: string;
@@ -35,20 +35,20 @@ function toResolvedRate(
  * The single effective-date resolution used by invoice lookup (and, from item 8.2, auto-capture
  * and the manual lookup endpoint):
  *
- *   1. tenant override — an ACTIVE `hsn_sac_rate_overrides` entry whose override version with the
+ *   1. tenant catalog — an ACTIVE `hsn_sac_rate_overrides` entry whose override version with the
  *      greatest `effectiveFrom <= date` exists (tenant schema, resolved via the active manager);
- *   2. platform-global catalog — an ACTIVE `public.hsn_sac_catalog` entry whose version with the
- *      greatest `effectiveFrom <= date` exists;
- *   3. no catalog match (null).
+ *   2. no catalog match (null).
  *
- * Precedence is by code+date, not bypassing: an override whose only versions start after `date`
- * does not shadow the global rate for `date`; an inactive override entry is ignored and falls
- * through to the global rate. Ties are impossible because (parent, effectiveFrom) is unique.
+ * The tenant is the GST taxpayer, so the tenant's own HSN/SAC catalog is the only source used
+ * when invoicing (Tech Lead decision 2027-01-02). The platform-global catalog is an optional
+ * template library: a tenant must explicitly import a template into its own catalog before the
+ * code/rate can apply; an active global template alone never resolves (and an inactive tenant
+ * entry does not fall through to it).
+ *
+ * Ties are impossible because (parent, effectiveFrom) is unique.
  *
  * `effectiveOn` must already be a validated YYYY-MM-DD string. Callers inside a tenant request
- * pass the tenant-scoped manager (so the override read and the global read share one snapshot and
- * one transaction); `public.` is spelled out for the global tables because tenant search_path
- * includes `public` as a fallback but that fallback depends on session state.
+ * pass the tenant-scoped manager so the tenant read shares their transaction snapshot.
  */
 export async function resolveEffectiveGstRate(
   manager: EntityManager,
@@ -74,19 +74,6 @@ export async function resolveEffectiveGstRate(
     if (resolved) {
       return resolved;
     }
-  }
-
-  const globalRows: { ratePercent: string | number; effectiveFrom: string }[] = await manager.query(
-    `SELECT v."ratePercent", v."effectiveFrom"::text AS "effectiveFrom"
-     FROM public.hsn_sac_catalog c
-     JOIN public.hsn_sac_rate_versions v ON v."catalogId" = c.id
-     WHERE c.code = $1 AND c."isActive" = true AND v."effectiveFrom" <= $2::date
-     ORDER BY v."effectiveFrom" DESC
-     LIMIT 1`,
-    [code, effectiveOn],
-  );
-  if (globalRows.length > 0) {
-    return toResolvedRate(code, globalRows[0], 'global');
   }
 
   return null;

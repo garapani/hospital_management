@@ -65,9 +65,14 @@ interface VersionSnapshot {
 }
 
 /**
- * Platform-global HSN/SAC catalog governance (Phase 8.1). The catalog identity (`hsn_sac_catalog`)
+ * Platform-global HSN/SAC template library governance. The template identity (`hsn_sac_catalog`)
  * and its effective-dated rate versions (`hsn_sac_rate_versions`) live in the public schema and
- * are writable only through this service, which the Super-Admin-only catalog controller exposes.
+ * are writable only through this service, which the Super-Admin-only controller exposes.
+ *
+ * These entries are advisory reference data (Tech Lead decision 2027-01-02): nothing here applies
+ * to an invoice until a tenant explicitly imports the code through
+ * `HsnSacTaxRatesService.importTemplates`, which copies the entry and every version into the
+ * tenant's own catalog. Invoicing resolves only the tenant catalog.
  *
  * Every mutation runs in one transaction and appends a `hsn_sac_rate_audit_log` row with the
  * actor, correlation id and before/after snapshot. Versions whose `effectiveFrom` is before

@@ -314,19 +314,44 @@ describe('GST rate governance HTTP — permissions and tenant isolation (integra
     expect(history.body.auditTrail.every((row: { changedByAccountId: string }) => row.changedByAccountId === 'gst-http-hospital-admin')).toBe(true);
   });
 
-  it('resolves tenant override → global → no match through HTTP and isolates tenant overrides', async () => {
+  it('resolves tenant catalog → no match through HTTP (a global template is never implicit), lists templates, and imports them explicitly', async () => {
     const today = todayInIndia();
     const global = await request(app.getHttpServer())
       .post('/platform/gst/hsn-sac-catalog')
       .set('Authorization', `Bearer ${superAdminToken}`)
       .send({
         code: code('03'),
-        description: 'Global fallback code',
+        description: 'Global template code',
         category: 'HSN',
         ratePercent: 12,
         effectiveFrom: today,
       });
     expect(global.status).toBe(201);
+
+    // Any billing reader may browse the template library (reference data only).
+    const templates = await request(app.getHttpServer())
+      .get('/billing/hsn-sac-rates/templates')
+      .query({ effectiveOn: today })
+      .set('Authorization', `Bearer ${billingStaffToken}`);
+    expect(templates.status).toBe(200);
+    expect(templates.body.find((entry: { code: string }) => entry.code === code('03'))).toMatchObject({
+      description: 'Global template code',
+      category: 'HSN',
+      effectiveRatePercent: 12,
+      effectiveFrom: today,
+    });
+    const badTemplates = await request(app.getHttpServer())
+      .get('/billing/hsn-sac-rates/templates')
+      .query({ effectiveOn: 'not-a-date' })
+      .set('Authorization', `Bearer ${billingStaffToken}`);
+    expect(badTemplates.status).toBe(400);
+
+    // Billing staff can browse templates but cannot import them (admin configuration).
+    const deniedImport = await request(app.getHttpServer())
+      .post('/billing/hsn-sac-rates/templates/import')
+      .set('Authorization', `Bearer ${billingStaffToken}`)
+      .send({ codes: [code('03')] });
+    expect(deniedImport.status).toBe(403);
 
     const tenantAOverride = await request(app.getHttpServer())
       .post('/billing/hsn-sac-rates')
@@ -355,10 +380,10 @@ describe('GST rate governance HTTP — permissions and tenant isolation (integra
     expect(resolvedB.status).toBe(200);
     expect(resolvedB.body).toEqual({
       code: code('03'),
-      matched: true,
-      ratePercent: 12,
-      source: 'global',
-      effectiveFrom: today,
+      matched: false,
+      ratePercent: null,
+      source: null,
+      effectiveFrom: null,
     });
 
     const listB = await request(app.getHttpServer())
@@ -366,6 +391,52 @@ describe('GST rate governance HTTP — permissions and tenant isolation (integra
       .set('Authorization', `Bearer ${tenantBToken}`);
     expect(listB.status).toBe(200);
     expect(listB.body).toEqual([]);
+
+    // Tenant B imports the template explicitly; it then resolves from B's own catalog.
+    const importB = await request(app.getHttpServer())
+      .post('/billing/hsn-sac-rates/templates/import')
+      .set('Authorization', `Bearer ${tenantBToken}`)
+      .send({ codes: [code('03')] });
+    expect(importB.status).toBe(201);
+    expect(importB.body.imported).toHaveLength(1);
+    expect(importB.body.imported[0]).toMatchObject({
+      code: code('03'),
+      description: 'Global template code',
+      category: 'HSN',
+      ratePercent: 12,
+      effectiveFrom: today,
+    });
+    expect(importB.body.skipped).toEqual([]);
+    const resolvedBAfterImport = await request(app.getHttpServer())
+      .get('/billing/hsn-sac-rates/resolve')
+      .query({ code: code('03'), effectiveOn: today })
+      .set('Authorization', `Bearer ${tenantBToken}`);
+    expect(resolvedBAfterImport.status).toBe(200);
+    expect(resolvedBAfterImport.body).toEqual({
+      code: code('03'),
+      matched: true,
+      ratePercent: 12,
+      source: 'tenant',
+      effectiveFrom: today,
+    });
+    // A's catalog entry is untouched and still resolves its own rate.
+    const resolvedA2 = await request(app.getHttpServer())
+      .get('/billing/hsn-sac-rates/resolve')
+      .query({ code: code('03'), effectiveOn: today })
+      .set('Authorization', `Bearer ${hospitalAdminToken}`);
+    expect(resolvedA2.body.ratePercent).toBe(5);
+
+    // Import validation: an empty list is rejected by the DTO, a blank-only list by the service.
+    const emptyImport = await request(app.getHttpServer())
+      .post('/billing/hsn-sac-rates/templates/import')
+      .set('Authorization', `Bearer ${tenantBToken}`)
+      .send({ codes: [] });
+    expect(emptyImport.status).toBe(400);
+    const blankImport = await request(app.getHttpServer())
+      .post('/billing/hsn-sac-rates/templates/import')
+      .set('Authorization', `Bearer ${tenantBToken}`)
+      .send({ codes: ['   '] });
+    expect(blankImport.status).toBe(400);
 
     const crossTenantHistory = await request(app.getHttpServer())
       .get(`/billing/hsn-sac-rates/${tenantAOverrideId}/history`)

@@ -20,7 +20,7 @@ function code(suffix: string): string {
   return `${CODE_PREFIX}${suffix}`;
 }
 
-describe('GST rate governance — global catalog, overrides and effective-date precedence (integration)', () => {
+describe('GST rate governance — tenant catalog, global template library, and explicit import (integration)', () => {
   let ctx: TenantTestContext;
   let tenantB: TenantTestContext;
   let catalog: HsnSacCatalogService;
@@ -69,7 +69,7 @@ describe('GST rate governance — global catalog, overrides and effective-date p
     await teardownTenantTestContext(ctx);
   });
 
-  describe('platform-global catalog', () => {
+  describe('platform-global template library', () => {
     it('creates an entry with an initial version, resolves/list by effective date, and records an audit trail', async () => {
       const created = await asSuperAdmin(() =>
         catalog.createEntry({
@@ -160,21 +160,30 @@ describe('GST rate governance — global catalog, overrides and effective-date p
         [day20, 18],
       ]);
 
-      const beforeDay10 = await asSuperAdmin(() => resolver.resolveForDate(code('02'), addDays(day10, -1)));
-      const onDay10 = await asSuperAdmin(() => resolver.resolveForDate(code('02'), day10));
-      const between = await asSuperAdmin(() => resolver.resolveForDate(code('02'), addDays(day20, -1)));
-      const onDay20 = await asSuperAdmin(() => resolver.resolveForDate(code('02'), day20));
-      const todayRate = await asSuperAdmin(() => resolver.resolveForDate(code('02'), today));
-      expect(beforeDay10).toEqual({
-        code: code('02'),
-        ratePercent: 5,
-        source: 'global',
+      // The template library itself never resolves against a tenant's invoicing catalog: a tenant
+      // must explicitly import a template before its rate can apply. Effective-date boundaries
+      // are verified through the template listing instead.
+      expect(await asTenant(ctx, () => resolver.resolveForDate(code('02'), today))).toBeNull();
+      const templateBefore = await asTenant(ctx, () => overrides.listTemplates(addDays(day10, -1)));
+      const templateOnDay10 = await asTenant(ctx, () => overrides.listTemplates(day10));
+      const templateBetween = await asTenant(ctx, () => overrides.listTemplates(addDays(day20, -1)));
+      const templateOnDay20 = await asTenant(ctx, () => overrides.listTemplates(day20));
+      expect(templateBefore.find((e) => e.code === code('02'))).toMatchObject({
+        effectiveRatePercent: 5,
         effectiveFrom: '2020-01-01',
       });
-      expect(onDay10).toMatchObject({ ratePercent: 12, source: 'global', effectiveFrom: day10 });
-      expect(between).toMatchObject({ ratePercent: 12, source: 'global', effectiveFrom: day10 });
-      expect(onDay20).toMatchObject({ ratePercent: 18, source: 'global', effectiveFrom: day20 });
-      expect(todayRate).toMatchObject({ ratePercent: 5, source: 'global' });
+      expect(templateOnDay10.find((e) => e.code === code('02'))).toMatchObject({
+        effectiveRatePercent: 12,
+        effectiveFrom: day10,
+      });
+      expect(templateBetween.find((e) => e.code === code('02'))).toMatchObject({
+        effectiveRatePercent: 12,
+        effectiveFrom: day10,
+      });
+      expect(templateOnDay20.find((e) => e.code === code('02'))).toMatchObject({
+        effectiveRatePercent: 18,
+        effectiveFrom: day20,
+      });
 
       const listBefore = await asSuperAdmin(() => catalog.list(addDays(day10, -1)));
       const listOn = await asSuperAdmin(() => catalog.list(day20));
@@ -209,8 +218,11 @@ describe('GST rate governance — global catalog, overrides and effective-date p
       );
       expect(edited.ratePercent).toBe(15);
       expect(edited.effectiveFrom).toBe(day10);
-      const resolved = await asSuperAdmin(() => resolver.resolveForDate(code('03'), day10));
-      expect(resolved).toMatchObject({ ratePercent: 15, source: 'global' });
+      const listed = await asTenant(ctx, () => overrides.listTemplates(day10));
+      expect(listed.find((e) => e.code === code('03'))).toMatchObject({
+        effectiveRatePercent: 15,
+        effectiveFrom: day10,
+      });
 
       await expect(
         asSuperAdmin(() =>
@@ -257,12 +269,18 @@ describe('GST rate governance — global catalog, overrides and effective-date p
         catalog.updateEntry(created.id, { description: 'Renamed', isActive: false }),
       );
       expect(updated).toMatchObject({ description: 'Renamed', isActive: false });
-      const inactive = await asSuperAdmin(() => resolver.resolveForDate(code('04'), '2026-01-01'));
-      expect(inactive).toBeNull();
+      const inactiveTemplates = await asTenant(ctx, () => overrides.listTemplates('2026-01-01'));
+      expect(inactiveTemplates.some((e) => e.code === code('04'))).toBe(false);
+      expect(await asTenant(ctx, () => resolver.resolveForDate(code('04'), '2026-01-01'))).toBeNull();
 
       await asSuperAdmin(() => catalog.updateEntry(created.id, { isActive: true }));
-      const active = await asSuperAdmin(() => resolver.resolveForDate(code('04'), '2026-01-01'));
-      expect(active).toMatchObject({ ratePercent: 12, source: 'global' });
+      const activeTemplates = await asTenant(ctx, () => overrides.listTemplates('2026-01-01'));
+      expect(activeTemplates.find((e) => e.code === code('04'))).toMatchObject({
+        effectiveRatePercent: 12,
+        isActive: true,
+      });
+      // Even an active template is advisory: it does not resolve until imported.
+      expect(await asTenant(ctx, () => resolver.resolveForDate(code('04'), '2026-01-01'))).toBeNull();
 
       const history = await catalog.getHistory(created.id);
       expect(history.auditTrail.map((row) => row.action)).toEqual(
@@ -291,26 +309,30 @@ describe('GST rate governance — global catalog, overrides and effective-date p
           }),
         ),
       ).rejects.toThrow(/not found/);
-      expect(await asSuperAdmin(() => resolver.resolveForDate(code('NOPE'), '2026-01-01'))).toBeNull();
-      expect(await asSuperAdmin(() => resolver.resolveForDate('   ', '2026-01-01'))).toBeNull();
+      expect(await asTenant(ctx, () => resolver.resolveForDate(code('NOPE'), '2026-01-01'))).toBeNull();
+      expect(await asTenant(ctx, () => resolver.resolveForDate('   ', '2026-01-01'))).toBeNull();
     });
   });
 
-  describe('tenant overrides and precedence', () => {
-    it('prefers the tenant override effective for the date, falls back to global otherwise, and never leaks across tenants', async () => {
+  describe('tenant catalog and resolution', () => {
+    it('resolves only from the tenant catalog — a global template is advisory and never leaks across tenants', async () => {
       await asSuperAdmin(() =>
         catalog.createEntry({
           code: code('10'),
-          description: 'Shared global code',
+          description: 'Shared global template',
           category: 'HSN',
           ratePercent: 12,
           effectiveFrom: '2020-01-01',
         }),
       );
+      // The template alone does not resolve for any tenant (no implicit global fallback).
+      expect(await asTenant(ctx, () => resolver.resolveForDate(code('10'), '2025-01-01'))).toBeNull();
+      expect(await asTenant(tenantB, () => resolver.resolveForDate(code('10'), '2025-01-01'))).toBeNull();
+
       const tenantAOverride = await asTenant(ctx, () =>
         overrides.create({
           code: code('10'),
-          description: 'Tenant A negotiated rate',
+          description: 'Tenant A catalog rate',
           category: 'HSN',
           ratePercent: 5,
           effectiveFrom: '2025-01-01',
@@ -318,13 +340,9 @@ describe('GST rate governance — global catalog, overrides and effective-date p
       );
       expect(tenantAOverride.code).toBe(code('10'));
 
-      // Before the override's effective date the global rate still applies to tenant A.
-      expect(await asTenant(ctx, () => resolver.resolveForDate(code('10'), '2024-12-31'))).toEqual({
-        code: code('10'),
-        ratePercent: 12,
-        source: 'global',
-        effectiveFrom: '2020-01-01',
-      });
+      // Before the tenant entry's effective date there is no tenant match (the template still
+      // does not apply).
+      expect(await asTenant(ctx, () => resolver.resolveForDate(code('10'), '2024-12-31'))).toBeNull();
       // From the effective date inclusive the tenant override wins.
       expect(await asTenant(ctx, () => resolver.resolveForDate(code('10'), '2025-01-01'))).toEqual({
         code: code('10'),
@@ -338,18 +356,13 @@ describe('GST rate governance — global catalog, overrides and effective-date p
         source: 'tenant',
         effectiveFrom: '2025-01-01',
       });
-      // Tenant B has no override: it gets the global rate, never tenant A's override.
-      expect(await asTenant(tenantB, () => resolver.resolveForDate(code('10'), '2025-01-01'))).toEqual({
-        code: code('10'),
-        ratePercent: 12,
-        source: 'global',
-        effectiveFrom: '2020-01-01',
-      });
+      // Tenant B has no catalog entry: it resolves nothing, never tenant A's entry.
+      expect(await asTenant(tenantB, () => resolver.resolveForDate(code('10'), '2025-01-01'))).toBeNull();
 
       const tenantBOverride = await asTenant(tenantB, () =>
         overrides.create({
           code: code('10'),
-          description: 'Tenant B negotiated rate',
+          description: 'Tenant B catalog rate',
           category: 'HSN',
           ratePercent: 8,
           effectiveFrom: '2025-01-01',
@@ -373,14 +386,10 @@ describe('GST rate governance — global catalog, overrides and effective-date p
         /not found/,
       );
 
-      // A deactivated override falls through to the global rate for tenant A.
+      // A deactivated tenant entry stops resolving for tenant A; it does NOT fall through to the
+      // global template library.
       await asTenant(ctx, () => overrides.update(tenantAOverride.id, { isActive: false }));
-      expect(await asTenant(ctx, () => resolver.resolveForDate(code('10'), '2025-06-01'))).toEqual({
-        code: code('10'),
-        ratePercent: 12,
-        source: 'global',
-        effectiveFrom: '2020-01-01',
-      });
+      expect(await asTenant(ctx, () => resolver.resolveForDate(code('10'), '2025-06-01'))).toBeNull();
       expect(await asTenant(tenantB, () => resolver.resolveForDate(code('10'), '2025-06-01'))).toMatchObject({
         ratePercent: 8,
         source: 'tenant',
@@ -512,6 +521,187 @@ describe('GST rate governance — global catalog, overrides and effective-date p
           }),
         ),
       ).rejects.toThrow(/already exists/);
+    });
+  });
+
+  describe('template library and explicit import', () => {
+    it('lists only active templates with the rate effective for a date, and never resolves them implicitly', async () => {
+      const today = todayInIndia();
+      const day10 = addDays(today, 10);
+      await asSuperAdmin(() =>
+        catalog.createEntry({
+          code: code('30'),
+          description: 'Active template',
+          category: 'HSN',
+          ratePercent: 12,
+          effectiveFrom: '2020-01-01',
+        }),
+      );
+      await asSuperAdmin(() =>
+        catalog.createEntry({
+          code: code('31'),
+          description: 'Future template',
+          category: 'SAC',
+          ratePercent: 18,
+          effectiveFrom: day10,
+        }),
+      );
+      const inactive = await asSuperAdmin(() =>
+        catalog.createEntry({
+          code: code('32'),
+          description: 'Inactive template',
+          category: 'HSN',
+          ratePercent: 5,
+          effectiveFrom: '2020-01-01',
+        }),
+      );
+      await asSuperAdmin(() => catalog.updateEntry(inactive.id, { isActive: false }));
+
+      const todayTemplates = await asTenant(ctx, () => overrides.listTemplates());
+      expect(todayTemplates.find((e) => e.code === code('30'))).toMatchObject({
+        description: 'Active template',
+        category: 'HSN',
+        isActive: true,
+        effectiveRatePercent: 12,
+        effectiveFrom: '2020-01-01',
+      });
+      expect(todayTemplates.find((e) => e.code === code('31'))).toMatchObject({
+        effectiveRatePercent: null,
+        effectiveFrom: null,
+      });
+      expect(todayTemplates.some((e) => e.code === code('32'))).toBe(false);
+
+      const futureTemplates = await asTenant(ctx, () => overrides.listTemplates(day10));
+      expect(futureTemplates.find((e) => e.code === code('31'))).toMatchObject({
+        effectiveRatePercent: 18,
+        effectiveFrom: day10,
+      });
+
+      // Advisory only: template entries do not resolve for any tenant until imported.
+      expect(await asTenant(ctx, () => resolver.resolveForDate(code('30'), today))).toBeNull();
+      expect(await asTenant(tenantB, () => resolver.resolveForDate(code('30'), today))).toBeNull();
+    });
+
+    it('imports selected templates with every version into only the importing tenant catalog and audits the copies', async () => {
+      const today = todayInIndia();
+      const day10 = addDays(today, 10);
+      await asSuperAdmin(() =>
+        catalog.createEntry({
+          code: code('33'),
+          description: 'Imported template',
+          category: 'SAC',
+          ratePercent: 5,
+          effectiveFrom: '2020-01-01',
+        }),
+      );
+      const template = (await asTenant(ctx, () => overrides.listTemplates())).find(
+        (e) => e.code === code('33'),
+      );
+      if (!template) {
+        throw new Error('Expected the template entry to be listed');
+      }
+      await asSuperAdmin(() =>
+        catalog.addVersion(template.id, { ratePercent: 12, effectiveFrom: day10 }),
+      );
+
+      const result = await asTenant(ctx, () =>
+        overrides.importTemplates([` ${code('33')} `, code('33')]),
+      );
+      expect(result.skipped).toEqual([]);
+      expect(result.imported).toHaveLength(1);
+      expect(result.imported[0]).toMatchObject({
+        code: code('33'),
+        description: 'Imported template',
+        category: 'SAC',
+        isActive: true,
+        ratePercent: 5,
+        effectiveFrom: '2020-01-01',
+      });
+
+      // Resolution now uses the tenant catalog: inclusive from the first version, and the
+      // scheduled version applies from its own effective date.
+      expect(await asTenant(ctx, () => resolver.resolveForDate(code('33'), today))).toEqual({
+        code: code('33'),
+        ratePercent: 5,
+        source: 'tenant',
+        effectiveFrom: '2020-01-01',
+      });
+      expect(await asTenant(ctx, () => resolver.resolveForDate(code('33'), day10))).toEqual({
+        code: code('33'),
+        ratePercent: 12,
+        source: 'tenant',
+        effectiveFrom: day10,
+      });
+
+      // Tenant isolation: B has nothing until it imports the same template itself.
+      expect(await asTenant(tenantB, () => resolver.resolveForDate(code('33'), day10))).toBeNull();
+      expect((await asTenant(tenantB, () => overrides.list())).some((e) => e.code === code('33'))).toBe(
+        false,
+      );
+      await expect(
+        asTenant(tenantB, () => overrides.getHistory(result.imported[0].id)),
+      ).rejects.toThrow(/not found/);
+
+      // The copy carries every version plus tenant audit rows (entry + each version).
+      const history = await asTenant(ctx, () => overrides.getHistory(result.imported[0].id));
+      expect(history.versions.map((v) => [v.effectiveFrom, v.ratePercent])).toEqual([
+        ['2020-01-01', 5],
+        [day10, 12],
+      ]);
+      expect(history.auditTrail.filter((row) => row.action === 'create')).toHaveLength(3);
+      expect(
+        history.auditTrail.every((row) => row.changedByAccountId === 'hospital-admin-gst'),
+      ).toBe(true);
+
+      // Re-importing never overwrites: the existing tenant entry is skipped.
+      const again = await asTenant(ctx, () => overrides.importTemplates([code('33')]));
+      expect(again.imported).toEqual([]);
+      expect(again.skipped).toEqual([{ code: code('33'), reason: 'already-exists' }]);
+
+      // Tenant B importing the same template creates its own independent copy.
+      const importB = await asTenant(tenantB, () => overrides.importTemplates([code('33')]));
+      expect(importB.imported).toHaveLength(1);
+      expect(await asTenant(tenantB, () => resolver.resolveForDate(code('33'), day10))).toMatchObject({
+        ratePercent: 12,
+        source: 'tenant',
+      });
+    });
+
+    it('skips unknown, inactive, and rate-less template codes with reasons and rejects an all-blank code list', async () => {
+      const inactive = await asSuperAdmin(() =>
+        catalog.createEntry({
+          code: code('34'),
+          description: 'Inactive template',
+          category: 'HSN',
+          ratePercent: 5,
+          effectiveFrom: '2020-01-01',
+        }),
+      );
+      await asSuperAdmin(() => catalog.updateEntry(inactive.id, { isActive: false }));
+      await ctx.dataSource.query(
+        `INSERT INTO public.hsn_sac_catalog (code, description, category, "isActive")
+         VALUES ($1, 'Rate-less template', 'HSN', true)`,
+        [code('35')],
+      );
+
+      const result = await asTenant(ctx, () =>
+        overrides.importTemplates([code('34'), code('35'), code('NOPE')]),
+      );
+      expect(result.imported).toEqual([]);
+      expect(result.skipped).toEqual([
+        { code: code('34'), reason: 'inactive' },
+        { code: code('35'), reason: 'no-rate' },
+        { code: code('NOPE'), reason: 'not-found' },
+      ]);
+      const listedCodes = (await asTenant(ctx, () => overrides.list())).map(
+        (entry) => entry.code,
+      );
+      expect(listedCodes).not.toEqual(
+        expect.arrayContaining([code('34'), code('35'), code('NOPE')]),
+      );
+      await expect(asTenant(ctx, () => overrides.importTemplates(['   ']))).rejects.toThrow(
+        /at least one/,
+      );
     });
   });
 

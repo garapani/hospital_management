@@ -117,6 +117,21 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
         .get('/billing/hsn-sac-rates/resolve')
         .query({ code: '3004', effectiveOn: 'not-a-date' });
       expect(badEffectiveOn.status).toBe(400);
+
+      const badTemplateEffectiveOn = await request(app.getHttpServer())
+        .get('/billing/hsn-sac-rates/templates')
+        .query({ effectiveOn: 'not-a-date' });
+      expect(badTemplateEffectiveOn.status).toBe(400);
+
+      const emptyTemplateImport = await request(app.getHttpServer())
+        .post('/billing/hsn-sac-rates/templates/import')
+        .send({ codes: [] });
+      expect(emptyTemplateImport.status).toBe(400);
+
+      const nonArrayTemplateImport = await request(app.getHttpServer())
+        .post('/billing/hsn-sac-rates/templates/import')
+        .send({ codes: '3004' });
+      expect(nonArrayTemplateImport.status).toBe(400);
     });
 
     it('resolves an effective rate through the resolver and reports no match distinctly', async () => {
@@ -226,7 +241,6 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
     function makeService(opts: {
       hasGstLiabilityAccount: boolean;
       overrideRate?: number;
-      hsnRate?: number;
       defaultTaxPercent?: number;
       existingInvoice?: Invoice;
     }) {
@@ -268,7 +282,7 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
             return Promise.resolve([{ defaultTaxPercent: opts.defaultTaxPercent ?? 0 }]);
           }
           if (sql.includes('FROM ssu_cases')) return Promise.resolve([]);
-          // Effective-date resolver: tenant override query first, then the platform-global query.
+          // Effective-date resolver: tenant catalog query only; the global library is never read.
           if (sql.includes('FROM hsn_sac_rate_overrides')) {
             return Promise.resolve(
               opts.overrideRate !== undefined
@@ -277,10 +291,8 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
             );
           }
           if (sql.includes('FROM public.hsn_sac_catalog')) {
-            return Promise.resolve(
-              opts.hsnRate !== undefined
-                ? [{ ratePercent: String(opts.hsnRate), effectiveFrom: '2020-01-01' }]
-                : [],
+            throw new Error(
+              'The global template library must never be queried when resolving an invoice rate',
             );
           }
           if (sql.includes('FROM ledger_accounts')) {
@@ -301,8 +313,8 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
       return { service, manager, savedInvoices, postAutoJournal };
     }
 
-    it('resolves taxPercent from the effective global HSN/SAC rate when taxPercent is omitted', async () => {
-      const { service } = makeService({ hasGstLiabilityAccount: true, hsnRate: 12 });
+    it('resolves taxPercent from the effective tenant HSN/SAC catalog rate when taxPercent is omitted', async () => {
+      const { service } = makeService({ hasGstLiabilityAccount: true, overrideRate: 12 });
       const inv = await service.create({
         patientId: PATIENT_ID,
         items: [{ description: 'Antibiotic', hsnSacCode: '3004', unitPrice: 500 }],
@@ -312,8 +324,8 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
       expect(inv.totalAmount).toBe(560);
     });
 
-    it('prefers an effective tenant override over the global rate', async () => {
-      const { service } = makeService({ hasGstLiabilityAccount: true, overrideRate: 5, hsnRate: 12 });
+    it('uses the effective tenant catalog rate for the code', async () => {
+      const { service } = makeService({ hasGstLiabilityAccount: true, overrideRate: 5 });
       const inv = await service.create({
         patientId: PATIENT_ID,
         items: [{ description: 'Antibiotic', hsnSacCode: '3004', unitPrice: 500 }],
@@ -322,7 +334,17 @@ describe('HSN/SAC GST rates & GST-liability ledger (unit)', () => {
       expect(inv.taxAmount).toBe(25);
     });
 
-    it('falls back to zero when neither override nor global catalog matches', async () => {
+    it('falls back to defaultTaxPercent when the tenant catalog has no effective rate for the code', async () => {
+      const { service } = makeService({ hasGstLiabilityAccount: true, defaultTaxPercent: 18 });
+      const inv = await service.create({
+        patientId: PATIENT_ID,
+        items: [{ description: 'Antibiotic', hsnSacCode: '3004', unitPrice: 100 }],
+      });
+      expect(inv.items[0].taxPercent).toBe(18);
+      expect(inv.taxAmount).toBe(18);
+    });
+
+    it('falls back to zero when the tenant catalog has no match and no default tax is configured', async () => {
       const { service } = makeService({ hasGstLiabilityAccount: true });
       const inv = await service.create({
         patientId: PATIENT_ID,

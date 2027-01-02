@@ -15,7 +15,6 @@ import { StockBatch } from '../inventory/entities/stock-batch.entity.js';
 import { StockBalance } from '../inventory/entities/stock-balance.entity.js';
 import { InvoicesService } from '../billing/invoices.service.js';
 import { BillingSettingsService } from './billing-settings.service.js';
-import { HsnSacCatalogService } from './hsn-sac-catalog.service.js';
 import { HsnSacTaxRatesService } from './hsn-sac-tax-rates.service.js';
 import { GstRateResolverService } from './gst-rate-resolver.service.js';
 import { todayInIndia } from './gst-date.util.js';
@@ -44,7 +43,6 @@ describe('Charge capture (integration) — order-item completion auto-charges th
   let pharmacyDispensingService: PharmacyDispensingService;
   let invoicesService: InvoicesService;
   let billingSettingsService: BillingSettingsService;
-  let hsnSacCatalogService: HsnSacCatalogService;
   let hsnSacTaxRatesService: HsnSacTaxRatesService;
   let gstRateResolverService: GstRateResolverService;
 
@@ -52,25 +50,14 @@ describe('Charge capture (integration) — order-item completion auto-charges th
   const STAFF_ID = '00000000-0000-4000-8000-000000000002';
   const GST_CODE_PREFIX = 'AUTOCAP8';
 
-  async function cleanGlobalCatalog(): Promise<void> {
-    await ctx.dataSource.query(
-      `DELETE FROM public.hsn_sac_rate_audit_log
-       WHERE "catalogId" IN (SELECT id FROM public.hsn_sac_catalog WHERE code LIKE $1)`,
-      [`${GST_CODE_PREFIX}%`],
-    );
-    await ctx.dataSource.query(`DELETE FROM public.hsn_sac_catalog WHERE code LIKE $1`, [
-      `${GST_CODE_PREFIX}%`,
-    ]);
-  }
-
   function addDays(date: string, days: number): string {
     const [year, month, day] = date.split('-').map(Number);
     return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
   }
 
-  async function createGlobalRate(codeSuffix: string, ratePercent: number, effectiveFrom: string) {
+  async function createCatalogRate(codeSuffix: string, ratePercent: number, effectiveFrom: string) {
     return inTenant(() =>
-      hsnSacCatalogService.createEntry({
+      hsnSacTaxRatesService.create({
         code: `${GST_CODE_PREFIX}${codeSuffix}`,
         description: `Auto-capture rate ${codeSuffix}`,
         category: 'SAC',
@@ -113,14 +100,11 @@ describe('Charge capture (integration) — order-item completion auto-charges th
     pharmacyDispensingService = moduleFixture.get(PharmacyDispensingService);
     invoicesService = moduleFixture.get(InvoicesService);
     billingSettingsService = moduleFixture.get(BillingSettingsService);
-    hsnSacCatalogService = moduleFixture.get(HsnSacCatalogService);
     hsnSacTaxRatesService = moduleFixture.get(HsnSacTaxRatesService);
     gstRateResolverService = moduleFixture.get(GstRateResolverService);
-    await cleanGlobalCatalog();
   });
 
   afterAll(async () => {
-    await cleanGlobalCatalog();
     await teardownTenantTestContext(ctx);
     await app.close();
   });
@@ -790,9 +774,9 @@ describe('Charge capture (integration) — order-item completion auto-charges th
       await setDefaultTax(0);
     });
 
-    it('captures a Lab line at the item HSN/SAC global rate instead of the default tax, and manual lookup agrees', async () => {
+    it('captures a Lab line at the item HSN/SAC tenant catalog rate instead of the default tax, and manual lookup agrees', async () => {
       const code = `${GST_CODE_PREFIX}LAB1`;
-      await createGlobalRate('LAB1', 12, '2020-01-01');
+      await createCatalogRate('LAB1', 12, '2020-01-01');
       await setDefaultTax(5);
       const patient = await makePatient('5560000101');
       const test = await makePricedLabTest('HSN Lab', 'HSN-LAB-1', 300, code);
@@ -832,16 +816,15 @@ describe('Charge capture (integration) — order-item completion auto-charges th
       expect(manual.items[0].taxPercent).toBe(12);
 
       const resolved = await inTenant(() => gstRateResolverService.resolveForDate(code));
-      expect(resolved).toMatchObject({ ratePercent: 12, source: 'global' });
+      expect(resolved).toMatchObject({ ratePercent: 12, source: 'tenant' });
     });
 
-    it('prefers an active tenant override over the global catalog for auto-captured and manual lines', async () => {
+    it('uses the tenant catalog rate for auto-captured and manual lines', async () => {
       const code = `${GST_CODE_PREFIX}OVR`;
-      await createGlobalRate('OVR', 12, '2020-01-01');
       await inTenant(() =>
         hsnSacTaxRatesService.create({
           code,
-          description: 'Auto-capture override',
+          description: 'Auto-capture tenant catalog rate',
           ratePercent: 5,
           category: 'SAC',
           effectiveFrom: '2020-01-01',
@@ -911,7 +894,7 @@ describe('Charge capture (integration) — order-item completion auto-charges th
 
     it('does not apply a catalog version that is not yet effective on the invoice date', async () => {
       const code = `${GST_CODE_PREFIX}FUTURE`;
-      await createGlobalRate('FUTURE', 12, addDays(todayInIndia(), 1));
+      await createCatalogRate('FUTURE', 12, addDays(todayInIndia(), 1));
       await setDefaultTax(5);
       const patient = await makePatient('5560000105');
       const test = await makePricedLabTest('Future Rate Lab', 'FUTURE-LAB', 200, code);
@@ -930,7 +913,7 @@ describe('Charge capture (integration) — order-item completion auto-charges th
 
     it('resolves against the catalog effective on the invoice date and snapshots each line without rewriting history', async () => {
       const code = `${GST_CODE_PREFIX}BOUND`;
-      await createGlobalRate('BOUND', 12, todayInIndia());
+      await createCatalogRate('BOUND', 12, todayInIndia());
       await setDefaultTax(5);
       const patient = await makePatient('5560000106');
       const firstTest = await makePricedLabTest('Boundary A', 'BOUND-A', 100, code);
@@ -985,7 +968,7 @@ describe('Charge capture (integration) — order-item completion auto-charges th
 
     it('captures a Radiology line at the imaging item HSN/SAC rate', async () => {
       const code = `${GST_CODE_PREFIX}RAD`;
-      await createGlobalRate('RAD', 12, '2020-01-01');
+      await createCatalogRate('RAD', 12, '2020-01-01');
       await setDefaultTax(5);
       const patient = await makePatient('5560000107');
       const type = await inTenant(() =>
@@ -1038,7 +1021,7 @@ describe('Charge capture (integration) — order-item completion auto-charges th
 
     it('captures a Pharmacy order line at the inventory item HSN/SAC rate', async () => {
       const code = `${GST_CODE_PREFIX}PHARM`;
-      await createGlobalRate('PHARM', 12, '2020-01-01');
+      await createCatalogRate('PHARM', 12, '2020-01-01');
       await setDefaultTax(5);
       const patient = await makePatient('5560000108');
       const category = await inTenant(() =>
@@ -1114,7 +1097,7 @@ describe('Charge capture (integration) — order-item completion auto-charges th
 
     it('end-to-end: auto-capture → invoice → GST summary keeps each line in its historical rate bucket', async () => {
       const code = `${GST_CODE_PREFIX}SUM`;
-      const entry = await createGlobalRate('SUM', 10, '2020-01-01');
+      const entry = await createCatalogRate('SUM', 10, '2020-01-01');
       await setDefaultTax(0);
 
       const firstPatient = await makePatient('5560000109');
@@ -1127,7 +1110,7 @@ describe('Charge capture (integration) — order-item completion auto-charges th
 
       // A new version effective today raises the rate for later invoices only.
       await inTenant(() =>
-        hsnSacCatalogService.addVersion(entry.id, {
+        hsnSacTaxRatesService.addVersion(entry.id, {
           ratePercent: 18,
           effectiveFrom: todayInIndia(),
         }),

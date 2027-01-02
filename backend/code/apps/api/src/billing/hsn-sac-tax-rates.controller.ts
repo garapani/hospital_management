@@ -28,6 +28,10 @@ import { CreateHsnSacRateOverrideVersionDto } from './dto/create-hsn-sac-rate-ov
 import { UpdateHsnSacRateOverrideVersionDto } from './dto/update-hsn-sac-rate-override-version.dto.js';
 import { ResolveHsnSacRateQueryDto } from './dto/resolve-hsn-sac-rate.dto.js';
 import { ResolvedHsnSacRateResponseDto } from './dto/resolved-hsn-sac-rate-response.dto.js';
+import { ListHsnSacTemplatesQueryDto } from './dto/list-hsn-sac-templates.dto.js';
+import { ImportHsnSacTemplatesDto } from './dto/import-hsn-sac-templates.dto.js';
+import { HsnSacTemplateEntryResponseDto } from './dto/hsn-sac-template-entry-response.dto.js';
+import { HsnSacTemplateImportResultResponseDto } from './dto/hsn-sac-template-import-result-response.dto.js';
 import { HsnSacOverrideHistoryResponseDto } from './dto/hsn-sac-override-history-response.dto.js';
 import { HsnSacOverrideVersionResponseDto } from './dto/hsn-sac-override-version-response.dto.js';
 import { GstSummaryReportDto } from './dto/gst-summary-report-response.dto.js';
@@ -36,9 +40,11 @@ import { GstRateResolverService } from './gst-rate-resolver.service.js';
 import { GstSummaryExportService } from './gst-summary-export.service.js';
 import { HsnSacTaxRatesHsnSacTaxRateResponseDto } from './dto/hsn-sac-tax-rates-response.dto.js';
 
-// Tenant-scoped HSN/SAC rate overrides and GST summary. The platform-global catalog lives on
-// HsnSacCatalogController under /platform/gst/hsn-sac-catalog — hospital admins can never edit
-// global rates (billing.gst-catalog.manage is mapped to Super Admin only).
+// Tenant-scoped HSN/SAC catalog (the only source used when invoicing) and GST summary. The
+// platform-global template library lives on HsnSacCatalogController under
+// /platform/gst/hsn-sac-catalog — hospital admins can never edit templates
+// (billing.gst-catalog.manage is mapped to Super Admin only), and templates never apply to a
+// tenant's invoices unless the tenant explicitly imports the codes here.
 @ApiTags('billing')
 @Controller('billing')
 @UseGuards(PermissionGuard)
@@ -52,7 +58,7 @@ export class HsnSacTaxRatesController {
   @Get('hsn-sac-rates')
   @RequirePermission('billing.read')
   @ApiOperation({
-    summary: "List this tenant's HSN/SAC rate overrides (legacy flat view).",
+    summary: "List this tenant's HSN/SAC catalog (flat view).",
   })
   @ApiOkResponse({
     type: HsnSacTaxRatesHsnSacTaxRateResponseDto,
@@ -66,7 +72,7 @@ export class HsnSacTaxRatesController {
   @RequirePermission('billing.gst-override.manage')
   @ApiOperation({
     summary:
-      'Create a tenant HSN/SAC rate override (effective today unless effectiveFrom is supplied).',
+      'Create a tenant HSN/SAC catalog entry (effective today unless effectiveFrom is supplied).',
   })
   @ApiCreatedResponse({ type: HsnSacTaxRatesHsnSacTaxRateResponseDto })
   async createRate(@Body() dto: CreateHsnSacTaxRateDto) {
@@ -77,7 +83,7 @@ export class HsnSacTaxRatesController {
   @RequirePermission('billing.gst-override.manage')
   @ApiOperation({
     summary:
-      "Update a tenant override's metadata and/or add/edit today's or a future rate version.",
+      "Update a tenant catalog entry's metadata and/or add/edit today's or a future rate version.",
   })
   @ApiOkResponse({ type: HsnSacTaxRatesHsnSacTaxRateResponseDto })
   async updateRate(
@@ -91,7 +97,7 @@ export class HsnSacTaxRatesController {
   @RequirePermission('billing.read')
   @ApiOperation({
     summary:
-      'Resolve the effective HSN/SAC rate for a date (tenant override → platform-global catalog → no match).',
+      "Resolve the effective HSN/SAC rate for a date from this tenant's catalog (tenant catalog → no match; global templates are never used implicitly).",
   })
   @ApiOkResponse({ type: ResolvedHsnSacRateResponseDto })
   async resolveRate(
@@ -110,11 +116,37 @@ export class HsnSacTaxRatesController {
     };
   }
 
+  @Get('hsn-sac-rates/templates')
+  @RequirePermission('billing.read')
+  @ApiOperation({
+    summary:
+      "List the platform-global HSN/SAC template library's active entries with their effective rate for effectiveOn (reference only — import a code to use it).",
+  })
+  @ApiOkResponse({ type: [HsnSacTemplateEntryResponseDto] })
+  async listTemplates(
+    @Query() query: ListHsnSacTemplatesQueryDto,
+  ): Promise<HsnSacTemplateEntryResponseDto[]> {
+    return this.hsnSacTaxRatesService.listTemplates(query.effectiveOn);
+  }
+
+  @Post('hsn-sac-rates/templates/import')
+  @RequirePermission('billing.gst-override.manage')
+  @ApiOperation({
+    summary:
+      "Copy selected platform-global template codes (with all effective-dated versions) into this tenant's HSN/SAC catalog; existing tenant codes are skipped, never overwritten.",
+  })
+  @ApiCreatedResponse({ type: HsnSacTemplateImportResultResponseDto })
+  async importTemplates(
+    @Body() dto: ImportHsnSacTemplatesDto,
+  ): Promise<HsnSacTemplateImportResultResponseDto> {
+    return this.hsnSacTaxRatesService.importTemplates(dto.codes);
+  }
+
   @Get('hsn-sac-rates/:id/history')
   // Includes the tenant audit trail for the override and its versions; admin-config history is
   // gated by the override-management permission, not the counter-wide billing.read.
   @RequirePermission('billing.gst-override.manage')
-  @ApiOperation({ summary: 'Tenant override version history and audit trail.' })
+  @ApiOperation({ summary: 'Tenant HSN/SAC catalog entry version history and audit trail.' })
   @ApiOkResponse({ type: HsnSacOverrideHistoryResponseDto })
   async getRateHistory(
     @Param('id', ParseUUIDPipe) id: string,
@@ -126,7 +158,7 @@ export class HsnSacTaxRatesController {
   @RequirePermission('billing.gst-override.manage')
   @ApiOperation({
     summary:
-      'Add an effective-dated tenant override version (today or future).',
+      'Add an effective-dated tenant catalog rate version (today or future).',
   })
   @ApiCreatedResponse({ type: HsnSacOverrideVersionResponseDto })
   async addRateVersion(
@@ -140,7 +172,7 @@ export class HsnSacTaxRatesController {
   @RequirePermission('billing.gst-override.manage')
   @ApiOperation({
     summary:
-      'Edit a today-or-future tenant override version (past versions are immutable).',
+      'Edit a today-or-future tenant catalog rate version (past versions are immutable).',
   })
   @ApiOkResponse({ type: HsnSacOverrideVersionResponseDto })
   async updateRateVersion(

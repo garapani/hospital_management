@@ -18,6 +18,9 @@ import { roundMoney } from './money.util.js';
 import type { HsnSacOverrideEntryResponseDto } from './dto/hsn-sac-override-entry-response.dto.js';
 import type { HsnSacOverrideVersionResponseDto } from './dto/hsn-sac-override-version-response.dto.js';
 import type { HsnSacOverrideHistoryResponseDto } from './dto/hsn-sac-override-history-response.dto.js';
+import type { HsnSacTemplateEntryResponseDto } from './dto/hsn-sac-template-entry-response.dto.js';
+import type { HsnSacTemplateImportResultResponseDto } from './dto/hsn-sac-template-import-result-response.dto.js';
+import type { HsnSacTemplateImportSkippedDto } from './dto/hsn-sac-template-import-skipped-response.dto.js';
 import type { GstSummaryReportDto } from './dto/gst-summary-report-response.dto.js';
 import type { GstSummaryRowDto } from './dto/gst-summary-row-response.dto.js';
 import type { GstSummaryTotalsDto } from './dto/gst-summary-totals-response.dto.js';
@@ -66,14 +69,20 @@ function iso(value: Date | string): string {
 }
 
 /**
- * Tenant-facing HSN/SAC rates API (Phase 8.1) plus the existing GST summary report.
+ * Tenant-facing HSN/SAC catalog API plus the existing GST summary report.
  *
- * The old tenant-scoped `hsn_sac_tax_rates` catalog is now the tenant override layer:
- * `hsn_sac_rate_overrides` (identity/active flag) + `hsn_sac_rate_override_versions`
- * (effective-dated rates). Rates are resolved with the precedence tenant override (active,
- * effective for the date) → platform-global catalog (active, effective for the date) → no match;
- * see `gst-rate-resolver.util.ts`. Override changes write explicit `audit_records` rows in the
- * same tenant transaction.
+ * The tenant is the GST taxpayer, so its own catalog is the only source used when invoicing
+ * (Tech Lead decision 2027-01-02): `hsn_sac_rate_overrides` (identity/active flag) +
+ * `hsn_sac_rate_override_versions` (effective-dated rates). An ACTIVE tenant entry whose version
+ * with the greatest `effectiveFrom <= date` exists resolves; otherwise there is no match and the
+ * caller falls back to `billing_settings.defaultTaxPercent` (see `gst-rate-resolver.util.ts`).
+ * Catalog changes write explicit `audit_records` rows in the same tenant transaction.
+ *
+ * The platform-global catalog is an optional template library: tenants browse the active entries
+ * (`listTemplates`) and copy selected codes plus all of their effective-dated versions into their
+ * own catalog (`importTemplates`). A template never resolves implicitly; existing tenant entries
+ * are skipped on import, never overwritten. The table/route names keep the legacy `override`
+ * vocabulary for backward compatibility; the UI and docs call this the tenant HSN/SAC catalog.
  *
  * The legacy request/response shape of GET/POST/PATCH /billing/hsn-sac-rates is preserved for
  * the existing frontend (the UI rebuild is item 8.7), with `effectiveFrom` added for the version
@@ -132,6 +141,160 @@ export class HsnSacTaxRatesService {
           occurredAt: iso(row.occurredAt),
         })),
       };
+    });
+  }
+
+  /**
+   * Lists the platform-global template library's ACTIVE entries with the rate effective on
+   * `effectiveOn` (default today, India business date). Read-only reference data: importing is a
+   * separate, explicit write into the tenant catalog. Inactive template entries and the platform
+   * audit trail are never exposed here.
+   */
+  async listTemplates(effectiveOn?: string): Promise<HsnSacTemplateEntryResponseDto[]> {
+    const date = effectiveOn ? normalizeDateOnly(effectiveOn) : todayInIndia();
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const rows: {
+        id: string;
+        code: string;
+        description: string;
+        category: HsnSacCategory;
+        isActive: boolean;
+        ratePercent: string | null;
+        effectiveFrom: string | null;
+      }[] = await manager.query(
+        `SELECT c.id, c.code, c.description, c.category, c."isActive",
+                v."ratePercent", v."effectiveFrom"
+         FROM public.hsn_sac_catalog c
+         LEFT JOIN LATERAL (
+           SELECT "ratePercent", "effectiveFrom"::text AS "effectiveFrom"
+           FROM public.hsn_sac_rate_versions
+           WHERE "catalogId" = c.id AND "effectiveFrom" <= $1::date
+           ORDER BY "effectiveFrom" DESC
+           LIMIT 1
+         ) v ON true
+         WHERE c."isActive" = true
+         ORDER BY c.code ASC`,
+        [date],
+      );
+      return rows.map((row) => ({
+        id: row.id,
+        code: row.code,
+        description: row.description,
+        category: row.category,
+        isActive: row.isActive,
+        effectiveRatePercent: row.ratePercent === null ? null : Number(row.ratePercent),
+        effectiveFrom: row.effectiveFrom ?? null,
+      }));
+    });
+  }
+
+  /**
+   * Copies the requested platform-global template codes into this tenant's HSN/SAC catalog:
+   * entry metadata (code/description/category, active) plus EVERY effective-dated rate version,
+   * so later tenant versioning/history starts from the template's schedule. The import is
+   * tenant-scoped (tenant schema only) and audited like a manual create. A code the tenant already
+   * has is skipped (`already-exists`), never overwritten; unknown/inactive/template-without-rate
+   * codes are skipped with their reason. Codes are de-duplicated before processing.
+   */
+  async importTemplates(codes: string[]): Promise<HsnSacTemplateImportResultResponseDto> {
+    const normalized = Array.from(
+      new Set(codes.map((code) => normalizeHsnSacCode(code)).filter((code) => code.length > 0)),
+    );
+    if (normalized.length === 0) {
+      throw new BadRequestException('codes must contain at least one HSN/SAC code');
+    }
+    return this.tenantConnection.runInTenantSchema(async (manager) => {
+      const entryRepo = manager.getRepository(HsnSacRateOverride);
+      const versionRepo = manager.getRepository(HsnSacRateOverrideVersion);
+      const actor = this.tenantContext.getAccountId() ?? null;
+      const imported: HsnSacOverrideEntryResponseDto[] = [];
+      const skipped: HsnSacTemplateImportSkippedDto[] = [];
+
+      for (const code of normalized) {
+        const existing = await entryRepo.findOne({ where: { code } });
+        if (existing) {
+          skipped.push({ code, reason: 'already-exists' });
+          continue;
+        }
+        const templateRows: {
+          id: string;
+          code: string;
+          description: string;
+          category: HsnSacCategory;
+          isActive: boolean;
+        }[] = await manager.query(
+          `SELECT id, code, description, category, "isActive"
+           FROM public.hsn_sac_catalog
+           WHERE code = $1`,
+          [code],
+        );
+        const template = templateRows[0];
+        if (!template) {
+          skipped.push({ code, reason: 'not-found' });
+          continue;
+        }
+        if (!template.isActive) {
+          skipped.push({ code, reason: 'inactive' });
+          continue;
+        }
+        const versionRows: { ratePercent: string; effectiveFrom: string }[] =
+          await manager.query(
+            `SELECT "ratePercent", "effectiveFrom"::text AS "effectiveFrom"
+             FROM public.hsn_sac_rate_versions
+             WHERE "catalogId" = $1
+             ORDER BY "effectiveFrom" ASC`,
+            [template.id],
+          );
+        if (versionRows.length === 0) {
+          skipped.push({ code, reason: 'no-rate' });
+          continue;
+        }
+
+        const entry = await entryRepo.save(
+          entryRepo.create({
+            code: template.code,
+            description: template.description,
+            category: template.category,
+            isActive: true,
+            createdBy: actor,
+            updatedBy: actor,
+          }),
+        );
+        const versions: HsnSacRateOverrideVersion[] = [];
+        for (const versionRow of versionRows) {
+          const version = await versionRepo.save(
+            versionRepo.create({
+              overrideId: entry.id,
+              ratePercent: Number(versionRow.ratePercent),
+              effectiveFrom: versionRow.effectiveFrom,
+              createdBy: actor,
+              updatedBy: actor,
+            }),
+          );
+          versions.push(version);
+        }
+        await this.writeAudit(
+          manager,
+          'hsn_sac_rate_overrides',
+          entry.id,
+          'create',
+          null,
+          this.entrySnapshot(entry),
+        );
+        for (const version of versions) {
+          await this.writeAudit(
+            manager,
+            'hsn_sac_rate_override_versions',
+            version.id,
+            'create',
+            null,
+            this.versionSnapshot(version),
+          );
+        }
+        imported.push(this.toEntryDto(entry, versions));
+      }
+
+      return { imported, skipped };
     });
   }
 

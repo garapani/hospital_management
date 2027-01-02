@@ -819,11 +819,12 @@ export class InvoicesService {
 
   /**
    * Resolves an auto-captured line's tax snapshot: the per-item HSN/SAC code against the effective
-   * catalog for the invoice date (tenant override → platform-global), falling back to
-   * billing_settings.defaultTaxPercent only when the item has no code or no matching rate. The
-   * item's normalized code is still stored on the invoice line when the fallback applies, so the
-   * GST summary keeps the line attributable to its HSN/SAC bucket; the resolved taxPercent and
-   * amounts are snapshotted on the invoice line and never recomputed later.
+   * tenant catalog for the invoice date, falling back to billing_settings.defaultTaxPercent only
+   * when the item has no code or no matching rate. The platform-global template library is never
+   * consulted here (only an explicitly imported tenant catalog entry resolves). The item's
+   * normalized code is still stored on the invoice line when the fallback applies, so the GST
+   * summary keeps the line attributable to its HSN/SAC bucket; the resolved taxPercent and amounts
+   * are snapshotted on the invoice line and never recomputed later.
    */
   private async resolveAutoCaptureTaxPercent(
     manager: EntityManager,
@@ -860,11 +861,12 @@ export class InvoicesService {
 
   /**
    * Resolves the HSN/SAC GST rate effective on the invoice date through the governance
-   * precedence: active tenant override effective for the date → active platform-global catalog
-   * rate effective for the date → billing_settings.defaultTaxPercent fallback when the code has
-   * no effective catalog rate (Tech Lead decision 2027-01-01: manual and auto-captured lines use
-   * the same fallback). A manual line without any code still has no catalog lookup and keeps 0
-   * unless the user supplies an explicit taxPercent.
+   * precedence: active tenant catalog entry effective for the date → billing_settings
+   * .defaultTaxPercent fallback when the code has no effective tenant catalog rate (Tech Lead
+   * decision 2027-01-01, narrowed to the tenant catalog 2027-01-02: manual and auto-captured
+   * lines use the same fallback; the platform-global template library is not consulted unless the
+   * tenant imported the code). A manual line without any code still has no catalog lookup and
+   * keeps 0 unless the user supplies an explicit taxPercent.
    */
   private async resolveHsnSacTaxRatePercent(
     manager: EntityManager,
