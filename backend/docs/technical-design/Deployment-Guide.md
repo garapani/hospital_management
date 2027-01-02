@@ -299,124 +299,143 @@ project.** Check `docker ps -a` before assuming a port/container name is free.
   `OBJECT_STORAGE_ACCESS_KEY`/`SECRET_KEY`) are intentionally not in this doc or anywhere in git
   history** — see this repo's root `.gitignore` (`.env*`, `*secret*`, `*credential*` patterns).
   They're tracked outside the repo (ask the project owner for the current copy); the server's own
-  `~/hospital/backend/new/code/.env` is the authoritative live copy for the app's runtime config.
+  `~/hospital/hospital_management/backend/code/.env` is the authoritative live copy for the app's
+  runtime config.
 
 ### Layout on the server
 
 ```
 ~/hospital/
-├── backend/                  # this repo, git clone of hospital_management (backend)
-│   └── new/code/              # the actual Nx workspace — docker-compose.prod.yml, .env, Dockerfile live here
-├── frontend-src/              # git clone of hospital_management_frontend — source, not served directly
-├── frontend-dist/browser/     # built static output — THIS is what nginx actually serves
-├── nginx-hospital-http.conf, nginx-hospital-https.conf,
-│   nginx-demo-admin-http.conf, nginx-demo-admin-https.conf   # vhost configs (see below)
+├── hospital_management/backend/code/   # backend clone — Nx workspace, docker-compose.prod.yml, .env
+├── hospital_management_frontend/       # frontend source clone (builds normally run off-box)
+├── frontend_output/browser/            # built staff-console — THIS is what nginx serves at /vaidya/
+└── backups_manual/                     # pre-deploy hospital_db dumps
+~/nginx-docker/                         # shared nginx stack (one nginx container for the whole box)
+~/data/hospital/                        # root-owned Docker bind mounts: postgresql, redis, minio, prometheus, backups, grafana
 ```
 
-`frontend-src` and `frontend-dist` are deliberately separate: the box has no Node.js/pnpm on the
-host and no frontend `Dockerfile` in the repo, so the build runs in a throwaway container and only
-its *output* gets published to the directory nginx reads from (see "Deploying the frontend"
-below).
+The backend and frontend clones are separate Git repositories. The server has no Node.js/pnpm, so
+the Angular production build runs on a dev machine (or a throwaway container) and only its output
+is copied to `frontend_output/browser/`.
 
-### Networking: existing reverse proxy, not a new one
+### Networking: shared nginx path mount, not a new vhost stack
 
-A pre-existing `nginx-docker` stack (its own compose project, unrelated to this repo) runs the
-box's single nginx container (`docker ps` shows it as `nginx`) and terminates TLS for every domain
-on the box via Let's Encrypt certs at `/etc/letsencrypt/live/<domain>/`. This project's containers
-join its `hospital-network` Docker bridge network (created by this repo's own
-`docker-compose.prod.yml`) so nginx can reach `hospital-api` by container name — there is no
-separate nginx setup to deploy for this project, only vhost `.conf` files (already in place at
-`~/hospital/nginx-*.conf`, mounted into the shared nginx container).
+A pre-existing `nginx-docker` stack runs the box's single nginx container (`docker ps` shows it as
+`nginx`) and terminates TLS for every domain via Let's Encrypt certs at
+`/etc/letsencrypt/live/<domain>/`. The hospital stack joins the `hospital-network` bridge network
+(created by this project's `docker-compose.prod.yml`) so nginx can reach `hospital-api` by
+container name. `nginx-docker/docker-compose.prod.yml` bind-mounts `~/hospital/frontend_output` at
+`/usr/share/nginx/html/vaidya` and `nginx/default_prod.conf` at
+`/etc/nginx/conf.d/default.conf`.
 
-Three domains all point at the same deployment:
+Vaidya is served under the path **https://newgenworks.in/vaidya/**:
 
-| Domain | Serves |
+| Path | Serves |
 |---|---|
-| `hospital.newgenworks.in` | `frontend-dist/browser` (static) + `/api/` → `hospital-api:3000` |
-| `demo.newgenworks.in` | same as above |
-| `admin.newgenworks.in` | same as above (platform-admin routes live in the same SPA bundle) |
+| `/vaidya/` | Angular staff-console from `~/hospital/frontend_output/browser/` with SPA fallback |
+| `/vaidya/api/` | nginx strips `/vaidya` and proxies to `hospital-api:3000/api/` |
+| `admin.vaidya.newgenworks.in`, `demo.vaidya.newgenworks.in` | `308` redirect to `https://newgenworks.in/vaidya<path>` |
 
-**Gotcha — nginx caches the upstream IP.** `proxy_pass http://hospital-api:3000/api/;` is a static
-hostname, not a variable, so nginx resolves it once per worker process and does not notice when
-`hospital-api`'s container is recreated (new IP on `hospital-network`). Every backend redeploy
-that recreates the `hospital-api` container needs a follow-up
-`docker exec nginx nginx -s reload` or the site 502s until nginx is restarted for an unrelated
-reason. This is graceful (doesn't drop other domains' connections) but still touches the box's
-one shared nginx instance — reload, don't restart the container.
+The production frontend is built with `baseHref: "/vaidya/"` (`apps/staff-console/project.json`)
+and `apiBaseUrl: "/vaidya/api"` (`src/environments/environment.production.ts`); changing the mount
+path means updating both and rebuilding.
+
+The `/vaidya/api/` upstream uses a variable plus the Docker resolver
+(`set $hospital_api ...; proxy_pass $hospital_api;`), so a recreated `hospital-api` container gets
+re-resolved without reloading nginx. Only an nginx config change needs
+`docker exec nginx nginx -t && docker exec nginx nginx -s reload` — graceful, never restart the
+shared nginx container.
+
+### Database isolation
+
+**Vaidya must not share a database with any other project on this box.** It runs its own
+`hospital-postgres` container using the `~/data/hospital/postgresql` host directory, database
+`hospital_db`, role `hospital_db_user`, on `hospital-network` only. IPO_IQ runs its own
+`decodeipo-prod-postgres` (databases `auth_db`, `ipo_db`, `user_db`, `notif_db`, `vector_db`) and
+`newgenworks_db` runs a third `database` container. These are separate containers, volumes,
+credentials and networks; never point hospital at another project's Postgres or copy its DB URL.
+All hospital data stays under `~/data/hospital/`.
 
 ### Deploying the backend
 
 ```bash
 ssh newgenworksadmin@<host>
-cd ~/hospital/backend && git pull --ff-only origin main
-cd new/code
+cd ~/hospital/hospital_management/backend/code
+git pull --ff-only origin main
 
-# Rebuild the API image
-docker compose -f docker-compose.prod.yml build api
+# Validate required env (DB_PASSWORD, JWT_SECRET, OBJECT_STORAGE_*,
+# GRAFANA_ADMIN_PASSWORD, OPS_ALERT_WEBHOOK_URL) before touching containers
+docker compose -f docker-compose.prod.yml config --quiet
 
-# Bring up dependencies first, then migrate (idempotent — safe to rerun)
+# Back up hospital_db before migrations (runs inside the hospital container only)
+docker exec hospital-postgres pg_dump -U hospital_db_user -d hospital_db \
+  | gzip > ~/hospital/backups_manual/hospital_db_pre_$(date -u +%Y%m%d-%H%M%S).sql.gz
+
+# Rebuild the API and backup images
+docker compose -f docker-compose.prod.yml build api backup
+
+# Dependencies, then migrations (idempotent — safe to rerun)
 docker compose -f docker-compose.prod.yml up -d postgres redis minio
 docker compose -f docker-compose.prod.yml run --rm migrate
 
-# Re-seed RBAC (idempotent; required for releases that add permissions, e.g. Phase 8.1 GST)
+# Re-seed RBAC (idempotent; required for releases that add permissions)
 docker compose -f docker-compose.prod.yml run --rm seed-rbac
 
-# Bring up the rest (api, prometheus)
+# Bring up the rest (api, outbox-dispatcher, ops stack, backup)
 docker compose -f docker-compose.prod.yml up -d
-
-# Required follow-up — see the nginx caching gotcha above
-docker exec nginx nginx -s reload
 ```
 
-`docker-compose.prod.yml` also runs `minio`, `prometheus`, `alertmanager`, `blackbox-exporter`,
-`node-exporter`, `grafana`, `backup`, and `outbox-dispatcher` (added as the ops stack grew) —
-`minio` needs `OBJECT_STORAGE_ACCESS_KEY`/`OBJECT_STORAGE_SECRET_KEY` set in `.env` (the API
-throws at boot without them in `NODE_ENV=production` —
-`libs/object-storage/src/lib/object-storage.service.ts`); the same values also drive `minio`'s
-`MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` (one source of truth, see `docker-compose.prod.yml`).
-`alertmanager` additionally requires `OPS_ALERT_WEBHOOK_URL` in `.env` (§3, §11); `docker compose
--f docker-compose.prod.yml up -d` fails fast if it is missing. `prometheus` publishes `:9090` to
-the host with no auth in front of it — restrict this (firewall/VPN) if that's a concern on a box
-with other tenants' traffic. `alertmanager` is bound to `127.0.0.1:9093` only. New or changed
-Prometheus rules are applied by restarting the `prometheus` service (it mounts
-`deploy/prometheus/rules/` read-only).
+`docker-compose.prod.yml` runs `postgres`, `redis`, `minio`, `api`, `outbox-dispatcher`, `backup`,
+`prometheus`, `alertmanager`, `blackbox-exporter`, `node-exporter`, and `grafana`. `minio` and the
+API require `OBJECT_STORAGE_ACCESS_KEY`/`OBJECT_STORAGE_SECRET_KEY`; `alertmanager` requires
+`OPS_ALERT_WEBHOOK_URL` and `grafana` requires `GRAFANA_ADMIN_PASSWORD` (compose fails fast if any
+are missing). The server `.env` is gitignored and mode `0600`.
+
+Host ports are loopback-only: API `127.0.0.1:3000`, Prometheus `127.0.0.1:9090`, Alertmanager
+`127.0.0.1:9093`; none are reachable from the internet directly. `prometheus` and `grafana` run as
+root because the shared `~/data/hospital/*` bind mounts are root-owned (Docker creates them) and
+the image default users cannot write them. New or changed Prometheus rules are applied by
+restarting the `prometheus` service (it mounts `deploy/prometheus/rules/` read-only).
+
+The server `.env` currently uses a loopback placeholder for `OPS_ALERT_WEBHOOK_URL` until a real
+shared ops webhook is provided: Alertmanager starts and accepts alerts, but deliveries will fail.
 
 ### Deploying the frontend
 
-No Node.js on the host and no frontend `Dockerfile` in the repo — build inside a throwaway
-container, then publish just the output:
+Build on a machine with Node 22/pnpm (or a throwaway container), then publish only the browser
+output. The build must keep `baseHref: "/vaidya/"` and `apiBaseUrl: "/vaidya/api"`:
 
 ```bash
-ssh newgenworksadmin@<host>
-cd ~/hospital/frontend-src && git pull --ff-only origin main
+cd new_hospital/frontend
+pnpm install --frozen-lockfile
+pnpm exec nx build staff-console --configuration=production
+# verify: grep '<base href' dist/apps/staff-console/browser/index.html  ->  <base href="/vaidya/">
 
-docker run --rm -v ~/hospital/frontend-src:/workspace -w /workspace node:22-bookworm-slim sh -c '
-  corepack enable &&
-  pnpm install --frozen-lockfile &&
-  pnpm exec nx build staff-console --configuration=production
-'
-
-# rsync is not installed on this host — plain cp, no --delete (stale old chunk files are
-# harmless clutter, not a correctness issue: index.html always references the current build's
-# hashed filenames)
-cp -r ~/hospital/frontend-src/dist/apps/staff-console/browser/. ~/hospital/frontend-dist/browser/
+ssh newgenworksadmin@<host> \
+  'cp -a ~/hospital/frontend_output ~/hospital/frontend_output.bak-$(date -u +%Y%m%d-%H%M%S)'
+tar -C dist/apps/staff-console/browser -cf - . \
+  | ssh newgenworksadmin@<host> 'tar -C ~/hospital/frontend_output/browser -xf -'
 ```
 
-No nginx reload needed here — static files are served straight off the bind-mounted directory.
+Stale old chunk files in `browser/` are harmless (index.html references the current build's hashed
+names), so no `--delete` is needed. The bind mount means static files go live immediately; no
+nginx reload is required for a frontend-only deploy. If the nginx config changed, copy
+`common/nginx-docker/nginx/default_prod.conf` to `~/nginx-docker/nginx/default_prod.conf`, then run
+`docker exec nginx nginx -t && docker exec nginx nginx -s reload`.
 
-**The frontend repo's deploy key on this server is read-only.** A fix discovered/made on the
-server (e.g. during a build) cannot be pushed from here — `git push` fails with "read only". Apply
-the fix locally in a full clone with write access (e.g. `~/…/new_hospital/frontend` on a dev
-machine) instead, push from there, then `git pull --ff-only` on the server to pick it up.
+The frontend source clone on the server can lag behind; apply and push frontend fixes from the dev
+clone and build there.
 
 ### Rollback
 
-- **Frontend:** each deploy leaves the previous build at `~/hospital/frontend-dist.bak-<timestamp>`
-  before publishing (make one before overwriting, if the deploy script/session didn't already);
-  restore with the same `cp -r` pattern in reverse.
-- **Backend:** `git checkout <previous-commit>` in `~/hospital/backend`, rebuild the `api` image,
-  restart — migrations are additive/idempotent so no down-migration path exists; a bad migration
-  needs a manual fix-forward, not a rollback.
+- **Frontend:** restore `~/hospital/frontend_output.bak-<timestamp>` over
+  `~/hospital/frontend_output`.
+- **Nginx:** restore `~/nginx-docker/nginx/default_prod.conf.bak-<timestamp>`, run
+  `docker exec nginx nginx -t && docker exec nginx nginx -s reload`.
+- **Backend:** `git checkout <previous-commit>` in
+  `~/hospital/hospital_management/backend/code`, rebuild `api backup`, `up -d` — migrations are
+  additive/idempotent so there is no down-migration path; a bad migration needs a manual
+  fix-forward. Database dumps from before each deploy are in `~/hospital/backups_manual/`.
 
 ### Known one-off issues already fixed upstream
 
@@ -432,7 +451,7 @@ Runbook §10 (alert catalogue, operator route, drill log). Components:
 
 | Service | Config / mounts | Purpose |
 |---|---|---|
-| `prometheus` | `deploy/prometheus.yml`, `deploy/prometheus/rules/vaidya.yml` (mounted read-only at `/etc/prometheus/rules/`), data in `data/hospital/prometheus` | Scrapes `/api/metrics` (job `vaidya-api`), blackbox probes (`vaidya-api-probes`), and the backup heartbeat exporter (`vaidya-backup`); evaluates the 12 alert rules and forwards to Alertmanager at `alertmanager:9093`. Host port `:9090` (no auth — restrict per §10). |
+| `prometheus` | `deploy/prometheus.yml`, `deploy/prometheus/rules/vaidya.yml` (mounted read-only at `/etc/prometheus/rules/`), data in `data/hospital/prometheus` | Scrapes `/api/metrics` (job `vaidya-api`), blackbox probes (`vaidya-api-probes`), and the backup heartbeat exporter (`vaidya-backup`); evaluates the 12 alert rules and forwards to Alertmanager at `alertmanager:9093`. Host port `127.0.0.1:9090` (loopback only). |
 | `alertmanager` | `deploy/alertmanager/alertmanager.yml.tmpl`, `deploy/alertmanager/entrypoint.sh`; data in named volume `alertmanager-data`; host port `127.0.0.1:9093` | Renders the shared ops webhook URL from `OPS_ALERT_WEBHOOK_URL` at start, groups alerts by `alertname`/`severity`, sends firing and resolved notifications (`send_resolved: true`). |
 | `blackbox-exporter` | `deploy/blackbox/blackbox.yml` | HTTP `http_2xx` probes of `GET /api/health` (liveness) and `GET /api/health/ready` (readiness), internal only. |
 | `node-exporter` | backups directory (`data/hospital/backups`) mounted read-only as textfile collector directory | Exposes `vaidya_backup_*` heartbeat metrics written by the backup scripts; internal only. |
