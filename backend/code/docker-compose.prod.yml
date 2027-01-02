@@ -267,7 +267,9 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: '${GRAFANA_ADMIN_PASSWORD:?Error: GRAFANA_ADMIN_PASSWORD environment variable is required}'
     volumes:
       - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./deploy/grafana/dashboards:/etc/grafana/provisioning/dashboards/json:ro
+      # Kept outside /etc/grafana/provisioning: Docker cannot create the nested
+      # dashboards/json mountpoint inside a read-only parent bind mount.
+      - ./deploy/grafana/dashboards:/etc/grafana/dashboards:ro
       - ../../../../data/hospital/grafana:/var/lib/grafana
     depends_on:
       - prometheus
