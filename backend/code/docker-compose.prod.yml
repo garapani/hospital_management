@@ -102,9 +102,6 @@ services:
       REDIS_PORT: 6379
       OBJECT_STORAGE_ENDPOINT: minio
       OBJECT_STORAGE_PORT: 9000
-      # Bundled MinIO serves plain HTTP on the internal hospital-network;
-      # the client otherwise defaults to TLS whenever NODE_ENV=production.
-      OBJECT_STORAGE_USE_SSL: '${OBJECT_STORAGE_USE_SSL:-false}'
       OBJECT_STORAGE_ACCESS_KEY: '${OBJECT_STORAGE_ACCESS_KEY:?Error: OBJECT_STORAGE_ACCESS_KEY environment variable is required}'
       OBJECT_STORAGE_SECRET_KEY: '${OBJECT_STORAGE_SECRET_KEY:?Error: OBJECT_STORAGE_SECRET_KEY environment variable is required}'
       JWT_SECRET: '${JWT_SECRET:?Error: JWT_SECRET environment variable is required}'
@@ -297,6 +294,9 @@ services:
       REDIS_PORT: 6379
       OBJECT_STORAGE_ENDPOINT: minio
       OBJECT_STORAGE_PORT: 9000
+      # Bundled MinIO serves plain HTTP on the internal hospital-network;
+      # the client otherwise defaults to TLS whenever NODE_ENV=production.
+      OBJECT_STORAGE_USE_SSL: '${OBJECT_STORAGE_USE_SSL:-false}'
       OBJECT_STORAGE_ACCESS_KEY: '${OBJECT_STORAGE_ACCESS_KEY:?Error: OBJECT_STORAGE_ACCESS_KEY environment variable is required}'
       OBJECT_STORAGE_SECRET_KEY: '${OBJECT_STORAGE_SECRET_KEY:?Error: OBJECT_STORAGE_SECRET_KEY environment variable is required}'
       JWT_SECRET: '${JWT_SECRET:?Error: JWT_SECRET environment variable is required}'
