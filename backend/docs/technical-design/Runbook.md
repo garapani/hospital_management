@@ -112,11 +112,17 @@ rates are preserved in each tenant's catalog. Rollback is documented in §149; t
 that tenant rollback (0109 → 0107 → 0106 → 0105) and platform rollback (0108) are separate.
 
 **Phase 8.9 revision (2027-01-02):** no schema migration and no `api:seed-rbac` rerun are needed —
-the template-library tables and both permission keys are unchanged from 8.1. After deploying the
-new API and frontend, invoice resolution reads only the tenant's own catalog and the platform
+the template-library tables and both permission keys are unchanged from 8.1. (The two GST
+permission *descriptions* in `seed-rbac-catalog.ts` were reworded; existing DB descriptions stay
+stale until the next `api:seed-rbac`, with no functional effect.) After deploying the new API and
+frontend, invoice resolution reads only the tenant's own catalog and the platform
 catalog is an optional template library that tenants explicitly import from
 (`GET /billing/hsn-sac-rates/templates`, `POST /billing/hsn-sac-rates/templates/import`). Existing
 tenant rates are already tenant-schema rows, so no data migration or backfill is required.
+**Rollout warning:** a tenant that previously relied on the platform-global rate without a
+tenant catalog entry for that code will now fall back to `billing_settings.defaultTaxPercent`
+until it imports the template code (or adds its own entry). Tell tenants to review/import the
+template library as part of the rollout; invoice lines already created keep their snapshots.
 
 #### Rolling back additive tenant migrations (0105–0110)
 

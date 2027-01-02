@@ -1255,7 +1255,9 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   billing staff stay read-only (Tech Lead decision) and the platform-only GST permission is
   stripped from customer JWTs. Rollout requires `api:seed-rbac` (docs updated); isolated critic
   audit PASS (153 suites / 1288 tests green in isolation). Commits `5750121`, `1eea435`,
-  `89011a2`.
+  `89011a2`. **Historical note:** precedence was revised by 8.9 (2027-01-02) — the tenant catalog
+  is the only resolution source and the global catalog is a template library with explicit
+  import; the tenant→global fallback above no longer applies.
 - [x] **8.2 HSN/SAC-driven auto-capture and billing settings (backend).** **Resolved (2027-01-01):** Depends on 8.1. Add a
   nullable HSN/SAC code to billable lab tests, radiology imaging items, and inventory/pharmacy
   items with API support to set it; at charge-capture resolve the per-item code against the
@@ -1277,7 +1279,9 @@ smoke spec now seeds the RBAC catalog for its tenant-provisioning case. 7.6, 7.7
   race was fixed (`b8a5740`/`aac8bd8`). Commits `702edd3`, `b8a5740`, `aac8bd8`, `5bddb8e`,
   `0952b5f`. Notes: existing catalog items stay uncoded and therefore use defaultTaxPercent until
   an admin assigns codes; the 8.7 route-guard follow-up lets billing.read users view the page
-  read-only. Docs §152/§153.
+  read-only. Docs §152/§153. **Historical note:** revised by 8.9 (2027-01-02) — auto-capture
+  resolves the tenant catalog only (no implicit global fallback); the per-item code and
+  `defaultTaxPercent` fallback behavior is unchanged.
 - [x] **8.3 GST outward-supply reporting exports (backend).** **Resolved (2027-01-01):** Extend the internal GST summary
   (`/billing/reports/gst-summary` and the UI in 8.7) to produce HSN/SAC-wise outward-supply totals
   by tax rate with CGST/SGST/IGST split, taxable value, total tax, and invoice totals for a date
@@ -1423,7 +1427,9 @@ self-service/withdrawal, and ABHA/ABDM, PM-JAY, ESI/PF and notifiable-disease re
   on this machine independent of this change); frontend `nx sync --check`, `format:check`,
   `run-many -t lint test typecheck` (128 suites / 1113 tests) and `staff-console:build` green.
   Docs updated: Development-Standards §149/§152/§155, Module-Reference, Runbook, new-features
-  #20.
+  #20. Independent critic audit PASS (no blocking findings; non-blocking notes: concurrent-import
+  unique-constraint race is safe (transaction rolls back, UI blocks double-submit), stale doc/UI
+  wording cleaned in a follow-up docs commit, historical migration comments left as history).
 
 ## Dependencies worth calling out explicitly
 

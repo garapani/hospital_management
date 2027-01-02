@@ -5894,8 +5894,9 @@ newest-first.
   of legacy rows; per-code idempotency preserved.
 
 **Coverage / leaving out.** `gst-rate-governance.integration-spec.ts` covers date boundaries,
-future-version scheduling, editability/immutability, inactive entries, override precedence and
-deactivation, cross-tenant isolation, legacy flat shape, and both audit trails;
+future-version scheduling, editability/immutability, inactive entries, tenant-catalog resolution,
+template listing, explicit import (all versions, skip reasons, cross-tenant isolation), legacy
+flat shape, and both audit trails;
 `gst-rate-governance.controller.integration-spec.ts` covers RBAC (Super Admin vs Hospital Admin /
 billing staff), endpoint permissions, and HTTP tenant isolation; `gst-date.util.spec.ts` pins the
 IST business-date boundary. Deliberately not in 8.1: the Super Admin/tenant UI (8.7), per-item
@@ -6090,7 +6091,7 @@ not yet in the catalog; resolution happens at billing time.
 
 `InvoicesService.captureChargeForOrderItem()` and the walk-in pharmacy sale path resolve the
 item's code through the §149 resolver at the **invoice's** IST business date: effective tenant
-override → effective tenant catalog rate. Only when the item has no code or no matching tenant
+catalog rate. Only when the item has no code or no matching tenant
 rate does auto-capture fall back to `billing_settings.defaultTaxPercent`. The platform-global
 template library is not consulted unless the tenant imported the code into its own catalog
 (revised Phase 8.9). The invoice line snapshots the
@@ -6107,7 +6108,7 @@ The billing-settings API explicitly returns `defaultTaxPercent` (GET/PATCH); GET
 `billing.read` (read-only), PATCH remains `master-data.manage`, and the settings UI and
 catalog-item HSN/SAC fields are 8.7. Migration `0112` is nullable-only and its `down()` drops
 the columns (losing assigned codes); there is no backfill of existing item codes. Tests cover
-lab/radiology/pharmacy-order/walk-in capture, global rates, tenant-override precedence, default
+lab/radiology/pharmacy-order/walk-in capture, tenant catalog rates, no-implicit-template-fallback, default
 fallback (no code and unmatched code, with the code retained), future-version and invoice-date
 boundaries, snapshot immutability after a rate change, manual lookup agreement, and an
 auto-capture → invoice → GST-summary historical-rate walk.
