@@ -389,7 +389,9 @@ docker compose -f docker-compose.prod.yml up -d
 `prometheus`, `alertmanager`, `blackbox-exporter`, `node-exporter`, and `grafana`. `minio` and the
 API require `OBJECT_STORAGE_ACCESS_KEY`/`OBJECT_STORAGE_SECRET_KEY`; `alertmanager` requires
 `OPS_ALERT_WEBHOOK_URL` and `grafana` requires `GRAFANA_ADMIN_PASSWORD` (compose fails fast if any
-are missing). The server `.env` is gitignored and mode `0600`.
+are missing). The bundled MinIO serves plain HTTP on `hospital-network`, so the API gets
+`OBJECT_STORAGE_USE_SSL=false` by default (override in `.env` if MinIO is ever fronted by TLS).
+The server `.env` is gitignored and mode `0600`.
 
 Host ports are loopback-only: API `127.0.0.1:3000`, Prometheus `127.0.0.1:9090`, Alertmanager
 `127.0.0.1:9093`; none are reachable from the internet directly. `prometheus` and `grafana` run as
